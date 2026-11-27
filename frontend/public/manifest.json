@@ -1,0 +1,32 @@
+{
+  "name": "MegaLaptop Admin",
+  "short_name": "MegaLaptop",
+  "description": "Sistema administrativo centralizado de MEGALAPTOP, C.A.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F7FAFD",
+  "theme_color": "#1F3673",
+  "lang": "es-VE",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
