@@ -1,0 +1,9 @@
+.venv/
+venv/
+datos/
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+.env
+.env.local

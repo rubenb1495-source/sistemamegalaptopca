@@ -328,6 +328,12 @@ export default function DisenoDashboard({
           icono: <BarChart3 className="w-4 h-4 shrink-0" />,
           visible: esAdmin,
         },
+        {
+          href: "/dashboard/finanzas/apertura",
+          etiqueta: "Apertura e Inicio en Cero",
+          icono: <RefreshCw className="w-4 h-4 shrink-0" />,
+          visible: esAdmin,
+        },
       ],
     },
     {

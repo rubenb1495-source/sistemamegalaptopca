@@ -107,8 +107,8 @@ def _asegurar_usuario(
 
 
 def ejecutar_simulacion(client: Any, correo: str, clave: str, limpiar_previo: bool = True) -> dict[str, Any]:
-    # Login inicial como ADMIN
-    r_login = client.post("/api/auth/login", json={"correo": correo, "clave": clave})
+    # Login inicial como ADMIN (soporta username o correo)
+    r_login = client.post("/api/auth/login", json={"usuario": correo, "correo": correo, "clave": clave})
     if r_login.status_code != 200:
         raise RuntimeError(f"Error login ({r_login.status_code}): {r_login.text}")
     data_login = r_login.json()
@@ -660,7 +660,27 @@ def ejecutar_simulacion(client: Any, correo: str, clave: str, limpiar_previo: bo
         },
     )
     r_pdf_rec = client.get(f"/api/recepcion-tecnica/{rec_orden['id']}/pdf", headers=headers)
-    assert r_pdf_rec.status_code == 200 and r_pdf_rec.content.startswith(b"%PDF-"), "Falló PDF de recepción técnica"
+    assert r_pdf_rec.status_code == 200 and r_pdf_rec.content.startswith(b"%PDF-"), "Falló PDF de recepción de garantía"
+
+    # Recepción formal de Servicio Técnico externo en Almacén Cristal + PDF
+    rec_st = _req(
+        client, "POST", "/api/recepcion-tecnica", headers,
+        json={
+            "tipo_orden": "SERVICIO_TECNICO",
+            "sucursal_id": almacen_id,
+            "cliente_nombre": f"{PREFIJO} Cliente Servicio Técnico PDF",
+            "cliente_documento": "V-21333444",
+            "cliente_telefono": "0424-5550002",
+            "tipo_marca_color": "Laptop Dell Gris",
+            "modelo": "Latitude 5401",
+            "serial": f"SIM-ST-{hoy_str.replace('-', '')}",
+            "falla_declarada_cliente": f"{PREFIJO} Mantenimiento preventivo y cambio de pasta térmica en Almacén Cristal",
+            "accesorios_otros": "Cargador Dell 65W",
+            "tecnico_asignado_id": tecnico_id,
+        },
+    )
+    r_pdf_st = client.get(f"/api/recepcion-tecnica/{rec_st['id']}/pdf", headers=headers)
+    assert r_pdf_st.status_code == 200 and r_pdf_st.content.startswith(b"%PDF-"), "Falló PDF de servicio técnico"
 
     # =========================================================================
     # PASO 7: Gasto Local de Tienda (Free Market), Envíos/Delivery, CxP Proveedor Alfa y Liquidación Cashea
