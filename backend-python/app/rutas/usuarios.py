@@ -326,7 +326,7 @@ def restablecer_clave_usuario(
         clave_temporal = clave_manual.strip()
     else:
         alfabeto = string.ascii_uppercase + string.digits
-        sufijo = "".join(secrets.choice(alfabeto) for _ in range(5))
+        sufijo = "".join(secrets.choice(alfabeto) for _ in range(6))
         clave_temporal = f"Mega-{sufijo}!"
 
     usuario.clave_hash = generar_hash_clave(clave_temporal)
@@ -334,6 +334,12 @@ def restablecer_clave_usuario(
     usuario.cuenta_bloqueada = False
     usuario.intentos_fallidos = 0
     usuario.fecha_bloqueo = None
+    from app.rutas.recuperacion_clave import SolicitudRecuperacionClave
+
+    bd.query(SolicitudRecuperacionClave).filter(
+        SolicitudRecuperacionClave.usuario_id == usuario.id,
+        SolicitudRecuperacionClave.atendida.is_(False),
+    ).update({"atendida": True}, synchronize_session=False)
     bd.commit()
 
     return {

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, ShieldAlert, User } from "lucide-react";
 import LogoMarca from "@/components/LogoMarca";
+import ModalRecuperarClave from "@/components/ModalRecuperarClave";
 import { MARCA_MEGALAPTOP } from "@/config/brand";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi } from "@/servicios/api";
@@ -18,6 +19,7 @@ export default function PaginaLogin() {
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bloqueado, setBloqueado] = useState(false);
+  const [modalRecuperar, setModalRecuperar] = useState(false);
 
   useEffect(() => {
     if (!cargandoSesion && usuario) {
@@ -162,14 +164,31 @@ export default function PaginaLogin() {
             <button
               type="submit"
               disabled={enviando}
-              className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white font-bold text-sm transition-colors shadow-sm disabled:opacity-60 cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white font-bold text-sm transition-colors shadow-sm disabled:opacity-60 cursor-pointer"
             >
               <span>{enviando ? "Verificando acceso..." : "Ingresar al sistema"}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
+
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => setModalRecuperar(true)}
+                className="text-xs font-bold text-[#1F3673] hover:underline cursor-pointer"
+              >
+                ¿Olvidaste tu contraseña?
+              </button>
+            </div>
           </form>
         </div>
       </div>
+
+      <ModalRecuperarClave
+        abierto={modalRecuperar}
+        alCerrar={() => setModalRecuperar(false)}
+        colorPrimario="#1F3673"
+        colorHover="#152652"
+      />
     </div>
   );
 }
