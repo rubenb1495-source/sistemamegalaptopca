@@ -24,6 +24,7 @@ from app.modelos_finanzas import EstadoVenta, Venta, VentaDetalle
 from app.modelos_logistica import (
     Equipo,
     EstadoEquipo,
+    HistorialProcesoEquipo,
     MovimientoInventario,
     Tercero,
     TipoMovimientoInventario,
@@ -113,7 +114,12 @@ def obtener_cola_taller(
     hoy = obtener_fecha_hoy()
     incluir_costos = puede_ver_costos(usuario_actual.rol)
 
-    estados_cola = [EstadoEquipo.POR_PREPARAR.value, EstadoEquipo.HOSPITAL.value]
+    estados_cola = [
+        EstadoEquipo.PENDIENTE_REVISION.value,
+        EstadoEquipo.POR_PREPARAR.value,
+        EstadoEquipo.EN_PREPARACION.value,
+        EstadoEquipo.HOSPITAL.value,
+    ]
     if estado in estados_cola:
         estados_filtro = [estado]
     else:
@@ -159,6 +165,7 @@ def obtener_cola_taller(
             "modelo": eq.modelo,
             "configuracion": eq.configuracion,
             "categoria": eq.categoria,
+            "grado_estetico": getattr(eq, "grado_estetico", "") or "",
             "ubicacion_id": eq.ubicacion_id,
             "ubicacion": eq.ubicacion.nombre if eq.ubicacion else None,
             "estado": eq.estado,
@@ -168,7 +175,15 @@ def obtener_cola_taller(
             "nota": eq.nota,
         }
         if incluir_costos:
+            primer_c = eq.primer_costo_usd if (eq.primer_costo_usd and eq.primer_costo_usd > 0) else ((eq.costo_compra_usd or Decimal("0")) + (eq.costo_flete_usd or Decimal("0")))
+            comp_c = eq.costo_componentes_usd or Decimal("0")
+            com_c = eq.comision_preparacion_usd or Decimal("0")
+            final_c = eq.costo_final_usd if (eq.costo_final_usd and eq.costo_final_usd > 0) else (primer_c + (eq.costo_taller_usd or Decimal("0")))
             item["costo_taller_usd"] = redondear_usd(eq.costo_taller_usd)
+            item["primer_costo_usd"] = redondear_usd(primer_c)
+            item["costo_componentes_usd"] = redondear_usd(comp_c)
+            item["comision_preparacion_usd"] = redondear_usd(com_c)
+            item["costo_final_usd"] = redondear_usd(final_c)
         salida.append(item)
 
     return salida
@@ -264,11 +279,35 @@ def registrar_preparacion(
         )
         costo_componentes_total += costo_ref * Decimal(cant)
 
-    # Actualizar estado y costo interno del equipo
-    equipo.costo_taller_usd = (equipo.costo_taller_usd or Decimal("0.00")) + pago_tecnico + costo_componentes_total
+    # Actualizar estado y desglose completo de costos del equipo
+    estado_anterior = equipo.estado
+    primer_base = (
+        equipo.primer_costo_usd
+        if (equipo.primer_costo_usd and equipo.primer_costo_usd > Decimal("0"))
+        else ((equipo.costo_compra_usd or Decimal("0.00")) + (equipo.costo_flete_usd or Decimal("0.00")))
+    )
+    equipo.primer_costo_usd = primer_base
+    equipo.costo_componentes_usd = (equipo.costo_componentes_usd or Decimal("0.00")) + costo_componentes_total
+    equipo.comision_preparacion_usd = (equipo.comision_preparacion_usd or Decimal("0.00")) + pago_tecnico
+    equipo.costo_taller_usd = equipo.costo_componentes_usd + equipo.comision_preparacion_usd
+    equipo.costo_final_usd = primer_base + equipo.costo_componentes_usd + equipo.comision_preparacion_usd
     equipo.estado = datos.resultado.value
     if datos.nota.strip():
         equipo.nota = datos.nota.strip()
+
+    bd.add(
+        HistorialProcesoEquipo(
+            equipo_id=equipo.id,
+            estado_anterior=estado_anterior,
+            estado_nuevo=equipo.estado,
+            usuario_id=usuario_actual.id,
+            nota=(
+                f"Preparación {datos.tipo.value} (#{prep.id}): {len(articulos_info)} componente(s), "
+                f"comisión ${float(pago_tecnico):.2f}, costo final ${float(equipo.costo_final_usd):.2f}"
+                + (f" · {datos.nota.strip()}" if datos.nota.strip() else "")
+            ),
+        )
+    )
 
     bd.add(
         MovimientoInventario(
@@ -313,6 +352,10 @@ def registrar_preparacion(
     }
     if puede_ver_costos(usuario_actual.rol):
         respuesta["costo_taller_usd"] = redondear_usd(equipo.costo_taller_usd)
+        respuesta["primer_costo_usd"] = redondear_usd(equipo.primer_costo_usd)
+        respuesta["costo_componentes_usd"] = redondear_usd(equipo.costo_componentes_usd)
+        respuesta["comision_preparacion_usd"] = redondear_usd(equipo.comision_preparacion_usd)
+        respuesta["costo_final_usd"] = redondear_usd(equipo.costo_final_usd)
     return respuesta
 
 

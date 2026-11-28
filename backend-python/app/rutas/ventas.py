@@ -234,7 +234,9 @@ def evaluar_venta(
                     )
             promo_unit = it.precio_pactado_usd if it.precio_pactado_usd is not None else equipo.precio_promo_usd
             reg_unit = (promo_unit * factor_regular).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            costo_total = equipo.costo_compra_usd + equipo.costo_flete_usd + equipo.costo_taller_usd
+            costo_base_eq = equipo.costo_compra_usd + equipo.costo_flete_usd + equipo.costo_taller_usd
+            costo_final_eq = getattr(equipo, "costo_final_usd", None) or Decimal("0")
+            costo_total = costo_final_eq if costo_final_eq > Decimal("0") else costo_base_eq
             detalles_calc.append(
                 {
                     "equipo": equipo,

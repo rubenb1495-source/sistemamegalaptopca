@@ -241,6 +241,12 @@ export default function DisenoDashboard({
           icono: <Boxes className="w-4 h-4 shrink-0" />,
           visible: true,
         },
+        {
+          href: "/dashboard/logistica/trazabilidad",
+          etiqueta: "Trazabilidad Serial",
+          icono: <ClipboardList className="w-4 h-4 shrink-0" />,
+          visible: true,
+        },
       ],
     },
     {

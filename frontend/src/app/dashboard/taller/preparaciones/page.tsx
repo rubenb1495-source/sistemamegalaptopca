@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   CheckCircle2,
@@ -15,6 +16,7 @@ import {
 import ModalCargaMasiva, {
   descargarPlantillaLogistica,
 } from "@/components/ModalCargaMasiva";
+import ModalFichaPreparacion from "@/components/ModalFichaPreparacion";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
 import type { EquipoInventario } from "@/tipos/logistica";
@@ -31,9 +33,11 @@ interface HistorialEstadoItem {
 }
 
 const OPCIONES_ESTADO: { valor: string; etiqueta: string; color: string }[] = [
-  { valor: "PENDIENTE_REVISION", etiqueta: "Pendiente Revisión", color: "bg-amber-100 text-amber-800" },
-  { valor: "POR_PREPARAR", etiqueta: "Por Preparar", color: "bg-orange-100 text-orange-800" },
+  { valor: "PENDIENTE_REVISION", etiqueta: "Revisión", color: "bg-amber-100 text-amber-800" },
+  { valor: "POR_PREPARAR", etiqueta: "Preparación", color: "bg-orange-100 text-orange-800" },
   { valor: "EN_PREPARACION", etiqueta: "En Preparación", color: "bg-sky-100 text-sky-800" },
+  { valor: "HOSPITAL", etiqueta: "Hospital", color: "bg-rose-100 text-rose-800" },
+  { valor: "CEMENTERIO", etiqueta: "Cementerio", color: "bg-slate-200 text-slate-800" },
   { valor: "DISPONIBLE", etiqueta: "Disponible (POS)", color: "bg-emerald-100 text-emerald-800" },
   { valor: "DEFECTUOSO", etiqueta: "Defectuoso", color: "bg-red-100 text-red-700" },
   { valor: "RESERVADO", etiqueta: "Reservado", color: "bg-violet-100 text-violet-800" },
@@ -69,6 +73,7 @@ export default function PaginaPreparaciones() {
 
   // Modal carga masiva e historial
   const [modalMasivo, setModalMasivo] = useState(false);
+  const [fichaEquipo, setFichaEquipo] = useState<EquipoInventario | null>(null);
   const [historialEquipo, setHistorialEquipo] = useState<EquipoInventario | null>(null);
   const [historialItems, setHistorialItems] = useState<HistorialEstadoItem[]>([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
@@ -403,11 +408,25 @@ export default function PaginaPreparaciones() {
                           ))}
                         </select>
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setFichaEquipo(eq)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#1F3673] hover:bg-[#152652] px-2.5 py-1 text-xs font-bold text-white cursor-pointer"
+                        >
+                          <Wrench className="h-3.5 w-3.5" />
+                          Preparar
+                        </button>
+                        <Link
+                          href={`/dashboard/logistica/trazabilidad?serial=${encodeURIComponent(eq.serial)}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-[#1F3673] hover:bg-sky-100"
+                        >
+                          Hoja Vida
+                        </Link>
                         <button
                           type="button"
                           onClick={() => void abrirHistorial(eq)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
                         >
                           <History className="h-3.5 w-3.5" />
                           Ver
@@ -481,6 +500,15 @@ export default function PaginaPreparaciones() {
           </div>
         </div>
       )}
+
+      <ModalFichaPreparacion
+        equipo={fichaEquipo}
+        alCerrar={() => setFichaEquipo(null)}
+        alGuardarExito={(msg) => {
+          setExito(msg);
+          void cargarDatos();
+        }}
+      />
 
       {/* Modal Carga Masiva */}
       <ModalCargaMasiva

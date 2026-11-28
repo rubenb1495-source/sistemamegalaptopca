@@ -17,6 +17,7 @@ import ModalCargaMasiva, {
   descargarPlantillaLogistica,
   type TipoCargaMasiva,
 } from "@/components/ModalCargaMasiva";
+import PanelImportacionInternacional from "@/components/PanelImportacionInternacional";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
 import type { ArticuloCatalogo, CatalogoPaginado, Sucursal } from "@/tipos/dominio";
 
@@ -746,6 +747,10 @@ export default function PaginaComprasIngresos() {
           </div>
         )}
       </div>
+
+      {tab === "COMPRA_INTERNACIONAL" && (
+        <PanelImportacionInternacional sucursales={sucursales} />
+      )}
 
       {/* Modal de Carga Masiva */}
       <ModalCargaMasiva

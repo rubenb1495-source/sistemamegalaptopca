@@ -145,6 +145,13 @@ class Compra(Base):
     proveedor_nombre: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     tracking_guia: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     monto_mercancia_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
+    taxes_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
+    envio_miami_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
+    envio_venezuela_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
+    subtotal_miami_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
+    costo_total_aterrizado_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
+    descripcion_lote: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    cantidad_equipos_esperados: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     envio_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
     otros_gastos_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
     llega_preparada: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -211,6 +218,12 @@ class Equipo(Base):
     costo_compra_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     costo_flete_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     costo_taller_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    primer_costo_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    costo_componentes_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    comision_preparacion_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    costo_final_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    grado_estetico: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    proceso_inicial: Mapped[str] = mapped_column(String(30), default="", nullable=False)
     precio_promo_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     es_consignacion: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     consignante_nombre: Mapped[str] = mapped_column(String(160), default="", nullable=False)
@@ -227,6 +240,21 @@ class Equipo(Base):
     ubicacion = relationship("Sucursal")
     recibido_por = relationship("Usuario", foreign_keys=[recibido_por_id])
     verificado_por = relationship("Usuario", foreign_keys=[verificado_por_id])
+
+
+class HistorialProcesoEquipo(Base):
+    __tablename__ = "historial_procesos_equipos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    equipo_id: Mapped[int] = mapped_column(ForeignKey("equipos.id"), index=True, nullable=False)
+    estado_anterior: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    estado_nuevo: Mapped[str] = mapped_column(String(30), nullable=False)
+    usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    equipo = relationship("Equipo")
+    usuario = relationship("Usuario")
 
 
 class MovimientoInventario(Base):
