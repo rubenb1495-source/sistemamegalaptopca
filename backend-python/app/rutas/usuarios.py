@@ -294,6 +294,7 @@ def cambiar_estado_usuario(
 
 
 @enrutador.post("/usuarios/{usuario_id}/restablecer-clave")
+@enrutador.post("/usuarios/{usuario_id}/regenerar-clave")
 def restablecer_clave_usuario(
     usuario_id: int,
     payload: dict | None = None,
