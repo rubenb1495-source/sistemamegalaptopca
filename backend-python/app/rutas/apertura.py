@@ -229,61 +229,100 @@ def ejecutar_reset_en_cero(
         )
 
     eliminados: dict[str, int] = {}
-    modelos_orden = [
-        ("venta_cashea_finanzas", VentaCasheaFinanzas),
-        ("cuentas_por_cobrar", CuentaPorCobrar),
-        ("notas_credito", NotaCredito),
-        ("devoluciones_garantia", DevolucionGarantia),
-        ("ventas_detalle", VentaDetalle),
-        ("pagos", Pago),
-        ("liquidaciones_comisiones", LiquidacionComision),
-        ("ventas", Venta),
-        ("cotizaciones_detalle", CotizacionDetalle),
-        ("cotizaciones", Cotizacion),
-        ("traslados_detalle", TrasladoDetalle),
-        ("traslados", Traslado),
-        ("ajustes_inventario", AjusteInventario),
-        ("preparaciones_componentes", PreparacionComponente),
-        ("preparaciones", Preparacion),
-        ("repuestos_solicitados", RepuestoSolicitado),
-        ("ordenes_recepcion_tecnica", OrdenRecepcionTecnica),
-        ("casos_postventa", CasoPostventa),
-        ("equipo_componentes_instalados", EquipoComponenteInstalado),
-        ("movimientos_inventario", MovimientoInventario),
-        ("equipos", Equipo),
-        ("lotes_transito_items", LoteTransitoItem),
-        ("lotes_transito", LoteTransito),
-        ("compras_componentes", CompraComponente),
-        ("compras", Compra),
-        ("guias_importacion", GuiaImportacion),
-        ("prestamos_pagos", PrestamoPago),
-        ("prestamos_financiamientos", PrestamoFinanciamiento),
-        ("nomina_detalles", NominaDetalle),
-        ("nominas", Nomina),
-        ("retenciones_fiscales", RetencionFiscal),
-        ("facturas_gastos_fiscales", FacturaGastoFiscal),
-        ("obligaciones_legales", ObligacionLegal),
-        ("conciliaciones_bancarias", ConciliacionBancaria),
-        ("extractos_bancarios", ExtractoBancario),
-        ("movimientos_tesoreria", MovimientoTesoreria),
-        ("activos_fijos", ActivoFijo),
-        ("contratos_polizas", ContratoPoliza),
-        ("cierres_diarios", CierreDiario),
-        ("cierres_mensuales", CierreMensual),
-        ("asientos_detalle", AsientoDetalle),
-        ("asientos_contables", AsientoContable),
-    ]
+    from sqlalchemy import inspect as sa_inspect, text as sa_text
 
-    bd.execute(guias_compras.delete())
-    for etiqueta, modelo in modelos_orden:
-        eliminados[etiqueta] = bd.query(modelo).delete(synchronize_session=False)
+    bind = bd.get_bind()
+    dialecto = bind.dialect.name if bind is not None else ""
+    tablas_conservar = {
+        "sucursales",
+        "usuarios",
+        "plan_cuentas",
+        "instrumentos_financieros",
+        "tasas_diarias",
+        "configuracion_alertas",
+        "catalogo_articulos",
+        "catalogo_precios",
+    }
 
-    for inst in bd.query(InstrumentoFinanciero).all():
-        inst.saldo_inicial = Decimal("0")
+    if dialecto == "postgresql":
+        insp = sa_inspect(bind)
+        todas = set(insp.get_table_names())
+        a_truncar = sorted(todas - tablas_conservar)
+        for tbl in a_truncar:
+            cnt = bd.execute(sa_text(f'SELECT COUNT(*) FROM "{tbl}"')).scalar() or 0
+            eliminados[tbl] = int(cnt)
+        if a_truncar:
+            lista_sql = ", ".join(f'"{t}"' for t in a_truncar)
+            bd.execute(sa_text(f"TRUNCATE TABLE {lista_sql} RESTART IDENTITY CASCADE"))
+        bd.execute(sa_text("UPDATE instrumentos_financieros SET saldo_inicial = 0"))
+        bd.execute(
+            sa_text(
+                "DELETE FROM catalogo_precios WHERE articulo_id IN "
+                "(SELECT id FROM catalogo_articulos WHERE sku LIKE 'SIM-%' OR descripcion LIKE '%[SIM-%')"
+            )
+        )
+        bd.execute(
+            sa_text("DELETE FROM catalogo_articulos WHERE sku LIKE 'SIM-%' OR descripcion LIKE '%[SIM-%'")
+        )
+        bd.execute(
+            sa_text("DELETE FROM usuarios WHERE nombre LIKE '%[SIM-%' OR usuario LIKE 'sim_%'")
+        )
+    else:
+        modelos_orden = [
+            ("venta_cashea_finanzas", VentaCasheaFinanzas),
+            ("cuentas_por_cobrar", CuentaPorCobrar),
+            ("notas_credito", NotaCredito),
+            ("devoluciones_garantia", DevolucionGarantia),
+            ("ventas_detalle", VentaDetalle),
+            ("pagos", Pago),
+            ("liquidaciones_comisiones", LiquidacionComision),
+            ("ventas", Venta),
+            ("cotizaciones_detalle", CotizacionDetalle),
+            ("cotizaciones", Cotizacion),
+            ("traslados_detalle", TrasladoDetalle),
+            ("traslados", Traslado),
+            ("ajustes_inventario", AjusteInventario),
+            ("preparaciones_componentes", PreparacionComponente),
+            ("preparaciones", Preparacion),
+            ("repuestos_solicitados", RepuestoSolicitado),
+            ("ordenes_recepcion_tecnica", OrdenRecepcionTecnica),
+            ("casos_postventa", CasoPostventa),
+            ("equipo_componentes_instalados", EquipoComponenteInstalado),
+            ("movimientos_inventario", MovimientoInventario),
+            ("equipos", Equipo),
+            ("lotes_transito_items", LoteTransitoItem),
+            ("lotes_transito", LoteTransito),
+            ("compras_componentes", CompraComponente),
+            ("compras", Compra),
+            ("guias_importacion", GuiaImportacion),
+            ("prestamos_pagos", PrestamoPago),
+            ("prestamos_financiamientos", PrestamoFinanciamiento),
+            ("nomina_detalles", NominaDetalle),
+            ("nominas", Nomina),
+            ("retenciones_fiscales", RetencionFiscal),
+            ("facturas_gastos_fiscales", FacturaGastoFiscal),
+            ("obligaciones_legales", ObligacionLegal),
+            ("conciliaciones_bancarias", ConciliacionBancaria),
+            ("extractos_bancarios", ExtractoBancario),
+            ("movimientos_tesoreria", MovimientoTesoreria),
+            ("activos_fijos", ActivoFijo),
+            ("contratos_polizas", ContratoPoliza),
+            ("cierres_diarios", CierreDiario),
+            ("cierres_mensuales", CierreMensual),
+            ("asientos_detalle", AsientoDetalle),
+            ("asientos_contables", AsientoContable),
+        ]
+
+        bd.execute(guias_compras.delete())
+        for etiqueta, modelo in modelos_orden:
+            eliminados[etiqueta] = bd.query(modelo).delete(synchronize_session=False)
+
+        for inst in bd.query(InstrumentoFinanciero).all():
+            inst.saldo_inicial = Decimal("0")
 
     bd.add(
         AuditLog(
-            usuario_id=usuario_actual.id,
+            usuario_id=None if dialecto == "postgresql" else usuario_actual.id,
             usuario_nombre=usuario_actual.nombre,
             rol=usuario_actual.rol,
             modulo="APERTURA",
