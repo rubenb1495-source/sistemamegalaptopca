@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -10,10 +11,12 @@ import {
   ExternalLink,
   FileDown,
   Gift,
+  LockOpen,
   MessageSquare,
   Plus,
   Printer,
   Search,
+  ShieldCheck,
   ShoppingCart,
   Trash2,
   UserPlus,
@@ -51,12 +54,38 @@ interface ItemCarrito {
   tipo: "EQUIPO" | "ARTICULO" | "SERVICIO";
   equipo_id?: number;
   articulo_id?: number;
+  sku?: string;
+  categoria?: string;
   etiqueta: string;
   descripcion_servicio?: string;
   cantidad: number;
   precio_promo_usd: number;
   precio_pactado_usd?: number;
   precio_regular_fijo_usd?: number | null;
+}
+
+function reproducirSonidoAlertaCargador(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.setValueAtTime(520, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.28);
+  } catch {
+    // Silencioso si el navegador bloquea Web Audio API
+  }
 }
 
 interface FilaPago {
@@ -127,6 +156,10 @@ export default function PaginaNuevaVentaPOS() {
   const [origenVenta, setOrigenVenta] = useState<"PASILLO" | "LEAD">("PASILLO");
   const [entrega, setEntrega] = useState("Tienda");
   const [quedaConSaldo, setQuedaConSaldo] = useState(false);
+  const [sinCargadorAutorizado, setSinCargadorAutorizado] = useState(false);
+  const [motivoSinCargador, setMotivoSinCargador] = useState("");
+  const alertaCargadorRef = useRef<HTMLDivElement | null>(null);
+  const faltaCargadorPrevRef = useRef(false);
   const [nota, setNota] = useState("");
   const [cotizacionOrigenId, setCotizacionOrigenId] = useState<number | null>(null);
   const [cotizacionNumero, setCotizacionNumero] = useState<string | null>(null);
@@ -670,6 +703,8 @@ export default function PaginaNuevaVentaPOS() {
       {
         tipo: art.tipo === "SERVICIO" ? "SERVICIO" : "ARTICULO",
         articulo_id: art.id,
+        sku: art.sku,
+        categoria: art.categoria,
         etiqueta: `${art.sku} — ${art.descripcion}`,
         descripcion_servicio: "",
         cantidad: 1,
@@ -679,6 +714,54 @@ export default function PaginaNuevaVentaPOS() {
     ]);
     setArticuloSel("");
   };
+
+  const catalogoPorId = useMemo(() => {
+    const m = new Map<number, ArticuloCatalogo>();
+    for (const a of catalogo) m.set(a.id, a);
+    return m;
+  }, [catalogo]);
+
+  const tieneEquipoEnCarrito = useMemo(
+    () =>
+      carrito.some((c) => {
+        if (c.tipo === "EQUIPO" || c.equipo_id) return true;
+        const art = c.articulo_id ? catalogoPorId.get(c.articulo_id) : undefined;
+        const cat = (c.categoria || art?.categoria || "").toLowerCase();
+        return art?.tipo === "EQUIPO" || cat.includes("equipo") || cat.includes("laptop");
+      }),
+    [carrito, catalogoPorId]
+  );
+
+  const tieneCargadorEnCarrito = useMemo(
+    () =>
+      carrito.some((c) => {
+        const art = c.articulo_id ? catalogoPorId.get(c.articulo_id) : undefined;
+        const sku = (c.sku || art?.sku || "").trim().toUpperCase();
+        const cat = (c.categoria || art?.categoria || "").trim().toLowerCase();
+        const desc = (art?.descripcion || "").trim().toLowerCase();
+        const etq = (c.etiqueta || "").trim().toLowerCase();
+        return (
+          sku.startsWith("AC-CARG") ||
+          cat.includes("cargador") ||
+          desc.includes("cargador") ||
+          etq.includes("cargador")
+        );
+      }),
+    [carrito, catalogoPorId]
+  );
+
+  const faltaCargador = tieneEquipoEnCarrito && !tieneCargadorEnCarrito;
+  const bloqueadoPorCargador = faltaCargador && !sinCargadorAutorizado;
+
+  useEffect(() => {
+    if (!faltaCargador) {
+      setSinCargadorAutorizado(false);
+      setMotivoSinCargador("");
+    } else if (!faltaCargadorPrevRef.current) {
+      reproducirSonidoAlertaCargador();
+    }
+    faltaCargadorPrevRef.current = faltaCargador;
+  }, [faltaCargador]);
 
   const agregarServicioTecnico = () => {
     const srv = serviciosCatalogo.find((s) => String(s.id) === servicioSel);
@@ -714,6 +797,18 @@ export default function PaginaNuevaVentaPOS() {
     setError(null);
     if (carrito.length === 0) {
       setError("Agrega al menos un equipo, repuesto o servicio al carrito.");
+      return;
+    }
+
+    if (bloqueadoPorCargador) {
+      reproducirSonidoAlertaCargador();
+      setError(
+        "¡Atención! Estás vendiendo un equipo sin cargador en el carrito. Agrega el cargador correspondiente o desbloquea la opción antes de finalizar."
+      );
+      alertaCargadorRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
       return;
     }
 
@@ -785,6 +880,11 @@ export default function PaginaNuevaVentaPOS() {
           })),
           pagos: pagosValidos,
           queda_con_saldo: quedaConSaldo,
+          sin_cargador: faltaCargador && sinCargadorAutorizado,
+          motivo_sin_cargador:
+            faltaCargador && sinCargadorAutorizado
+              ? motivoSinCargador.trim()
+              : "",
           nota: nota.trim(),
           cotizacion_id: cotizacionOrigenId,
         }),
@@ -865,6 +965,8 @@ export default function PaginaNuevaVentaPOS() {
     setOrigenVenta("PASILLO");
     setEntrega("Tienda");
     setQuedaConSaldo(false);
+    setSinCargadorAutorizado(false);
+    setMotivoSinCargador("");
     setNota("");
     setCotizacionOrigenId(null);
     setCotizacionNumero(null);
@@ -2247,15 +2349,92 @@ export default function PaginaNuevaVentaPOS() {
             Permitir registrar como Cuenta por Cobrar (CON_SALDO)
           </label>
 
+          {faltaCargador && !sinCargadorAutorizado && (
+            <div
+              ref={alertaCargadorRef}
+              role="alert"
+              className="rounded-xl border-2 border-red-400 bg-red-50 p-4 space-y-3 shadow-sm"
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                <div className="space-y-1 text-xs">
+                  <p className="font-black text-red-900 text-sm">
+                    ¡Atención! Estás vendiendo un equipo sin cargador en el carrito.
+                  </p>
+                  <p className="text-red-800">
+                    Agrega el cargador correspondiente antes de finalizar la venta (por SKU{" "}
+                    <span className="font-mono font-bold">AC-CARG-...</span> o nombre &ldquo;cargador&rdquo;).
+                    Al agregarlo, esta alerta desaparecerá automáticamente.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSinCargadorAutorizado(true);
+                  setError(null);
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border border-amber-500 bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-black cursor-pointer transition-colors"
+              >
+                <LockOpen className="w-4 h-4" />
+                Desbloquear: este equipo no lleva cargador
+              </button>
+            </div>
+          )}
+
+          {faltaCargador && sinCargadorAutorizado && (
+            <div
+              ref={alertaCargadorRef}
+              className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-200 text-amber-950 text-xs font-black">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Venta autorizada sin cargador
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSinCargadorAutorizado(false);
+                    setMotivoSinCargador("");
+                  }}
+                  className="text-[11px] font-bold text-amber-900 underline hover:text-amber-700 cursor-pointer"
+                >
+                  Volver a bloquear
+                </button>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-amber-900 mb-1">
+                  Nota breve opcional (quedará en la Nota de Entrega / PDF):
+                </label>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={motivoSinCargador}
+                  onChange={(e) => setMotivoSinCargador(e.target.value)}
+                  placeholder="Ej. Equipo solo / cliente ya tiene cargador / CPU de escritorio"
+                  className="w-full px-3 py-2 rounded-lg border border-amber-300 bg-white text-xs text-slate-800"
+                />
+              </div>
+            </div>
+          )}
+
           <button
             type="submit"
-            disabled={guardando || carrito.length === 0 || ventaCreada !== null}
-            className="w-full py-3 rounded-xl bg-[#003566] hover:bg-[#001D3D] disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-sm cursor-pointer transition-colors"
+            disabled={
+              guardando ||
+              carrito.length === 0 ||
+              ventaCreada !== null ||
+              bloqueadoPorCargador
+            }
+            className="w-full py-3 rounded-xl bg-[#1F3673] hover:bg-[#152652] disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-sm cursor-pointer transition-colors"
           >
             {guardando
               ? "Registrando venta..."
               : ventaCreada
               ? `Nota ${ventaCreada.numero_venta} emitida · Usa el panel inferior`
+              : bloqueadoPorCargador
+              ? "Bloqueado: agrega cargador o desbloquea arriba"
               : "Confirmar y Emitir Nota"}
           </button>
         </div>
@@ -2289,6 +2468,15 @@ export default function PaginaNuevaVentaPOS() {
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
                       {ventaCreada.estado}
                     </span>
+                    {ventaCreada.sin_cargador && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-950 text-xs font-bold">
+                        <AlertTriangle className="w-3 h-3" />
+                        Observación: Equipo entregado SIN cargador
+                        {ventaCreada.motivo_sin_cargador
+                          ? ` (${ventaCreada.motivo_sin_cargador})`
+                          : ""}
+                      </span>
+                    )}
                   </div>
                   <h3 className="text-lg font-black text-[#000814] mt-1">
                     ¡Venta registrada correctamente!

@@ -223,6 +223,17 @@ export default function PaginaHistorialVentas() {
                             ? "Lead"
                             : "Pasillo"}
                         </span>
+                        {v.sin_cargador && (
+                          <span
+                            title={
+                              v.motivo_sin_cargador ||
+                              "Observación: Equipo entregado SIN cargador"
+                            }
+                            className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300"
+                          >
+                            Sin cargador
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-3 text-right font-bold text-emerald-700">

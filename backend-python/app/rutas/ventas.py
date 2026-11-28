@@ -70,6 +70,30 @@ def redondear_usd(valor: Decimal) -> float:
     return float(valor.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+def _es_item_equipo(detalle: dict[str, Any]) -> bool:
+    if detalle.get("equipo") is not None:
+        return True
+    art = detalle.get("articulo")
+    if art is not None:
+        tipo = (getattr(art, "tipo", "") or "").upper()
+        cat = (getattr(art, "categoria", "") or "").lower()
+        if tipo == TipoArticulo.EQUIPO.value or "equipo" in cat or "laptop" in cat:
+            return True
+    return False
+
+
+def _es_item_cargador(detalle: dict[str, Any]) -> bool:
+    art = detalle.get("articulo")
+    if art is not None:
+        sku = (getattr(art, "sku", "") or "").strip().upper()
+        cat = (getattr(art, "categoria", "") or "").strip().lower()
+        desc = (getattr(art, "descripcion", "") or "").strip().lower()
+        if sku.startswith("AC-CARG") or "cargador" in cat or "cargador" in desc:
+            return True
+    desc_det = (detalle.get("descripcion") or "").strip().lower()
+    return "cargador" in desc_det
+
+
 def verificar_mes_abierto(bd: Session, fecha_op: date) -> None:
     cierre = (
         bd.query(CierreMensual)
@@ -477,6 +501,8 @@ def serializar_venta(venta: Venta, incluir_costos: bool) -> dict[str, Any]:
         "creado_en": venta.creado_en.isoformat() if venta.creado_en else None,
         "estado": venta.estado,
         "motivo_anulacion": venta.motivo_anulacion,
+        "sin_cargador": bool(getattr(venta, "sin_cargador", False)),
+        "motivo_sin_cargador": getattr(venta, "motivo_sin_cargador", "") or "",
         "nota": venta.nota,
         "detalles": [
             {
@@ -730,6 +756,17 @@ def crear_venta(
         validar_disponibilidad=True,
     )
 
+    tiene_equipo = any(_es_item_equipo(d) for d in calc["detalles"])
+    tiene_cargador = any(_es_item_cargador(d) for d in calc["detalles"])
+    if tiene_equipo and not tiene_cargador and not datos.sin_cargador:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "¡Atención! Estás vendiendo un equipo sin cargador en el carrito. "
+                "Agrega el cargador correspondiente o confirma el desbloqueo (sin_cargador=true) antes de finalizar."
+            ),
+        )
+
     if calc["tiene_servicio_tecnico"]:
         if datos.tecnico_id is None:
             raise HTTPException(
@@ -816,6 +853,12 @@ def crear_venta(
         es_factura=datos.es_factura,
         numero_control=datos.numero_control.strip(),
         estado=calc["estado"],
+        sin_cargador=bool(datos.sin_cargador) if (tiene_equipo and not tiene_cargador) else False,
+        motivo_sin_cargador=(
+            datos.motivo_sin_cargador.strip()
+            if (bool(datos.sin_cargador) and tiene_equipo and not tiene_cargador)
+            else ""
+        ),
         nota=datos.nota.strip(),
         creado_por_id=usuario_actual.id,
     )

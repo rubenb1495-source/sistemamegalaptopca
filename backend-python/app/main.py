@@ -95,6 +95,8 @@ def asegurar_columnas_compatibles() -> None:
             ("cashea_neto_por_cobrar_usd", "NUMERIC(14, 2) NOT NULL DEFAULT 0"),
             ("tasa_bcv_aplicada", "NUMERIC(14, 4) NOT NULL DEFAULT 0"),
             ("tasa_usdt_aplicada", "NUMERIC(14, 4) NOT NULL DEFAULT 0"),
+            ("sin_cargador", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("motivo_sin_cargador", "TEXT NOT NULL DEFAULT ''"),
         ]
         for nombre_col, ddl_col in nuevas_cashea_vta:
             if nombre_col not in columnas_vta:

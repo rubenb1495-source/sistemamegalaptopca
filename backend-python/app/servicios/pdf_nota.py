@@ -443,6 +443,9 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
     pdf.setLineWidth(0.5)
     pdf.setFont("Helvetica", 7.1)
 
+    sin_cargador = bool(getattr(venta, "sin_cargador", False))
+    motivo_sin_cargador = (getattr(venta, "motivo_sin_cargador", "") or "").strip()
+
     for idx_f, (izq_lbl, der_lbl) in enumerate(items_funcionalidad):
         y_pie -= alto_fila
         if idx_f % 2 == 1:
@@ -454,7 +457,14 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
         pdf.drawString(x_izq + 5, y_pie + 3.2, izq_lbl)
         pdf.drawRightString(x_izq + mitad - 6, y_pie + 3.2, "[  ] SI   [  ] NO")
         pdf.drawString(x_der + 5, y_pie + 3.2, der_lbl)
-        pdf.drawRightString(x_der + mitad - 6, y_pie + 3.2, "[  ] SI   [  ] NO")
+        if der_lbl == "CARGADOR" and sin_cargador:
+            pdf.setFillColorRGB(0.75, 0.12, 0.16)
+            pdf.setFont("Helvetica-Bold", 7.0)
+            pdf.drawRightString(x_der + mitad - 6, y_pie + 3.2, "[  ] SI   [X] NO (SIN CARGADOR)")
+            pdf.setFillColorRGB(0.0, 0.031, 0.078)
+            pdf.setFont("Helvetica", 7.1)
+        else:
+            pdf.drawRightString(x_der + mitad - 6, y_pie + 3.2, "[  ] SI   [  ] NO")
 
     # ¿Cómo nos encontraste?
     y_pie -= 13
@@ -476,9 +486,23 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
     y_pie -= 12
     pdf.setFont("Helvetica-Bold", 7.3)
     pdf.drawString(0.50 * inch, y_pie, "Observaciones:")
-    pdf.setFont("Helvetica", 7.3)
+    partes_obs: list[str] = []
+    if sin_cargador:
+        obs_sc = "Observación: Equipo entregado SIN cargador"
+        if motivo_sin_cargador:
+            obs_sc += f" ({motivo_sin_cargador})"
+        partes_obs.append(obs_sc)
     if venta.nota and venta.nota.strip():
-        pdf.drawString(1.36 * inch, y_pie, venta.nota.strip()[:95])
+        partes_obs.append(venta.nota.strip())
+    texto_obs = " · ".join(partes_obs)
+    if texto_obs:
+        if sin_cargador:
+            pdf.setFillColorRGB(0.75, 0.12, 0.16)
+            pdf.setFont("Helvetica-Bold", 7.3)
+        else:
+            pdf.setFont("Helvetica", 7.3)
+        pdf.drawString(1.36 * inch, y_pie, texto_obs[:100])
+        pdf.setFillColorRGB(0.0, 0.031, 0.078)
     else:
         pdf.setStrokeColorRGB(0.78, 0.80, 0.83)
         pdf.line(1.36 * inch, y_pie - 2, ancho - 0.50 * inch, y_pie - 2)
