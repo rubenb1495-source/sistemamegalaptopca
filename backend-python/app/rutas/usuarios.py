@@ -352,6 +352,7 @@ def restablecer_clave_usuario(
         "telefono": usuario.telefono or "",
         "clave_temporal": clave_temporal,
         "debe_cambiar_clave": True,
+        "debe_cambiar_password": True,
         "url_app": "https://megalaptop-admin-web.vercel.app",
     }
 

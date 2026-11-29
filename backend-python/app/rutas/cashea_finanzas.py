@@ -49,6 +49,7 @@ def _consultar_registros(
     sucursal_id: int | None,
     estado: str | None,
     q: str | None,
+    orden_cashea: str | None = None,
 ) -> list[VentaCasheaFinanzas]:
     consulta = bd.query(VentaCasheaFinanzas).options(
         joinedload(VentaCasheaFinanzas.sucursal),
@@ -63,16 +64,29 @@ def _consultar_registros(
         consulta = consulta.filter(VentaCasheaFinanzas.sucursal_id == sucursal_id)
     if estado and estado.strip():
         consulta = consulta.filter(VentaCasheaFinanzas.estado == estado.strip().upper())
+    if orden_cashea and orden_cashea.strip():
+        patron_orden = f"%{orden_cashea.strip()}%"
+        consulta = consulta.filter(VentaCasheaFinanzas.numero_orden_cashea.ilike(patron_orden))
     if q and q.strip():
         patron = f"%{q.strip()}%"
         consulta = consulta.outerjoin(Tercero, VentaCasheaFinanzas.cliente_id == Tercero.id).filter(
             or_(
                 VentaCasheaFinanzas.numero_nota.ilike(patron),
+                VentaCasheaFinanzas.numero_orden_cashea.ilike(patron),
                 VentaCasheaFinanzas.referencia_cobro.ilike(patron),
                 Tercero.nombre.ilike(patron),
             )
         )
-    return consulta.order_by(VentaCasheaFinanzas.fecha_venta.desc(), VentaCasheaFinanzas.id.desc()).all()
+    filas = consulta.order_by(VentaCasheaFinanzas.fecha_venta.desc(), VentaCasheaFinanzas.id.desc()).all()
+    # Garantizar 1 fila única por nota/venta
+    unicos: list[VentaCasheaFinanzas] = []
+    vistos_venta: set[int] = set()
+    for f in filas:
+        if f.venta_id in vistos_venta:
+            continue
+        vistos_venta.add(f.venta_id)
+        unicos.append(f)
+    return unicos
 
 
 def _serializar_item(r: VentaCasheaFinanzas) -> dict[str, Any]:
@@ -83,6 +97,7 @@ def _serializar_item(r: VentaCasheaFinanzas) -> dict[str, Any]:
         "cxc_id": r.cxc_id,
         "fecha_venta": r.fecha_venta.isoformat(),
         "numero_nota": r.numero_nota,
+        "numero_orden_cashea": getattr(r, "numero_orden_cashea", "") or "",
         "sucursal_id": r.sucursal_id,
         "sucursal": r.sucursal.nombre if r.sucursal else "",
         "cliente": r.cliente.nombre if r.cliente else "Cliente general",
@@ -116,12 +131,13 @@ def listar_ventas_cashea_finanzas(
     fecha_fin: date | None = Query(default=None),
     sucursal_id: int | None = Query(default=None),
     estado: str | None = Query(default=None),
+    orden_cashea: str | None = Query(default=None),
     q: str | None = Query(default=None),
     _usuario: Usuario = Depends(requerir_direccion_lectura),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     """Lista operaciones Cashea alimentadas desde POS con conversiones, 4%+4%+IVA+ISLR y neto real. Solo ADMIN/DIRECTOR."""
-    filas = _consultar_registros(bd, fecha_inicio, fecha_fin, sucursal_id, estado, q)
+    filas = _consultar_registros(bd, fecha_inicio, fecha_fin, sucursal_id, estado, q, orden_cashea=orden_cashea)
 
     tot_reg_usd = sum((Decimal(r.total_precio_regular_usd or 0) for r in filas), Decimal("0"))
     tot_reg_usdt = sum((Decimal(r.total_precio_regular_usdt or 0) for r in filas), Decimal("0"))
@@ -168,6 +184,55 @@ def listar_ventas_cashea_finanzas(
         },
         "items": [_serializar_item(r) for r in filas],
     }
+
+
+class ActualizarOrdenCasheaEntrada(BaseModel):
+    numero_orden_cashea: str = Field(min_length=2, max_length=80)
+
+
+@enrutador.patch("/{registro_id}/orden")
+def actualizar_numero_orden_cashea(
+    registro_id: int,
+    datos: ActualizarOrdenCasheaEntrada,
+    _usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Permite a DIRECCION o ADMINISTRACION editar/corregir el N° de Orden Cashea de una operación."""
+    reg = (
+        bd.query(VentaCasheaFinanzas)
+        .options(
+            joinedload(VentaCasheaFinanzas.sucursal),
+            joinedload(VentaCasheaFinanzas.cliente),
+            joinedload(VentaCasheaFinanzas.instrumento_cobro),
+        )
+        .filter(VentaCasheaFinanzas.id == registro_id)
+        .first()
+    )
+    if reg is None:
+        raise HTTPException(status_code=404, detail="Operación Cashea no encontrada.")
+
+    orden_limpia = datos.numero_orden_cashea.strip()
+    if not orden_limpia:
+        raise HTTPException(status_code=422, detail="El número de orden Cashea no puede estar vacío.")
+
+    duplicado = (
+        bd.query(VentaCasheaFinanzas)
+        .filter(
+            VentaCasheaFinanzas.id != registro_id,
+            VentaCasheaFinanzas.numero_orden_cashea == orden_limpia,
+        )
+        .first()
+    )
+    if duplicado is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"El N° de Orden Cashea '{orden_limpia}' ya está asignado a la nota {duplicado.numero_nota}.",
+        )
+
+    reg.numero_orden_cashea = orden_limpia
+    bd.commit()
+    bd.refresh(reg)
+    return _serializar_item(reg)
 
 
 class RegistrarCobroCasheaEntrada(BaseModel):

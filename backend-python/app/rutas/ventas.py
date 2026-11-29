@@ -803,7 +803,21 @@ def crear_venta(
         )
 
     cashea_calc: dict[str, Any] | None = None
+    orden_cashea_final = (datos.numero_orden_cashea or "").strip()
     if calc["usa_cashea"] and calc["total_cashea_usd"] > 0:
+        if not orden_cashea_final:
+            for p_calc in calc["pagos"]:
+                inst_p = p_calc["instrumento"]
+                if "cashea" in (inst_p.nombre or "").lower():
+                    ref_p = (p_calc["entrada"].referencia or "").strip()
+                    if ref_p:
+                        orden_cashea_final = ref_p
+                        break
+        if not orden_cashea_final:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Para registrar una venta con Cashea es obligatorio indicar el N° de Orden Cashea (numero_orden_cashea).",
+            )
         from app.servicios.cashea import calcular_desglose_cashea
 
         inicial_cobrada = max(
@@ -1026,6 +1040,7 @@ def crear_venta(
                     cliente_id=datos.cliente_id,
                     fecha_venta=fecha_op,
                     numero_nota=numero_venta,
+                    numero_orden_cashea=orden_cashea_final,
                     tasa_bcv_aplicada=cashea_calc["tasa_bcv_aplicada"],
                     tasa_usdt_aplicada=cashea_calc["tasa_usdt_aplicada"],
                     total_precio_regular_usd=cashea_calc["total_precio_regular_usd"],
@@ -1096,7 +1111,7 @@ def crear_venta(
             pct_com = Decimal("0")
             if datos.origen_venta.value == "LEAD":
                 pct_com = Decimal("0.08")
-            elif asesor_v.rol in (RolUsuario.ENCARGADO_TIENDA.value, RolUsuario.LIDER.value):
+            elif asesor_v.rol in (RolUsuario.ENCARGADO_TIENDA.value, RolUsuario.LIDER.value, RolUsuario.LIDER_VENTAS.value):
                 pct_com = Decimal("0.05")
             elif asesor_v.rol == RolUsuario.ASESORA.value:
                 pct_com = Decimal("0.01")
@@ -1133,6 +1148,50 @@ def crear_venta(
                 "debe_usd": Decimal("0"),
                 "haber_usd": cashea_calc["cashea_total_cargos_usd"],
                 "nota": f"Descuento cargos Cashea sobre CxC {numero_venta}",
+            }
+        )
+
+    # Vuelto en Bs por Pago Móvil (calculado a tasa USDT, plazo próximo día hábil en la mañana)
+    vuelto_pm_creado = None
+    if datos.vuelto_pago_movil is not None and Decimal(datos.vuelto_pago_movil.monto_usd) > 0:
+        from datetime import timedelta
+        from app.modelos_finanzas import VueltoPagoMovil
+        from app.servicios.tasas_externas import calcular_fecha_valor_bcv
+
+        vpm_usd = Decimal(datos.vuelto_pago_movil.monto_usd).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        tasa_usdt_vpm = Decimal(calc["tasa_usdt"] or calc["tasa_bcv"] or Decimal("1"))
+        vpm_bs = (vpm_usd * tasa_usdt_vpm).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        fecha_limite = calcular_fecha_valor_bcv(fecha_op + timedelta(days=1))
+        vuelto_pm_creado = VueltoPagoMovil(
+            venta_id=venta.id,
+            sucursal_id=datos.sucursal_id,
+            cliente_id=datos.cliente_id,
+            fecha_venta=fecha_op,
+            fecha_limite_pago=fecha_limite,
+            monto_usd=vpm_usd,
+            tasa_usdt_aplicada=tasa_usdt_vpm,
+            monto_bs=vpm_bs,
+            telefono_destino=datos.vuelto_pago_movil.telefono_destino.strip(),
+            cedula_destino=datos.vuelto_pago_movil.cedula_destino.strip(),
+            banco_destino=datos.vuelto_pago_movil.banco_destino.strip(),
+            nota=datos.vuelto_pago_movil.nota.strip() or f"Vuelto Pago Móvil nota {numero_venta}",
+            estado="PENDIENTE",
+        )
+        bd.add(vuelto_pm_creado)
+        lineas_vta.append(
+            {
+                "cuenta_codigo": "1.1.01",
+                "debe_usd": vpm_usd,
+                "haber_usd": Decimal("0"),
+                "nota": f"Excedente recibido por vuelto Pago Móvil {numero_venta}",
+            }
+        )
+        lineas_vta.append(
+            {
+                "cuenta_codigo": "2.1.01",
+                "debe_usd": Decimal("0"),
+                "haber_usd": vpm_usd,
+                "nota": f"Vuelto por pagar Pago Móvil (Bs {vpm_bs:,.2f} a USDT {tasa_usdt_vpm}) {numero_venta}",
             }
         )
 

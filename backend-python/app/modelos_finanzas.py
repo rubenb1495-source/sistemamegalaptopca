@@ -282,6 +282,7 @@ class VentaCasheaFinanzas(Base):
     cliente_id: Mapped[int | None] = mapped_column(ForeignKey("terceros.id"), nullable=True)
     fecha_venta: Mapped[date] = mapped_column(Date, index=True, nullable=False)
     numero_nota: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
+    numero_orden_cashea: Mapped[str] = mapped_column(String(80), default="", index=True, nullable=False)
 
     tasa_bcv_aplicada: Mapped[Decimal] = mapped_column(Numeric(14, 4), default=Decimal("0"), nullable=False)
     tasa_usdt_aplicada: Mapped[Decimal] = mapped_column(Numeric(14, 4), default=Decimal("0"), nullable=False)
@@ -492,3 +493,55 @@ class CuentaPorPagar(Base):
     origen_tipo: Mapped[str] = mapped_column(String(40), default="FACTURA", nullable=False)
     origen_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class VueltoPagoMovil(Base):
+    __tablename__ = "vueltos_pago_movil"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    venta_id: Mapped[int] = mapped_column(ForeignKey("ventas.id"), index=True, nullable=False)
+    sucursal_id: Mapped[int] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=False)
+    cliente_id: Mapped[int | None] = mapped_column(ForeignKey("terceros.id"), nullable=True)
+    fecha_venta: Mapped[date] = mapped_column(Date, index=True, nullable=False)
+    fecha_limite_pago: Mapped[date] = mapped_column(Date, index=True, nullable=False)
+    monto_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    tasa_usdt_aplicada: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    monto_bs: Mapped[Decimal] = mapped_column(Numeric(16, 2), nullable=False)
+    telefono_destino: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    cedula_destino: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    banco_destino: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    estado: Mapped[str] = mapped_column(String(20), default="PENDIENTE", nullable=False, index=True)  # PENDIENTE | PAGADO | ANULADO
+    fecha_pago: Mapped[date | None] = mapped_column(Date, nullable=True)
+    instrumento_pago_id: Mapped[int | None] = mapped_column(ForeignKey("instrumentos_financieros.id"), nullable=True)
+    pago_id: Mapped[int | None] = mapped_column(ForeignKey("pagos.id"), nullable=True)
+    referencia_pago: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    pagado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    venta = relationship("Venta")
+    sucursal = relationship("Sucursal")
+    cliente = relationship("Tercero")
+    instrumento_pago = relationship("InstrumentoFinanciero")
+    pago = relationship("Pago")
+    pagado_por = relationship("Usuario")
+
+
+class EquipoVentas(Base):
+    __tablename__ = "equipos_ventas"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    codigo: Mapped[str] = mapped_column(String(40), unique=True, index=True, nullable=False)
+    nombre: Mapped[str] = mapped_column(String(120), nullable=False)
+    lider_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    sucursal_id: Mapped[int | None] = mapped_column(ForeignKey("sucursales.id"), nullable=True)
+    meta_mensual_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("10000.00"), nullable=False)
+    color_hex: Mapped[str] = mapped_column(String(20), default="#0FA8E0", nullable=False)
+    activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    actualizado_en: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    lider = relationship("Usuario")
+    sucursal = relationship("Sucursal")

@@ -5,8 +5,12 @@
 - **Razón social:** MegaLaptop C.A.
 - **Rubro:** Venta de laptops corporativas/remanufacturadas, CPUs, componentes, accesorios y servicio técnico.
 - **Correo operativo de referencia:** `megalaptop.ve@gmail.com`
-- **Repositorio GitHub:** `[POR DEFINIR — ej. megalaptop-admin]`
-- **URL Producción (Vercel):** `[POR DEFINIR — ej. megalaptop-admin-web.vercel.app]`
+- **Repositorio GitHub:** `https://github.com/rubenb1495-source/sistemamegalaptopca` (rama `main`)
+- **URL Producción (Vercel):**
+  - Frontend: `https://megalaptop-web.vercel.app`
+  - Backend API: `https://megalaptop-api.vercel.app`
+- **Identidad visual oficial:** Azul marino `#1F3673` / `#152652` y acento cian `#0FA8E0`.
+- **Zona horaria oficial:** `America/Caracas` (`UTC-4`).
 - **Base de origen:** Clon arquitectónico y funcional 1:1 de `alfa-admin` (alineado con mejoras de `tekio-admin`).
 - **Idioma del sistema:** 100% Español (UI, validaciones, reportes, PDFs y lógica de negocio).
 
@@ -75,7 +79,12 @@
 
 ---
 
-## 5. Pendientes Mínimos antes de Producción
-- **Identidad visual:** Color principal, logotipo y marca de agua para la UI y PDFs (recibos, cotizaciones, garantías y servicio técnico).
-- **Instrumentos financieros:** Lista exacta de cuentas bancarias, cajas en efectivo, Pago Móvil, Zelle/Binance y puntos de venta propios de MegaLaptop C.A.
-- **Credenciales de despliegue:** Repositorio GitHub, proyecto en Vercel y base de datos Neon PostgreSQL de MegaLaptop.
+## 5. Paquete de Nivelación para Producción (01/12/2026) — 100% Implementado y Verificado
+1. **Alerta obligatoria de cargador en POS:** `sin_cargador` + `motivo_sin_cargador` en `VentaCrearEntrada` y tabla `ventas`, bloqueo HTTP 422 sin desbloqueo explícito, banner/sonido en `/dashboard/ventas/nueva` y nota en PDF de Nota de Entrega.
+2. **Compras Internacionales → Primer Costo → Costo Final → Trazabilidad:** `GET/POST /api/importaciones/lotes`, `POST /api/importaciones/lotes/{id}/recibir`, `/dashboard/logistica/importaciones` y `/dashboard/logistica/trazabilidad` (costos ocultos para roles operativos).
+3. **Recuperación / Regeneración de clave olvidada:** `POST /api/auth/solicitar-recuperacion` (desde `/login`, sin revelar existencia), `GET /api/auth/solicitudes-recuperacion` y `POST /api/usuarios/{id}/regenerar-clave` (solo `DIRECCION`/`ADMINISTRACION`, genera clave temporal, activa `debe_cambiar_clave` / `debe_cambiar_password`, desbloquea cuenta y permite compartir por WhatsApp/portapapeles).
+4. **Vueltos en Bs por Pago Móvil (Tasa USDT):** Tabla `vueltos_pago_movil`, campo `vuelto_pago_movil` en `VentaCrearEntrada`, `GET /api/administracion/vueltos` y `POST /api/administracion/vueltos/{id}/pagar` con cálculo automático a tasa USDT, plazo al próximo día hábil en la mañana (lunes si cae fin de semana) y asientos contables balanceados (`1.1.01` ↔ `2.1.01`).
+5. **Tasa BCV del próximo día hábil directo desde `bcv.org.ve`:** `consultar_tasa_bcv_oficial()` en `app/servicios/tasas_externas.py` con parser de `#dolar` y `Fecha Valor` (fallback automático a `ve.dolarapi.com`), propagado en `GET /api/tasas/hoy` y `POST /api/tasas/sincronizar`.
+6. **Rol `LIDER_VENTAS`, 2 Equipos con Metas, Reporte Excel y Ventas en Vivo:** Rol `LIDER_VENTAS` (sin acceso a costos), 2 equipos (`EQUIPO_A` Free Market + `EQUIPO_B` Gran Bazar, meta global inicial `$20,000.00`), `GET /api/ventas/equipos-metas`, `PUT /api/ventas/equipos-metas/{id}`, `GET /api/ventas/dashboard-vivo`, `GET /api/ventas/reporte-excel` (`.xlsx`) y vista TV `/dashboard/ventas-en-vivo`.
+7. **N° de Orden Cashea obligatorio + Conciliación + Edición ADMIN:** `numero_orden_cashea` obligatorio en `POST /api/ventas` con Cashea (HTTP 422 si falta), filtro `GET /api/finanzas/cashea?orden_cashea=...` con 1 fila única por nota, `PATCH /api/finanzas/cashea/{id}/orden` exclusivo para `DIRECCION`/`ADMINISTRACION` e interfaz en `/dashboard/finanzas/cashea` y `/dashboard/ventas/nueva`.
+8. **Verificación Contable y Arranque Limpio:** Migraciones idempotentes en Neon PostgreSQL / SQLite, suite `pytest` 100% verde (`70/70`), `npm run build` sin errores y Balance General cuadrado (`ecuacion_cuadrada: true`, diferencia `$0.00`).

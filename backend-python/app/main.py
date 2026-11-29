@@ -15,7 +15,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import admin_importacion, administracion, alertas, apertura, autenticacion, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, logistica, logistica_avanzada, operaciones, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas
+from app.rutas import admin_importacion, administracion, alertas, apertura, autenticacion, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, logistica, logistica_avanzada, operaciones, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -146,6 +146,7 @@ def asegurar_columnas_compatibles() -> None:
             ("bonos_fijos_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
             ("tipo_contrato", "VARCHAR(40) NOT NULL DEFAULT ''"),
             ("cuenta_bancaria_pago", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("equipo_ventas_id", "INTEGER NULL"),
         ]
         for nombre_col, ddl_col in nuevas_usuarios:
             if nombre_col not in columnas_usr:
@@ -295,6 +296,16 @@ def asegurar_columnas_compatibles() -> None:
                     conexion.execute(
                         text(f"ALTER TABLE equipos ADD COLUMN {nombre_col} {ddl_col}")
                     )
+    if inspector.has_table("ventas_cashea_finanzas"):
+        columnas_vcf = {col["name"] for col in inspector.get_columns("ventas_cashea_finanzas")}
+        if "numero_orden_cashea" not in columnas_vcf:
+            with motor.begin() as conexion:
+                conexion.execute(
+                    text(
+                        "ALTER TABLE ventas_cashea_finanzas "
+                        "ADD COLUMN numero_orden_cashea VARCHAR(80) NOT NULL DEFAULT ''"
+                    )
+                )
 
 
 @asynccontextmanager
@@ -306,6 +317,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         ejecutar_semilla(bd)
         ejecutar_semilla_finanzas(bd)
         ejecutar_semilla_contabilidad(bd)
+        vueltos_y_metas.asegurar_equipos_ventas_base(bd)
         # Migración segura: asignar usuario = nombre a usuarios existentes con acceso sin usuario
         from app.modelos import Usuario
 
@@ -382,3 +394,4 @@ app.include_router(cierre_diario.enrutador)
 app.include_router(operaciones.enrutador)
 app.include_router(apertura.enrutador)
 app.include_router(flujo_importacion.enrutador)
+app.include_router(vueltos_y_metas.enrutador)

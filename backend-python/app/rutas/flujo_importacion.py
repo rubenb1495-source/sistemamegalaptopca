@@ -153,6 +153,7 @@ class CompraInternacionalLoteEntrada(BaseModel):
 
 
 @enrutador.get("/api/logistica/compras/internacionales")
+@enrutador.get("/api/importaciones/lotes")
 def listar_compras_internacionales(
     estado: str | None = Query(default=None),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_LOGISTICA)),
@@ -171,6 +172,7 @@ def listar_compras_internacionales(
 
 
 @enrutador.post("/api/logistica/compras/internacional", status_code=status.HTTP_201_CREATED)
+@enrutador.post("/api/importaciones/lotes", status_code=status.HTTP_201_CREATED)
 def crear_compra_internacional_lote(
     datos: CompraInternacionalLoteEntrada,
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_LOGISTICA)),
@@ -250,6 +252,7 @@ class RecepcionVenezuelaEntrada(BaseModel):
 
 
 @enrutador.post("/api/logistica/compras/{compra_id}/recibir-venezuela", status_code=status.HTTP_201_CREATED)
+@enrutador.post("/api/importaciones/lotes/{compra_id}/recibir", status_code=status.HTTP_201_CREATED)
 def recibir_compra_internacional_venezuela(
     compra_id: int,
     datos: RecepcionVenezuelaEntrada,

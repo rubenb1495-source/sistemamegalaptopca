@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import re
+import ssl
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta
@@ -8,7 +10,24 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 
+URL_BCV_OFICIAL = "https://www.bcv.org.ve/"
 URL_DOLARAPI_VE = "https://ve.dolarapi.com/v1/dolares"
+
+_MESES_ES: dict[str, int] = {
+    "enero": 1,
+    "febrero": 2,
+    "marzo": 3,
+    "abril": 4,
+    "mayo": 5,
+    "junio": 6,
+    "julio": 7,
+    "agosto": 8,
+    "septiembre": 9,
+    "setiembre": 9,
+    "octubre": 10,
+    "noviembre": 11,
+    "diciembre": 12,
+}
 
 # Feriados nacionales fijos de Venezuela (mes, día) + feriados bancarios configurables
 FERIADOS_FIJOS_VE: frozenset[tuple[int, int]] = frozenset(
@@ -94,12 +113,99 @@ def _parsear_fecha_iso(valor: Any) -> date | None:
             return None
 
 
-def consultar_tasas_automaticas(timeout_segundos: float = 5.0) -> dict[str, Any] | None:
+def parsear_html_bcv(html: str) -> tuple[Decimal | None, date | None]:
     """
-    Consulta las tasas oficiales (BCV) y paralela/USDT en tiempo real desde ve.dolarapi.com.
-    Devuelve {"tasa_bcv": Decimal, "tasa_usdt": Decimal, "fuente_tasa": "API_VIVO", "fecha_valor_bcv": date | None}
-    o None si ocurre cualquier error de red, timeout o formato (nunca lanza excepción).
+    Extrae la tasa oficial USD y la Fecha Valor publicada en https://www.bcv.org.ve/.
+    Soporta tanto el atributo `content="YYYY-MM-DD..."` de Drupal como texto en español
+    (ej. `Lunes, 30 Noviembre 2026`).
     """
+    if not html:
+        return None, None
+
+    tasa_bcv: Decimal | None = None
+    m_dolar = re.search(
+        r'id=["\']dolar["\'][\s\S]{0,1200}?<strong>\s*([0-9][0-9\.,]+)\s*</strong>',
+        html,
+        flags=re.IGNORECASE,
+    )
+    if m_dolar:
+        crudo_num = m_dolar.group(1).strip()
+        # Formato venezolano: miles con punto, decimales con coma (ej. 54,1234 o 1.234,5678)
+        if "," in crudo_num:
+            normalizado = crudo_num.replace(".", "").replace(",", ".")
+        else:
+            normalizado = crudo_num
+        tasa_bcv = _a_decimal_positivo(normalizado)
+
+    fecha_valor: date | None = None
+    # 1. Atributo content ISO dentro de span.date-display-single
+    m_iso = re.search(
+        r'date-display-single[^>]*content=["\'](\d{4}-\d{2}-\d{2})',
+        html,
+        flags=re.IGNORECASE,
+    )
+    if m_iso:
+        fecha_valor = _parsear_fecha_iso(m_iso.group(1))
+    else:
+        # 2. Texto en español cerca de "Fecha Valor"
+        m_es = re.search(
+            r"Fecha\s+Valor[\s\S]{0,200}?(\d{1,2})\s+(?:de\s+)?([A-Za-zÁÉÍÓÚáéíóúñÑ]+)\s+(?:de\s+)?(\d{4})",
+            html,
+            flags=re.IGNORECASE,
+        )
+        if m_es:
+            try:
+                dia = int(m_es.group(1))
+                mes = _MESES_ES.get(m_es.group(2).strip().lower())
+                anio = int(m_es.group(3))
+                if mes:
+                    fecha_valor = date(anio, mes, dia)
+            except ValueError:
+                fecha_valor = None
+
+    return tasa_bcv, fecha_valor
+
+
+def consultar_tasa_bcv_oficial(timeout_segundos: float = 5.0) -> dict[str, Any] | None:
+    """
+    Consulta directamente la tasa oficial USD y fecha valor desde https://www.bcv.org.ve/.
+    Incluye fallback de contexto SSL para el certificado raíz heredado del BCV.
+    """
+    req = urllib.request.Request(
+        URL_BCV_OFICIAL,
+        headers={
+            "Accept": "text/html,application/xhtml+xml",
+            "User-Agent": "Mozilla/5.0 (compatible; MegaLaptopAdmin/1.0)",
+        },
+        method="GET",
+    )
+    html = ""
+    for usar_ssl_relajado in (False, True):
+        try:
+            ctx = ssl._create_unverified_context() if usar_ssl_relajado else None
+            with urllib.request.urlopen(req, timeout=timeout_segundos, context=ctx) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    return None
+                html = resp.read().decode("utf-8", errors="replace")
+                break
+        except ssl.SSLError:
+            if usar_ssl_relajado:
+                return None
+            continue
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            return None
+
+    tasa_bcv, fecha_valor = parsear_html_bcv(html)
+    if tasa_bcv is None:
+        return None
+    return {
+        "tasa_bcv": tasa_bcv,
+        "fecha_valor_bcv": fecha_valor,
+        "fuente_tasa": "BCV_OFICIAL",
+    }
+
+
+def _consultar_dolarapi(timeout_segundos: float = 5.0) -> dict[str, Any] | None:
     req = urllib.request.Request(
         URL_DOLARAPI_VE,
         headers={
@@ -142,14 +248,47 @@ def consultar_tasas_automaticas(timeout_segundos: float = 5.0) -> dict[str, Any]
         elif fuente == "paralelo" or "paralelo" in nombre or "usdt" in nombre:
             tasa_usdt = valor
 
-    if tasa_bcv is None:
+    if tasa_bcv is None and tasa_usdt is None:
         return None
-    if tasa_usdt is None:
-        tasa_usdt = tasa_bcv
 
     return {
         "tasa_bcv": tasa_bcv,
         "tasa_usdt": tasa_usdt,
-        "fuente_tasa": "API_VIVO",
+        "fecha_valor_bcv": fecha_valor_bcv,
+    }
+
+
+def consultar_tasas_automaticas(timeout_segundos: float = 5.0) -> dict[str, Any] | None:
+    """
+    Consulta la tasa oficial BCV directamente desde https://www.bcv.org.ve/ (con fecha valor
+    oficial del próximo día hábil en fines de semana/feriados) y la tasa USDT desde ve.dolarapi.com
+    (que además sirve de respaldo si bcv.org.ve no responde).
+    Nunca lanza excepción.
+    """
+    bcv_oficial = consultar_tasa_bcv_oficial(timeout_segundos=timeout_segundos)
+    dolarapi = _consultar_dolarapi(timeout_segundos=timeout_segundos)
+
+    tasa_bcv: Decimal | None = None
+    fecha_valor_bcv: date | None = None
+    fuente_tasa = "API_VIVO"
+
+    if bcv_oficial is not None:
+        tasa_bcv = bcv_oficial["tasa_bcv"]
+        fecha_valor_bcv = bcv_oficial.get("fecha_valor_bcv")
+        fuente_tasa = "BCV_OFICIAL"
+    elif dolarapi is not None and dolarapi.get("tasa_bcv") is not None:
+        tasa_bcv = dolarapi["tasa_bcv"]
+        fecha_valor_bcv = dolarapi.get("fecha_valor_bcv")
+        fuente_tasa = "API_VIVO"
+
+    if tasa_bcv is None:
+        return None
+
+    tasa_usdt = (dolarapi or {}).get("tasa_usdt") or tasa_bcv
+
+    return {
+        "tasa_bcv": tasa_bcv,
+        "tasa_usdt": tasa_usdt,
+        "fuente_tasa": fuente_tasa,
         "fecha_valor_bcv": fecha_valor_bcv,
     }

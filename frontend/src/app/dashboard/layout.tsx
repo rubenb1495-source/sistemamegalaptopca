@@ -174,6 +174,17 @@ export default function DisenoDashboard({
           visible: true,
         },
         {
+          href: "/dashboard/ventas-en-vivo",
+          etiqueta: "Ventas en Vivo (TV)",
+          icono: <TrendingUp className="w-4 h-4 shrink-0" />,
+          visible:
+            esAdmin ||
+            esDirector ||
+            usuario.rol === "LIDER_VENTAS" ||
+            usuario.rol === "LIDER" ||
+            usuario.rol === "ENCARGADO_TIENDA",
+        },
+        {
           href: "/dashboard/cotizaciones",
           etiqueta: "Cotizaciones",
           icono: <ClipboardList className="w-4 h-4 shrink-0" />,
@@ -216,6 +227,12 @@ export default function DisenoDashboard({
           etiqueta: "Ingresos y Compras",
           icono: <ShoppingBag className="w-4 h-4 shrink-0" />,
           visible: esAdmin,
+        },
+        {
+          href: "/dashboard/logistica/importaciones",
+          etiqueta: "Importaciones (Lotes)",
+          icono: <Plane className="w-4 h-4 shrink-0" />,
+          visible: esLogistica,
         },
         {
           href: "/dashboard/logistica/guias",

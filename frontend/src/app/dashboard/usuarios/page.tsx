@@ -32,6 +32,7 @@ import type {
 
 const ROLES_DISPONIBLES: RolUsuario[] = [
   "DIRECTOR",
+  "LIDER_VENTAS",
   "ASESORA",
   "ENCARGADO_TIENDA",
   "TECNICO",
@@ -46,6 +47,7 @@ const ETIQUETAS_ROL: Record<string, string> = {
   ADMINISTRACION: "Administración (Admin Total)",
   DIRECTOR: "Director (Solo Lectura Ejecutiva)",
   LOGISTICA: "Logística",
+  LIDER_VENTAS: "Líder de Ventas (Equipos, Metas y TV)",
   ENCARGADO_TIENDA: "Encargado de Tienda (5% Pasillo / 8% Lead)",
   LIDER: "Encargado de Tienda (5% Pasillo / 8% Lead)",
   ASESORA: "Asesor (1% Pasillo / 8% Lead)",
@@ -58,6 +60,7 @@ const ETIQUETA_CORTA_ROL: Record<string, string> = {
   ADMINISTRACION: "Administración",
   DIRECTOR: "Director (Solo Lectura)",
   LOGISTICA: "Logística",
+  LIDER_VENTAS: "Líder de Ventas",
   ENCARGADO_TIENDA: "Encargado (5%/8%)",
   LIDER: "Encargado (5%/8%)",
   ASESORA: "Asesor (1%/8%)",

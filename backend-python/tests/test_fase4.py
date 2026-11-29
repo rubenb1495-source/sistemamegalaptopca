@@ -465,6 +465,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
         headers=cab_asesora,
         json={
             "sin_cargador": True,
+            "numero_orden_cashea": "CSH-FASE4-001",
             "sucursal_id": central_id,
             "asesor_id": asesora_u["id"],
             "items": [{"equipo_id": eq["id"]}],
@@ -606,6 +607,7 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
         headers=cab_asesora,
         json={
             "sin_cargador": True,
+            "numero_orden_cashea": "CSH-FASE4-001",
             "sucursal_id": central_id,
             "asesor_id": tecnico_u["id"],
             "tecnico_id": tecnico_u["id"],

@@ -210,6 +210,12 @@ export default function PaginaNuevaVentaPOS() {
   ]);
 
   const [simulacion, setSimulacion] = useState<SimulacionVenta | null>(null);
+  const [numeroOrdenCashea, setNumeroOrdenCashea] = useState("");
+  const [vueltoPmActivo, setVueltoPmActivo] = useState(false);
+  const [vueltoPmUsd, setVueltoPmUsd] = useState("");
+  const [vueltoPmTelefono, setVueltoPmTelefono] = useState("");
+  const [vueltoPmCedula, setVueltoPmCedula] = useState("");
+  const [vueltoPmBanco, setVueltoPmBanco] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [ventaCreada, setVentaCreada] = useState<VentaResumen | null>(null);
   const [copiado, setCopiado] = useState(false);
@@ -857,6 +863,21 @@ export default function PaginaNuevaVentaPOS() {
           }
         : null;
 
+    if (usaCasheaEfectivo && !numeroOrdenCashea.trim()) {
+      setError("Para registrar una venta con Cashea debes indicar el N° de Orden Cashea.");
+      return;
+    }
+
+    const vueltoPmPayload =
+      vueltoPmActivo && Number(vueltoPmUsd) > 0
+        ? {
+            monto_usd: Number(vueltoPmUsd),
+            telefono_destino: vueltoPmTelefono.trim(),
+            cedula_destino: vueltoPmCedula.trim(),
+            banco_destino: vueltoPmBanco.trim(),
+          }
+        : null;
+
     setGuardando(true);
     try {
       const creada = await solicitarApi<VentaResumen>("/api/ventas", {
@@ -879,6 +900,8 @@ export default function PaginaNuevaVentaPOS() {
             descripcion_servicio: (c.descripcion_servicio ?? "").trim(),
           })),
           pagos: pagosValidos,
+          numero_orden_cashea: usaCasheaEfectivo ? numeroOrdenCashea.trim() : "",
+          vuelto_pago_movil: vueltoPmPayload,
           queda_con_saldo: quedaConSaldo,
           sin_cargador: faltaCargador && sinCargadorAutorizado,
           motivo_sin_cargador:
@@ -2348,6 +2371,75 @@ export default function PaginaNuevaVentaPOS() {
             />
             Permitir registrar como Cuenta por Cobrar (CON_SALDO)
           </label>
+
+          {usaCasheaEfectivo && (
+            <div className="p-3.5 rounded-xl border-2 border-amber-300 bg-amber-50/70 space-y-1.5">
+              <label className="block text-xs font-black text-amber-900">
+                N° de Orden Cashea (obligatorio) *
+              </label>
+              <input
+                type="text"
+                required
+                value={numeroOrdenCashea}
+                onChange={(e) => setNumeroOrdenCashea(e.target.value)}
+                placeholder="Ej: CSH-2026-001245"
+                className="w-full px-3 py-2 rounded-lg border border-amber-300 bg-white text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
+              />
+            </div>
+          )}
+
+          {/* Vuelto en Bs por Pago Móvil (Tasa USDT) */}
+          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={vueltoPmActivo}
+                onChange={(e) => setVueltoPmActivo(e.target.checked)}
+              />
+              Registrar Vuelto en Bs por Pago Móvil (calculado a tasa USDT)
+            </label>
+            {vueltoPmActivo && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  value={vueltoPmUsd}
+                  onChange={(e) => setVueltoPmUsd(e.target.value)}
+                  placeholder="Monto vuelto USD *"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                />
+                <input
+                  type="text"
+                  value={vueltoPmTelefono}
+                  onChange={(e) => setVueltoPmTelefono(e.target.value)}
+                  placeholder="Teléfono Pago Móvil (04xx...)"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                />
+                <input
+                  type="text"
+                  value={vueltoPmCedula}
+                  onChange={(e) => setVueltoPmCedula(e.target.value)}
+                  placeholder="Cédula titular (V-12345678)"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                />
+                <input
+                  type="text"
+                  value={vueltoPmBanco}
+                  onChange={(e) => setVueltoPmBanco(e.target.value)}
+                  placeholder="Banco destino (Banesco, Mercantil...)"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                />
+                {Number(vueltoPmUsd) > 0 && tasaHoy?.tasa_usdt && (
+                  <p className="sm:col-span-2 text-[11px] font-bold text-[#1F3673]">
+                    Monto estimado a pagar por Pago Móvil:{" "}
+                    {formatearBs(Number(vueltoPmUsd) * Number(tasaHoy.tasa_usdt))}{" "}
+                    (Tasa USDT: {Number(tasaHoy.tasa_usdt).toFixed(2)}) · Plazo: próximo día hábil en la mañana.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
 
           {faltaCargador && !sinCargadorAutorizado && (
             <div

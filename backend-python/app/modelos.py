@@ -31,6 +31,7 @@ class RolUsuario(str, Enum):
     DIRECTOR = "DIRECTOR"
     LOGISTICA = "LOGISTICA"
     LIDER = "LIDER"
+    LIDER_VENTAS = "LIDER_VENTAS"
     ENCARGADO_TIENDA = "ENCARGADO_TIENDA"
     ASESORA = "ASESORA"
     TECNICO = "TECNICO"
@@ -91,6 +92,7 @@ class Usuario(Base):
     tipo_contrato: Mapped[str] = mapped_column(String(40), default="", nullable=False)
     cuenta_bancaria_pago: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     sucursal_id: Mapped[int | None] = mapped_column(ForeignKey("sucursales.id"), nullable=True)
+    equipo_ventas_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
     activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     motivo_estado: Mapped[str | None] = mapped_column(String(255), nullable=True)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

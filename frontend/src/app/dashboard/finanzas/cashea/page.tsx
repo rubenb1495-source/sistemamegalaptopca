@@ -29,6 +29,7 @@ interface CasheaOperacionItem {
   venta_id: number;
   fecha_venta: string;
   numero_nota: string;
+  numero_orden_cashea?: string;
   sucursal_id: number;
   sucursal: string;
   cliente: string;
@@ -92,7 +93,11 @@ export default function PaginaFinanzasCashea() {
   const [fechaFin, setFechaFin] = useState("");
   const [sucursalId, setSucursalId] = useState("");
   const [estadoFiltro, setEstadoFiltro] = useState("");
+  const [ordenCasheaFiltro, setOrdenCasheaFiltro] = useState("");
   const [busqueda, setBusqueda] = useState("");
+  const [editandoOrdenId, setEditandoOrdenId] = useState<number | null>(null);
+  const [ordenEditValor, setOrdenEditValor] = useState("");
+  const [guardandoOrden, setGuardandoOrden] = useState(false);
 
   // Modal Registrar Cobro (solo ADMIN)
   const [itemCobro, setItemCobro] = useState<CasheaOperacionItem | null>(null);
@@ -109,9 +114,10 @@ export default function PaginaFinanzasCashea() {
     if (fechaFin) p.set("fecha_fin", fechaFin);
     if (sucursalId) p.set("sucursal_id", sucursalId);
     if (estadoFiltro) p.set("estado", estadoFiltro);
+    if (ordenCasheaFiltro.trim()) p.set("orden_cashea", ordenCasheaFiltro.trim());
     if (busqueda.trim()) p.set("q", busqueda.trim());
     return p.toString();
-  }, [fechaInicio, fechaFin, sucursalId, estadoFiltro, busqueda]);
+  }, [fechaInicio, fechaFin, sucursalId, estadoFiltro, ordenCasheaFiltro, busqueda]);
 
   const cargarDatos = useCallback(async () => {
     setCargando(true);
@@ -145,6 +151,31 @@ export default function PaginaFinanzasCashea() {
   useEffect(() => {
     void cargarDatos();
   }, [cargarDatos]);
+
+  const guardarOrdenCashea = async (registroId: number) => {
+    const limpio = ordenEditValor.trim();
+    if (!limpio) return;
+    setGuardandoOrden(true);
+    setError(null);
+    try {
+      await solicitarApi(`/api/finanzas/cashea/${registroId}/orden`, {
+        method: "PATCH",
+        body: JSON.stringify({ numero_orden_cashea: limpio }),
+      });
+      setEditandoOrdenId(null);
+      setOrdenEditValor("");
+      setExito(`N° de Orden Cashea actualizado a ${limpio}.`);
+      await cargarDatos();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo actualizar el N° de Orden Cashea."
+      );
+    } finally {
+      setGuardandoOrden(false);
+    }
+  };
 
   const abrirModalCobro = (it: CasheaOperacionItem) => {
     setItemCobro(it);
@@ -313,7 +344,14 @@ export default function PaginaFinanzasCashea() {
       </div>
 
       {/* Filtros */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <input
+          type="text"
+          value={ordenCasheaFiltro}
+          onChange={(e) => setOrdenCasheaFiltro(e.target.value)}
+          placeholder="Filtrar N° Orden Cashea..."
+          className="px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+        />
         <input
           type="text"
           value={busqueda}
@@ -374,6 +412,7 @@ export default function PaginaFinanzasCashea() {
                 <tr>
                   <th className="px-3 py-3">Fecha</th>
                   <th className="px-3 py-3"># Nota</th>
+                  <th className="px-3 py-3">N° Orden Cashea</th>
                   <th className="px-3 py-3">Cliente</th>
                   <th className="px-3 py-3">Sucursal</th>
                   <th className="px-3 py-3 text-right">Regular (USD/USDT/Bs)</th>
@@ -395,6 +434,51 @@ export default function PaginaFinanzasCashea() {
                     <td className="px-3 py-2.5">{it.fecha_venta}</td>
                     <td className="px-3 py-2.5 font-mono font-bold text-[#003566]">
                       {it.numero_nota}
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-xs">
+                      {editandoOrdenId === it.id && esAdmin ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={ordenEditValor}
+                            onChange={(e) => setOrdenEditValor(e.target.value)}
+                            className="w-28 px-2 py-1 rounded border border-slate-300 text-xs font-mono"
+                          />
+                          <button
+                            type="button"
+                            disabled={guardandoOrden}
+                            onClick={() => void guardarOrdenCashea(it.id)}
+                            className="px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            OK
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditandoOrdenId(null)}
+                            className="px-1.5 py-1 rounded bg-slate-200 text-slate-700 text-[10px] cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-slate-800">
+                            {it.numero_orden_cashea || "—"}
+                          </span>
+                          {esAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditandoOrdenId(it.id);
+                                setOrdenEditValor(it.numero_orden_cashea || "");
+                              }}
+                              className="text-[10px] text-[#0FA8E0] hover:underline font-sans font-bold cursor-pointer"
+                            >
+                              Editar
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 font-medium text-slate-800">{it.cliente}</td>
                     <td className="px-3 py-2.5 text-slate-600">{it.sucursal}</td>
