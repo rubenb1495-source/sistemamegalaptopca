@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -365,8 +366,14 @@ app.add_middleware(
 
 
 @app.get("/api/salud", tags=["Sistema"])
+@app.get("/api/health", tags=["Sistema"])
 def verificar_salud() -> dict[str, str]:
-    return {"estado": "activo", "servicio": "MegaLaptop C.A. API"}
+    entorno = (os.getenv("APP_ENV", "production") or "production").strip().lower()
+    return {
+        "estado": "activo",
+        "servicio": "MegaLaptop C.A. API",
+        "entorno": entorno,
+    }
 
 
 app.include_router(autenticacion.enrutador)

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
+import BannerStaging from "@/components/BannerStaging";
 import SplashMarca from "@/components/SplashMarca";
 import { MARCA_MEGALAPTOP } from "@/config/brand";
 import { ProveedorSesion } from "@/contexto/SesionContexto";
@@ -46,6 +47,7 @@ export default function DisenoRaiz({
   return (
     <html lang="es" className={plusJakarta.variable}>
       <body className="font-sans antialiased min-h-screen text-brand-ink">
+        <BannerStaging />
         <SplashMarca />
         <ProveedorSesion>{children}</ProveedorSesion>
       </body>

@@ -230,7 +230,7 @@ def descargar_plantillas_apertura_zip(
 
 class ResetCeroEntrada(BaseModel):
     password: str = Field(min_length=1)
-    frase_confirmacion: str = Field(min_length=1)
+    frase_confirmacion: str = Field(default="")
 
 
 @enrutador.post("/reset-cero")
@@ -240,9 +240,12 @@ def ejecutar_reset_en_cero(
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     """Limpia toda la data transaccional para arranque en cero, preservando catálogo, cuentas, sucursales y usuarios."""
+    import os
+
+    es_staging = (os.getenv("APP_ENV", "production") or "production").strip().lower() == "staging"
     if not usuario_actual.clave_hash or not verificar_clave(datos.password, usuario_actual.clave_hash):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Contraseña de administrador incorrecta.")
-    if datos.frase_confirmacion.strip().upper() != FRASE_CONFIRMACION_RESET:
+    if not es_staging and datos.frase_confirmacion.strip().upper() != FRASE_CONFIRMACION_RESET:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Frase de confirmación inválida. Escribe exactamente: {FRASE_CONFIRMACION_RESET}",
