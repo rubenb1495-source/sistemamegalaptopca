@@ -36,6 +36,7 @@ from app.seguridad import (
     puede_ver_costos,
     requerir_roles,
 )
+from app.utils.sku import generar_sku_desde_descripcion
 
 
 enrutador = APIRouter(prefix="/api/catalogo", tags=["Catálogo y Precios"])
@@ -188,24 +189,46 @@ def listar_catalogo(
     ).model_dump()
 
 
+@enrutador.get("/sugerir-sku")
+def sugerir_sku_catalogo(
+    descripcion: str = Query(default="", max_length=255),
+    categoria: str | None = Query(default=None, max_length=100),
+    _usuario: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve en tiempo real el SKU sugerido y único a partir de la descripción y categoría."""
+    if not descripcion.strip():
+        return {"sku_sugerido": "", "descripcion": "", "categoria": categoria or ""}
+    sku = generar_sku_desde_descripcion(bd, descripcion, categoria)
+    return {
+        "sku_sugerido": sku,
+        "descripcion": descripcion.strip(),
+        "categoria": (categoria or "").strip(),
+    }
+
+
 @enrutador.post("", status_code=status.HTTP_201_CREATED)
 def crear_articulo_catalogo(
     datos: ArticuloCrearEntrada,
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_GESTION_CATALOGO)),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
-    existente = bd.query(CatalogoArticulo).filter(CatalogoArticulo.sku == datos.sku).first()
-    if existente is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"El SKU '{datos.sku}' ya existe en el catálogo. No se permiten duplicados.",
-        )
+    sku_final = datos.sku
+    if not sku_final:
+        sku_final = generar_sku_desde_descripcion(bd, datos.descripcion, datos.categoria)
+    else:
+        existente = bd.query(CatalogoArticulo).filter(CatalogoArticulo.sku == sku_final).first()
+        if existente is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"El SKU '{sku_final}' ya existe en el catálogo. No se permiten duplicados.",
+            )
 
     hoy = obtener_fecha_hoy()
     fecha_vigencia = datos.fecha_vigencia or hoy
 
     nuevo_articulo = CatalogoArticulo(
-        sku=datos.sku,
+        sku=sku_final,
         descripcion=datos.descripcion,
         tipo=datos.tipo.value,
         categoria=datos.categoria,

@@ -15,9 +15,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
-from app.esquemas import normalizar_sku
+from app.esquemas import ArticuloCrearEntrada, normalizar_sku
 from app.esquemas_logistica import normalizar_serial
-from app.modelos import CatalogoArticulo, EstadoSucursal, RolUsuario, Sucursal, TipoArticulo, Usuario
+from app.modelos import CatalogoArticulo, CatalogoPrecio, EstadoSucursal, RolUsuario, Sucursal, TipoArticulo, Usuario
 from app.modelos_logistica import (
     Compra,
     CompraComponente,
@@ -42,6 +42,7 @@ from app.rutas.logistica import (
 from app.rutas.tasas import obtener_fecha_hoy
 from app.seguridad import obtener_usuario_actual, puede_ver_costos, requerir_admin, requerir_roles
 from app.servicios.contabilidad import crear_asiento_contable
+from app.utils.sku import generar_sku_desde_descripcion
 
 
 enrutador = APIRouter(tags=["Logística Avanzada y Preparaciones"])
@@ -236,7 +237,10 @@ def _verificar_permiso_tipo(tipo: str, usuario: Usuario) -> None:
 
 
 class ItemIngresoEntrada(BaseModel):
-    sku: str = Field(min_length=2, max_length=60)
+    sku: str | None = Field(default=None, max_length=60)
+    descripcion: str = Field(default="", max_length=255)
+    categoria: str = Field(default="General", max_length=100)
+    tipo: str = Field(default="COMPONENTE", max_length=20)
     serial: str | None = Field(default=None, max_length=120)
     cantidad: int = Field(default=1, ge=1)
     costo_unitario_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
@@ -244,7 +248,7 @@ class ItemIngresoEntrada(BaseModel):
     estado_inicial: str | None = Field(default="PENDIENTE_REVISION")
     nota: str = Field(default="", max_length=300)
 
-    @field_validator("serial", "estado_inicial", mode="before")
+    @field_validator("sku", "serial", "estado_inicial", mode="before")
     @classmethod
     def _vacio_a_none(cls, v: Any) -> Any:
         if isinstance(v, str) and not v.strip():
@@ -498,6 +502,36 @@ def _ejecutar_ingreso_inventario(
     }
 
 
+@enrutador.get("/api/inventario/componentes/sugerir-sku")
+def sugerir_sku_componente(
+    descripcion: str = Query(default="", max_length=255),
+    categoria: str | None = Query(default=None, max_length=100),
+    _usuario: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Vista previa en tiempo real del SKU sugerido para componentes, repuestos y accesorios."""
+    if not descripcion.strip():
+        return {"sku_sugerido": "", "descripcion": "", "categoria": categoria or ""}
+    sku = generar_sku_desde_descripcion(bd, descripcion, categoria)
+    return {
+        "sku_sugerido": sku,
+        "descripcion": descripcion.strip(),
+        "categoria": (categoria or "").strip(),
+    }
+
+
+@enrutador.post("/api/inventario/componentes", status_code=status.HTTP_201_CREATED)
+def crear_componente_inventario(
+    datos: ArticuloCrearEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_TRASLADOS_MASIVOS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Crea un componente, repuesto o accesorio con SKU opcional (autogenerado si viene vacío)."""
+    from app.rutas.catalogo import crear_articulo_catalogo
+
+    return crear_articulo_catalogo(datos=datos, usuario_actual=usuario_actual, bd=bd)
+
+
 @enrutador.post("/api/logistica/ingresos", status_code=status.HTTP_201_CREATED)
 def crear_ingreso_inventario(
     datos: IngresoInventarioCrearEntrada,
@@ -511,21 +545,58 @@ def crear_ingreso_inventario(
             detail="Almacén destino no encontrado o inactivo.",
         )
 
-    skus_unicos = {normalizar_sku(it.sku) for it in datos.items}
-    articulos = bd.query(CatalogoArticulo).filter(CatalogoArticulo.sku.in_(skus_unicos)).all()
+    skus_unicos = {normalizar_sku(it.sku) for it in datos.items if it.sku and it.sku.strip()}
+    articulos = bd.query(CatalogoArticulo).filter(CatalogoArticulo.sku.in_(skus_unicos)).all() if skus_unicos else []
     mapa_art = {a.sku: a for a in articulos}
 
     seriales_lote: set[str] = set()
+    skus_generados: set[str] = set()
     items_norm: list[dict[str, Any]] = []
+    hoy_op = obtener_fecha_hoy()
 
     for idx, it in enumerate(datos.items, start=1):
-        sku_norm = normalizar_sku(it.sku)
-        articulo = mapa_art.get(sku_norm)
-        if articulo is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Ítem #{idx}: el SKU '{sku_norm}' no existe en el catálogo.",
+        articulo: CatalogoArticulo | None = None
+        if it.sku and it.sku.strip():
+            sku_norm = normalizar_sku(it.sku)
+            articulo = mapa_art.get(sku_norm)
+            if articulo is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Ítem #{idx}: el SKU '{sku_norm}' no existe en el catálogo.",
+                )
+        else:
+            desc_limpia = (it.descripcion or it.nota or "").strip()
+            if len(desc_limpia) < 2:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Ítem #{idx}: si dejas el SKU vacío debes indicar la descripción para generarlo automáticamente.",
+                )
+            sku_norm = generar_sku_desde_descripcion(
+                bd, desc_limpia, categoria=it.categoria, reservados=skus_generados
             )
+            skus_generados.add(sku_norm)
+            tipo_norm = (it.tipo or "COMPONENTE").strip().upper()
+            if tipo_norm not in {TipoArticulo.COMPONENTE.value, TipoArticulo.ACCESORIO.value, TipoArticulo.SERVICIO.value}:
+                tipo_norm = TipoArticulo.COMPONENTE.value
+            articulo = CatalogoArticulo(
+                sku=sku_norm,
+                descripcion=desc_limpia,
+                tipo=tipo_norm,
+                categoria=(it.categoria or "General").strip() or "General",
+                activo=True,
+            )
+            bd.add(articulo)
+            bd.flush()
+            bd.add(
+                CatalogoPrecio(
+                    articulo_id=articulo.id,
+                    precio_promo_usd=it.precio_venta_usd if it.precio_venta_usd is not None else it.costo_unitario_usd,
+                    costo_referencia_usd=it.costo_unitario_usd,
+                    fecha_vigencia=hoy_op,
+                    creado_por_id=usuario_actual.id,
+                )
+            )
+            mapa_art[sku_norm] = articulo
         serial_norm: str | None = None
         if it.serial and it.serial.strip():
             serial_norm = normalizar_serial(it.serial)
@@ -855,13 +926,14 @@ def descargar_plantilla_excel(
 
     definiciones: dict[str, tuple[list[str], list[list[Any]], list[str]]] = {
         "COMPRA_NACIONAL": (
-            ["sku", "serial", "cantidad", "costo_unitario_usd", "precio_venta_usd", "estado_inicial", "nota"],
+            ["sku", "descripcion", "categoria", "serial", "cantidad", "costo_unitario_usd", "precio_venta_usd", "estado_inicial", "nota"],
             [
-                [sku_equipo_ejemplo, "SN-EJEMPLO-001", 1, 210.00, 290.00, "PENDIENTE_REVISION", "Laptop nacional ejemplo"],
-                [sku_comp_ejemplo, "", 10, 12.50, 25.00, "DISPONIBLE", "Cargadores ejemplo"],
+                [sku_equipo_ejemplo, "", "", "SN-EJEMPLO-001", 1, 210.00, 290.00, "PENDIENTE_REVISION", "Laptop nacional ejemplo"],
+                ["", "Cargador Lenovo 65W Tipo C", "CARG", "", 10, 12.50, 25.00, "DISPONIBLE", "SKU autogenerado desde descripción"],
             ],
             [
-                "sku (obligatorio): Código SKU exacto registrado en el Catálogo.",
+                "sku (Opcional: dejar vacío para generar automáticamente desde la descripción en componentes/repuestos/accesorios; obligatorio para equipos existentes).",
+                "descripcion / categoria: Obligatorio indicar descripcion si dejas sku vacío para autogenerarlo.",
                 "serial (obligatorio para equipos, vacío para componentes/accesorios): Serial único.",
                 "cantidad: 1 para equipos con serial; número entero >= 1 para componentes/accesorios.",
                 "costo_unitario_usd (obligatorio): Costo de compra unitario en USD.",
@@ -870,24 +942,25 @@ def descargar_plantilla_excel(
             ],
         ),
         "COMPRA_INTERNACIONAL": (
-            ["sku", "serial", "cantidad", "costo_unitario_usd", "precio_venta_usd", "estado_inicial", "nota"],
+            ["sku", "descripcion", "categoria", "serial", "cantidad", "costo_unitario_usd", "precio_venta_usd", "estado_inicial", "nota"],
             [
-                [sku_equipo_ejemplo, "SN-IMP-001", 1, 180.00, 290.00, "PENDIENTE_REVISION", "Importación USA"],
+                [sku_equipo_ejemplo, "", "", "SN-IMP-001", 1, 180.00, 290.00, "PENDIENTE_REVISION", "Importación USA"],
             ],
             [
                 "El costo de flete y aduana/otros ingresados en el formulario se prorratean automáticamente entre todas las unidades.",
-                "sku (obligatorio): Código SKU exacto registrado en el Catálogo.",
+                "sku (Opcional: dejar vacío para generar automáticamente desde la descripción en componentes/repuestos/accesorios).",
                 "serial (obligatorio para equipos, vacío para componentes/accesorios).",
                 "costo_unitario_usd (obligatorio): Costo FOB / proveedor unitario en USD antes de flete.",
             ],
         ),
         "CONSIGNACION": (
-            ["sku", "serial", "cantidad", "costo_acordado_usd", "precio_venta_usd", "estado_inicial", "nota"],
+            ["sku", "descripcion", "categoria", "serial", "cantidad", "costo_acordado_usd", "precio_venta_usd", "estado_inicial", "nota"],
             [
-                [sku_equipo_ejemplo, "SN-CONS-001", 1, 200.00, 285.00, "PENDIENTE_REVISION", "Consignación proveedor"],
+                [sku_equipo_ejemplo, "", "", "SN-CONS-001", 1, 200.00, 285.00, "PENDIENTE_REVISION", "Consignación proveedor"],
             ],
             [
                 "Todos los equipos ingresados se marcan automáticamente como Consignación.",
+                "sku (Opcional: dejar vacío para generar automáticamente desde la descripción en componentes/repuestos/accesorios).",
                 "costo_acordado_usd (obligatorio): Monto acordado a liquidar al consignante al venderse.",
                 "serial (obligatorio para equipos).",
             ],
@@ -1005,13 +1078,39 @@ def _validar_lote_importacion(
             else set()
         )
 
+        skus_autogenerados_lote: set[str] = set()
         for num_fila, raw, ser in pre_filas:
             errores: list[str] = []
             sku_raw = raw.get("sku", "").strip()
+            desc_raw = (raw.get("descripcion") or raw.get("nombre") or "").strip()
+            cat_raw = (raw.get("categoria") or "General").strip() or "General"
+            tipo_raw = (raw.get("tipo") or "COMPONENTE").strip().upper()
+            if tipo_raw not in {TipoArticulo.COMPONENTE.value, TipoArticulo.ACCESORIO.value, TipoArticulo.SERVICIO.value}:
+                tipo_raw = TipoArticulo.COMPONENTE.value
+
+            sku_autogenerado = False
             sku_norm = normalizar_sku(sku_raw) if sku_raw else ""
-            articulo = mapa_sku.get(sku_norm)
-            if not sku_norm or articulo is None:
-                errores.append(f"SKU '{sku_raw}' no existe en el catálogo.")
+            articulo = mapa_sku.get(sku_norm) if sku_norm else None
+
+            if not sku_norm:
+                if not ser and len(desc_raw) >= 2:
+                    sku_norm = generar_sku_desde_descripcion(
+                        bd, desc_raw, categoria=cat_raw, reservados=skus_autogenerados_lote
+                    )
+                    skus_autogenerados_lote.add(sku_norm)
+                    sku_autogenerado = True
+                else:
+                    errores.append("SKU vacío: indica un SKU existente o escribe una descripción para generarlo automáticamente.")
+            elif articulo is None:
+                if not ser and len(desc_raw) >= 2:
+                    # SKU manual nuevo para componente/accesorio en carga masiva
+                    if sku_norm in skus_autogenerados_lote:
+                        errores.append(f"El SKU manual '{sku_norm}' está duplicado dentro del archivo.")
+                    else:
+                        skus_autogenerados_lote.add(sku_norm)
+                        sku_autogenerado = True
+                else:
+                    errores.append(f"SKU '{sku_raw}' no existe en el catálogo.")
 
             if articulo and articulo.tipo == TipoArticulo.EQUIPO.value and not ser:
                 errores.append(f"El SKU '{sku_norm}' es un EQUIPO y requiere serial.")
@@ -1067,7 +1166,10 @@ def _validar_lote_importacion(
             resumen_fila = {
                 "fila": num_fila,
                 "sku": sku_norm,
-                "nombre_articulo": articulo.descripcion if articulo else "",
+                "sku_autogenerado": sku_autogenerado,
+                "nombre_articulo": articulo.descripcion if articulo else desc_raw,
+                "categoria": articulo.categoria if articulo else cat_raw,
+                "tipo_articulo": articulo.tipo if articulo else tipo_raw,
                 "serial": ser or "",
                 "cantidad": cantidad,
                 "costo_unitario_usd": float(costo_unit),
@@ -1340,20 +1442,49 @@ async def confirmar_carga_masiva(
             )
         articulos_db = bd.query(CatalogoArticulo).all()
         mapa_sku = {a.sku.upper(): a for a in articulos_db}
-        items_norm = [
-            {
-                "articulo": mapa_sku[f["sku"]],
-                "serial": f["serial"] or None,
-                "cantidad": f["cantidad"],
-                "costo_unitario_usd": Decimal(str(f["costo_unitario_usd"])),
-                "precio_venta_usd": (
-                    Decimal(str(f["precio_venta_usd"])) if f["precio_venta_usd"] is not None else None
-                ),
-                "estado_inicial": f["estado_inicial"],
-                "nota": f["nota"],
-            }
-            for f in validacion["filas_validas"]
-        ]
+        hoy_op = obtener_fecha_hoy()
+        items_norm: list[dict[str, Any]] = []
+        for f in validacion["filas_validas"]:
+            sku_key = f["sku"].upper()
+            art_obj = mapa_sku.get(sku_key)
+            if art_obj is None:
+                art_obj = CatalogoArticulo(
+                    sku=f["sku"],
+                    descripcion=f.get("nombre_articulo") or f["sku"],
+                    tipo=f.get("tipo_articulo") or TipoArticulo.COMPONENTE.value,
+                    categoria=f.get("categoria") or "General",
+                    activo=True,
+                )
+                bd.add(art_obj)
+                bd.flush()
+                precio_prom = (
+                    Decimal(str(f["precio_venta_usd"]))
+                    if f["precio_venta_usd"] is not None
+                    else Decimal(str(f["costo_unitario_usd"]))
+                )
+                bd.add(
+                    CatalogoPrecio(
+                        articulo_id=art_obj.id,
+                        precio_promo_usd=precio_prom,
+                        costo_referencia_usd=Decimal(str(f["costo_unitario_usd"])),
+                        fecha_vigencia=hoy_op,
+                        creado_por_id=usuario_actual.id,
+                    )
+                )
+                mapa_sku[sku_key] = art_obj
+            items_norm.append(
+                {
+                    "articulo": art_obj,
+                    "serial": f["serial"] or None,
+                    "cantidad": f["cantidad"],
+                    "costo_unitario_usd": Decimal(str(f["costo_unitario_usd"])),
+                    "precio_venta_usd": (
+                        Decimal(str(f["precio_venta_usd"])) if f["precio_venta_usd"] is not None else None
+                    ),
+                    "estado_inicial": f["estado_inicial"],
+                    "nota": f["nota"],
+                }
+            )
         res = _ejecutar_ingreso_inventario(
             bd=bd,
             usuario=usuario_actual,

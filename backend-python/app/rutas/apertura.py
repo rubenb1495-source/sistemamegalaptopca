@@ -87,7 +87,12 @@ def _q2(val: Decimal | float | int) -> Decimal:
     return Decimal(str(val or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def _crear_excel_plantilla(titulo: str, columnas: list[str], ejemplo: list[Any]) -> bytes:
+def _crear_excel_plantilla(
+    titulo: str,
+    columnas: list[str],
+    ejemplo: list[Any],
+    instrucciones: list[str] | None = None,
+) -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = titulo[:31]
@@ -97,7 +102,15 @@ def _crear_excel_plantilla(titulo: str, columnas: list[str], ejemplo: list[Any])
     for cell in ws[1]:
         cell.fill = fill
         cell.font = font
+        ws.column_dimensions[cell.column_letter].width = 22
     ws.append(ejemplo)
+    if instrucciones:
+        ws_i = wb.create_sheet("Instrucciones")
+        ws_i.append([f"Instrucciones — {titulo}"])
+        ws_i["A1"].font = Font(bold=True, size=12, color="1F3673")
+        for nota in instrucciones:
+            ws_i.append([f"• {nota}"])
+        ws_i.column_dimensions["A"].width = 80
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -177,7 +190,14 @@ def descargar_plantillas_apertura_zip(
         "03_inventario_componentes_megalaptop.xlsx": _crear_excel_plantilla(
             "Inventario Componentes",
             ["sku", "descripcion", "tipo", "categoria", "sucursal", "cantidad", "costo_unitario_usd", "precio_promo_usd"],
-            ["RAM-8GB-DDR4", "Memoria RAM 8GB DDR4", "COMPONENTE", "Memorias", "Almacén Cristal", 10, 15.00, 30.00],
+            ["", "Memoria RAM 8GB DDR4 Kingston", "COMPONENTE", "RAM", "Almacén Cristal", 10, 15.00, 30.00],
+            instrucciones=[
+                "sku: Opcional: dejar vacío para generar automáticamente desde la descripción.",
+                "descripcion (obligatorio): Nombre completo del componente, repuesto o accesorio.",
+                "tipo: COMPONENTE o ACCESORIO.",
+                "categoria (opcional): RAM, SSD, CARG, BAT, ACC, REP, etc. Se usa como prefijo del SKU automático.",
+                "sucursal: MegaLaptop Free Market, MegaLaptop Gran Bazar o Almacén Cristal.",
+            ],
         ),
         "04_cuentas_por_cobrar_megalaptop.xlsx": _crear_excel_plantilla(
             "Cuentas por Cobrar",

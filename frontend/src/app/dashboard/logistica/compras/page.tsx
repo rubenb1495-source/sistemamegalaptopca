@@ -19,6 +19,7 @@ import ModalCargaMasiva, {
 } from "@/components/ModalCargaMasiva";
 import PanelImportacionInternacional from "@/components/PanelImportacionInternacional";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
+import { generarSkuLocalDesdeDescripcion } from "@/utils/sku";
 import type { ArticuloCatalogo, CatalogoPaginado, Sucursal } from "@/tipos/dominio";
 
 type TipoIngresoTab = "COMPRA_NACIONAL" | "COMPRA_INTERNACIONAL" | "CONSIGNACION";
@@ -41,6 +42,8 @@ interface IngresoResumen {
 
 interface FilaItemIngreso {
   sku: string;
+  descripcion: string;
+  categoria: string;
   serial: string;
   cantidad: string;
   costo_unitario_usd: string;
@@ -99,6 +102,8 @@ export default function PaginaComprasIngresos() {
   const [items, setItems] = useState<FilaItemIngreso[]>([
     {
       sku: "",
+      descripcion: "",
+      categoria: "General",
       serial: "",
       cantidad: "1",
       costo_unitario_usd: "",
@@ -175,6 +180,8 @@ export default function PaginaComprasIngresos() {
       ...prev,
       {
         sku: "",
+        descripcion: "",
+        categoria: "General",
         serial: "",
         cantidad: "1",
         costo_unitario_usd: "",
@@ -226,12 +233,14 @@ export default function PaginaComprasIngresos() {
     };
 
     const itemsLimpios = items
-      .filter((it) => it.sku.trim())
+      .filter((it) => it.sku.trim() || it.descripcion.trim())
       .map((it) => {
         const precioRaw = (it.precio_venta_usd || "").trim().replace(",", ".");
         const precioNum = precioRaw ? parseFloat(precioRaw) : null;
         return {
-          sku: it.sku.trim().toUpperCase(),
+          sku: it.sku.trim() ? it.sku.trim().toUpperCase() : null,
+          descripcion: it.descripcion.trim(),
+          categoria: it.categoria.trim() || "General",
           serial: it.serial.trim() || null,
           cantidad: it.serial.trim()
             ? 1
@@ -284,6 +293,8 @@ export default function PaginaComprasIngresos() {
       setItems([
         {
           sku: "",
+          descripcion: "",
+          categoria: "General",
           serial: "",
           cantidad: "1",
           costo_unitario_usd: "",
@@ -540,7 +551,8 @@ export default function PaginaComprasIngresos() {
               <table className="min-w-full divide-y divide-slate-200 text-xs">
                 <thead className="bg-slate-50 text-left text-slate-600">
                   <tr>
-                    <th className="px-3 py-2">SKU *</th>
+                    <th className="px-3 py-2">SKU (Opcional)</th>
+                    <th className="px-3 py-2">Descripción (si SKU vacío)</th>
                     <th className="px-3 py-2">Serial (equipos)</th>
                     <th className="px-3 py-2 w-20">Cant.</th>
                     <th className="px-3 py-2 w-28">
@@ -566,8 +578,21 @@ export default function PaginaComprasIngresos() {
                             list="catalogo-skus-ingreso"
                             value={it.sku}
                             onChange={(e) => actualizarFila(idx, "sku", e.target.value)}
-                            placeholder="SKU..."
-                            className="w-full min-w-[140px] rounded-md border border-slate-300 px-2 py-1.5 text-xs"
+                            placeholder="Automático si vacío"
+                            className="w-full min-w-[130px] rounded-md border border-slate-300 px-2 py-1.5 text-xs font-mono"
+                          />
+                          {!it.sku.trim() && it.descripcion.trim() && (
+                            <span className="mt-1 inline-block rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1F3673]">
+                              Auto: {generarSkuLocalDesdeDescripcion(it.descripcion, it.categoria)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-2">
+                          <input
+                            value={it.descripcion}
+                            onChange={(e) => actualizarFila(idx, "descripcion", e.target.value)}
+                            placeholder="Ej: Batería Dell 3190"
+                            className="w-full min-w-[150px] rounded-md border border-slate-300 px-2 py-1.5 text-xs"
                           />
                         </td>
                         <td className="p-2">

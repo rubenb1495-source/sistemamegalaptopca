@@ -22,6 +22,7 @@ import {
   puedeVerCostos,
   solicitarApi,
 } from "@/servicios/api";
+import { generarSkuLocalDesdeDescripcion } from "@/utils/sku";
 import type {
   ArticuloCatalogo,
   CatalogoPaginado,
@@ -54,6 +55,7 @@ export default function PaginaCatalogo() {
   // Modal crear artículo
   const [modalCrear, setModalCrear] = useState(false);
   const [sku, setSku] = useState("");
+  const [skuEditadoManual, setSkuEditadoManual] = useState(false);
   const [descripcion, setDescripcion] = useState("");
   const [tipo, setTipo] = useState<TipoArticulo>("COMPONENTE");
   const [categoria, setCategoria] = useState("General");
@@ -62,6 +64,36 @@ export default function PaginaCatalogo() {
   const [costoReferencia, setCostoReferencia] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [errorModal, setErrorModal] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!modalCrear || skuEditadoManual) return;
+    if (!descripcion.trim()) {
+      setSku("");
+      return;
+    }
+    const local = generarSkuLocalDesdeDescripcion(descripcion, categoria);
+    setSku(local);
+    let cancelado = false;
+    const timer = setTimeout(() => {
+      const qs = new URLSearchParams({
+        descripcion: descripcion.trim(),
+        categoria: categoria.trim(),
+      }).toString();
+      solicitarApi<{ sku_sugerido: string }>(
+        `/api/inventario/componentes/sugerir-sku?${qs}`
+      )
+        .then((res) => {
+          if (!cancelado && res.sku_sugerido) {
+            setSku(res.sku_sugerido);
+          }
+        })
+        .catch(() => {});
+    }, 220);
+    return () => {
+      cancelado = true;
+      clearTimeout(timer);
+    };
+  }, [modalCrear, descripcion, categoria, skuEditadoManual]);
 
   // Modal actualizar precio + historial
   const [articuloSeleccionado, setArticuloSeleccionado] =
@@ -157,7 +189,7 @@ export default function PaginaCatalogo() {
       await solicitarApi<ArticuloCatalogo>("/api/catalogo", {
         method: "POST",
         body: JSON.stringify({
-          sku,
+          sku: sku.trim() ? sku.trim() : null,
           descripcion: descripcion.trim(),
           tipo,
           categoria: categoria.trim() || "General",
@@ -418,37 +450,61 @@ export default function PaginaCatalogo() {
             <form onSubmit={manejarCrearArticulo} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  SKU (se normaliza automáticamente)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={sku}
-                  onChange={(e) => setSku(e.target.value)}
-                  placeholder="Ej: bat 33ydh"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-                />
-                {sku.trim() && (
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Se guardará como:{" "}
-                    <strong className="font-mono text-[#001D3D]">
-                      {normalizarSkuCliente(sku)}
-                    </strong>
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Descripción
+                  Descripción *
                 </label>
                 <input
                   type="text"
                   required
                   value={descripcion}
                   onChange={(e) => setDescripcion(e.target.value)}
+                  placeholder="Ej: Batería Dell 3190 Original o Memoria RAM DDR4 8GB Kingston"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    SKU / Código (opcional)
+                  </label>
+                  {!skuEditadoManual && sku.trim() && (
+                    <span className="px-2 py-0.5 rounded-full bg-sky-100 text-[#1F3673] text-[10px] font-bold">
+                      Automático
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={sku}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSku(val);
+                    setSkuEditadoManual(val.trim().length > 0);
+                  }}
+                  placeholder="Se genera automáticamente desde la descripción"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+                />
+                {sku.trim() ? (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Se guardará como:{" "}
+                    <strong className="font-mono text-[#001D3D]">
+                      {normalizarSkuCliente(sku)}
+                    </strong>
+                    {skuEditadoManual && (
+                      <button
+                        type="button"
+                        onClick={() => setSkuEditadoManual(false)}
+                        className="ml-2 text-[#0FA8E0] hover:underline font-semibold cursor-pointer"
+                      >
+                        Volver a automático
+                      </button>
+                    )}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Si lo dejas vacío, el sistema generará un SKU único al guardar.
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
