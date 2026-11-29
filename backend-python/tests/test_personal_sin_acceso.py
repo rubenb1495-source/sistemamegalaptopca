@@ -46,7 +46,7 @@ def cliente() -> TestClient:
 def _login_dir(cliente: TestClient) -> dict[str, str]:
     resp = cliente.post(
         "/api/auth/login",
-        json={"correo": "direccion@alfaimportaciones.com", "clave": "Alfa2026!"},
+        json={"correo": "megalaptop.ve@gmail.com", "clave": "MegaLaptop2026!"},
     )
     assert resp.status_code == 200, resp.text
     return {"Authorization": f"Bearer {resp.json()['token']}"}
@@ -56,7 +56,7 @@ def test_personal_sin_acceso_pos_comisiones_y_validaciones(cliente: TestClient) 
     cab = _login_dir(cliente)
     hoy = obtener_fecha_hoy()
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab).json()}
-    t38_id = sucs["Local T38"]
+    t38_id = sucs["MegaLaptop Free Market"]
 
     # 1. Crear asesora online SIN correo ni contraseña (tiene_acceso=False)
     resp_online = cliente.post(
@@ -134,6 +134,7 @@ def test_personal_sin_acceso_pos_comisiones_y_validaciones(cliente: TestClient) 
         "/api/ventas",
         headers=cab,
         json={
+            "sin_cargador": True,
             "sucursal_id": t38_id,
             "asesor_id": valeria["id"],
             "canal_visita": "WhatsApp",

@@ -51,20 +51,20 @@ def iniciar_sesion_como(cliente: TestClient, correo: str, clave: str) -> dict[st
 
 
 def test_semilla_sucursales_y_login_direccion(cliente: TestClient) -> None:
-    cabeceras = iniciar_sesion_como(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cabeceras = iniciar_sesion_como(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
 
     resp = cliente.get("/api/sucursales", headers=cabeceras)
     assert resp.status_code == 200
     sucursales = {s["nombre"]: s for s in resp.json()}
 
-    assert set(sucursales.keys()) == {"Almacén Guaparo Norte", "Local T38", "Local V30-V31"}
-    assert sucursales["Almacén Guaparo Norte"]["estado"] == "ACTIVA"
-    assert sucursales["Local T38"]["estado"] == "ACTIVA"
-    assert sucursales["Local V30-V31"]["estado"] == "ACTIVA"
+    assert set(sucursales.keys()) == {"Almacén Cristal", "MegaLaptop Free Market", "MegaLaptop Gran Bazar"}
+    assert sucursales["Almacén Cristal"]["estado"] == "ACTIVA"
+    assert sucursales["MegaLaptop Free Market"]["estado"] == "ACTIVA"
+    assert sucursales["MegaLaptop Gran Bazar"]["estado"] == "ACTIVA"
 
 
 def test_rbac_oculta_costos_y_bloquea_usuarios_para_asesora_y_tecnico(cliente: TestClient) -> None:
-    cab_dir = iniciar_sesion_como(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir = iniciar_sesion_como(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
 
     # Crear usuaria ASESORA y usuario TECNICO
     resp_asesora = cliente.post(
@@ -127,7 +127,7 @@ def test_rbac_oculta_costos_y_bloquea_usuarios_para_asesora_y_tecnico(cliente: T
 
 
 def test_borrado_logico_usuario(cliente: TestClient) -> None:
-    cab_dir = iniciar_sesion_como(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir = iniciar_sesion_como(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     resp_u = cliente.post(
         "/api/usuarios",
         headers=cab_dir,
@@ -156,7 +156,7 @@ def test_borrado_logico_usuario(cliente: TestClient) -> None:
 
 
 def test_tasas_bloqueo_sin_tasa_inmutabilidad_y_actualizacion_hoy(cliente: TestClient) -> None:
-    cab_dir = iniciar_sesion_como(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir = iniciar_sesion_como(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     hoy = obtener_fecha_hoy()
     ayer = hoy - timedelta(days=1)
 
@@ -212,7 +212,7 @@ def test_tasas_bloqueo_sin_tasa_inmutabilidad_y_actualizacion_hoy(cliente: TestC
 
 
 def test_sku_duplicado_409_e_historial_precios_inmutable(cliente: TestClient) -> None:
-    cab_dir = iniciar_sesion_como(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir = iniciar_sesion_como(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     hoy = obtener_fecha_hoy()
 
     # Registrar tasa hoy (BCV = 60, Recargo = 30%)

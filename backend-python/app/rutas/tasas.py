@@ -5,6 +5,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
@@ -19,7 +20,12 @@ from app.esquemas import (
 )
 from app.modelos import OrigenTasa, TasaDiaria, Usuario
 from app.seguridad import ROLES_ADMINISTRATIVOS, obtener_usuario_actual, requerir_roles
-from app.servicios.tasas_externas import consultar_tasas_automaticas
+from app.servicios.tasas_externas import (
+    calcular_fecha_valor_bcv,
+    consultar_tasas_automaticas,
+    es_fin_de_semana,
+    formatear_etiqueta_vigencia_bcv,
+)
 
 
 enrutador = APIRouter(prefix="/api/tasas", tags=["Tasas Diarias"])
@@ -37,10 +43,21 @@ def calcular_brecha_porcentaje(tasa_bcv: Decimal, tasa_usdt: Decimal) -> float:
     return float(round(brecha, 2))
 
 
+def _resolver_fecha_valor_registro(tasa: TasaDiaria) -> date:
+    fv = getattr(tasa, "fecha_valor_bcv", None)
+    return fv if fv is not None else calcular_fecha_valor_bcv(tasa.fecha)
+
+
 def serializar_tasa(tasa: TasaDiaria) -> TasaSalida:
+    fv = _resolver_fecha_valor_registro(tasa)
+    es_proximo = fv > tasa.fecha
     return TasaSalida(
         id=tasa.id,
         fecha=tasa.fecha,
+        fecha_operacion=tasa.fecha,
+        fecha_valor_bcv=fv,
+        es_tasa_proximo_dia_habil=es_proximo,
+        etiqueta_vigencia_bcv=formatear_etiqueta_vigencia_bcv(tasa.fecha, fv),
         tasa_bcv=float(tasa.tasa_bcv),
         tasa_usdt=float(tasa.tasa_usdt),
         recargo_porcentaje=float(tasa.recargo_porcentaje),
@@ -63,6 +80,21 @@ def obtener_ultima_tasa_anterior(bd: Session, fecha_ref: date) -> TasaDiaria | N
     )
 
 
+def obtener_tasa_por_fecha_valor(bd: Session, fecha_valor: date) -> TasaDiaria | None:
+    """Busca una tasa ya registrada para `fecha_valor` (ej. lunes publicado el viernes en la tarde o sábado)."""
+    return (
+        bd.query(TasaDiaria)
+        .filter(
+            or_(
+                TasaDiaria.fecha == fecha_valor,
+                TasaDiaria.fecha_valor_bcv == fecha_valor,
+            )
+        )
+        .order_by(TasaDiaria.fecha.desc(), TasaDiaria.id.desc())
+        .first()
+    )
+
+
 def obtener_ultimo_recargo(bd: Session, fecha_ref: date | None = None) -> Decimal | None:
     if fecha_ref is not None:
         anterior = obtener_ultima_tasa_anterior(bd, fecha_ref)
@@ -76,12 +108,20 @@ def _construir_tasa_hoy_salida(
     tasa: TasaDiaria,
     ultimo_recargo_usado: Decimal | None,
     alerta_extra: str | None = None,
+    requiere_verificacion_bcv: bool = False,
 ) -> TasaHoySalida:
     confirmado = bool(getattr(tasa, "recargo_confirmado", False))
     recargo_val = float(tasa.recargo_porcentaje) if confirmado else None
+    fv = _resolver_fecha_valor_registro(tasa)
+    es_proximo = fv > tasa.fecha
+    etiqueta_vig = formatear_etiqueta_vigencia_bcv(tasa.fecha, fv)
+
     alerta = alerta_extra
     if not confirmado and not alerta:
-        alerta = "Apertura del día pendiente — Confirma el porcentaje de recargo"
+        if es_proximo and (getattr(tasa, "fuente_tasa", "") == "RESPALDO_MANUAL" or requiere_verificacion_bcv):
+            alerta = f"Verificar tasa BCV del próximo día hábil ({etiqueta_vig}) y confirmar el recargo."
+        else:
+            alerta = "Apertura del día pendiente — Confirma el porcentaje de recargo"
 
     actualizado_por: str | None = None
     if tasa.publicado_por is not None:
@@ -89,6 +129,12 @@ def _construir_tasa_hoy_salida(
 
     return TasaHoySalida(
         fecha=tasa.fecha,
+        fecha_operacion=tasa.fecha,
+        fecha_valor_bcv=fv,
+        es_tasa_proximo_dia_habil=es_proximo,
+        etiqueta_vigencia_bcv=etiqueta_vig,
+        requiere_verificacion_bcv=requiere_verificacion_bcv
+        or (es_proximo and getattr(tasa, "fuente_tasa", "") == "RESPALDO_MANUAL" and not confirmado),
         permite_bolivares=bool(tasa.tasa_bcv > 0 and confirmado),
         alerta=alerta,
         tasa_bcv=float(tasa.tasa_bcv),
@@ -112,7 +158,11 @@ def obtener_tasa_hoy(
     bd: Session = Depends(obtener_bd),
 ) -> TasaHoySalida:
     hoy = obtener_fecha_hoy()
+    fecha_valor_obj = calcular_fecha_valor_bcv(hoy)
+    es_dia_no_habil = fecha_valor_obj > hoy
+    etiqueta_vig = formatear_etiqueta_vigencia_bcv(hoy, fecha_valor_obj)
     ultimo_recargo = obtener_ultimo_recargo(bd, hoy)
+
     tasa = (
         bd.query(TasaDiaria)
         .options(joinedload(TasaDiaria.publicado_por))
@@ -121,35 +171,55 @@ def obtener_tasa_hoy(
     )
 
     if tasa is None:
+        # 1. En fin de semana / feriado: priorizar tasa ya publicada/registrada con fecha_valor del próximo día hábil
+        if es_dia_no_habil:
+            tasa_prox_bd = obtener_tasa_por_fecha_valor(bd, fecha_valor_obj)
+            if tasa_prox_bd is not None:
+                tasa = TasaDiaria(
+                    fecha=hoy,
+                    fecha_valor_bcv=fecha_valor_obj,
+                    tasa_bcv=tasa_prox_bd.tasa_bcv,
+                    tasa_usdt=tasa_prox_bd.tasa_usdt,
+                    recargo_porcentaje=ultimo_recargo if ultimo_recargo is not None else tasa_prox_bd.recargo_porcentaje,
+                    recargo_confirmado=False,
+                    origen=tasa_prox_bd.origen,
+                    fuente_tasa=getattr(tasa_prox_bd, "fuente_tasa", "API_VIVO") or "API_VIVO",
+                    nota=f"Tasa BCV del próximo día hábil ({etiqueta_vig}) activada automáticamente.",
+                )
+                bd.add(tasa)
+                bd.commit()
+                bd.refresh(tasa)
+                return _construir_tasa_hoy_salida(tasa, ultimo_recargo)
+
+        # 2. Consultar fuente automática en vivo
         externas = consultar_tasas_automaticas(timeout_segundos=5.0)
         if externas is not None:
+            fv_ext = externas.get("fecha_valor_bcv")
+            respaldo_ant = obtener_ultima_tasa_anterior(bd, hoy)
+            alerta_verif: str | None = None
+            req_verif = False
+
+            if es_dia_no_habil:
+                # Si la fuente devolvió exactamente la misma tasa del viernes sin fecha_valor >= lunes, avisar para verificar
+                misma_que_anterior = respaldo_ant is not None and Decimal(externas["tasa_bcv"]) == Decimal(respaldo_ant.tasa_bcv)
+                if misma_que_anterior and (fv_ext is None or fv_ext < fecha_valor_obj):
+                    req_verif = True
+                    alerta_verif = f"Verificar tasa BCV del próximo día hábil ({etiqueta_vig}) antes de confirmar."
+
             tasa = TasaDiaria(
                 fecha=hoy,
+                fecha_valor_bcv=fecha_valor_obj,
                 tasa_bcv=externas["tasa_bcv"],
                 tasa_usdt=externas["tasa_usdt"],
                 recargo_porcentaje=ultimo_recargo if ultimo_recargo is not None else Decimal("0"),
                 recargo_confirmado=False,
                 origen=OrigenTasa.AUTOMATICO.value,
                 fuente_tasa="API_VIVO",
-                nota="Tasas cargadas automáticamente al iniciar jornada.",
-            )
-            bd.add(tasa)
-            bd.commit()
-            bd.refresh(tasa)
-            return _construir_tasa_hoy_salida(tasa, ultimo_recargo)
-
-        # Fallback si la API externa falla: usar la última tasa registrada en BD
-        respaldo = obtener_ultima_tasa_anterior(bd, hoy)
-        if respaldo is not None:
-            tasa = TasaDiaria(
-                fecha=hoy,
-                tasa_bcv=respaldo.tasa_bcv,
-                tasa_usdt=respaldo.tasa_usdt,
-                recargo_porcentaje=respaldo.recargo_porcentaje,
-                recargo_confirmado=False,
-                origen=OrigenTasa.MANUAL.value,
-                fuente_tasa="RESPALDO_MANUAL",
-                nota="Respaldo automático con última tasa registrada (API externa no disponible).",
+                nota=(
+                    f"Tasas cargadas automáticamente ({etiqueta_vig})."
+                    if es_dia_no_habil
+                    else "Tasas cargadas automáticamente al iniciar jornada."
+                ),
             )
             bd.add(tasa)
             bd.commit()
@@ -157,13 +227,55 @@ def obtener_tasa_hoy(
             return _construir_tasa_hoy_salida(
                 tasa,
                 ultimo_recargo,
-                alerta_extra="API externa no disponible — Usando última tasa de respaldo. Verifica y confirma el recargo.",
+                alerta_extra=alerta_verif,
+                requiere_verificacion_bcv=req_verif,
+            )
+
+        # 3. Fallback seguro si la API externa falla
+        respaldo = obtener_ultima_tasa_anterior(bd, hoy)
+        if respaldo is not None:
+            tasa = TasaDiaria(
+                fecha=hoy,
+                fecha_valor_bcv=fecha_valor_obj,
+                tasa_bcv=respaldo.tasa_bcv,
+                tasa_usdt=respaldo.tasa_usdt,
+                recargo_porcentaje=respaldo.recargo_porcentaje,
+                recargo_confirmado=False,
+                origen=OrigenTasa.MANUAL.value,
+                fuente_tasa="RESPALDO_MANUAL",
+                nota=(
+                    f"Respaldo temporal — Verificar tasa BCV del próximo día hábil ({etiqueta_vig})."
+                    if es_dia_no_habil
+                    else "Respaldo automático con última tasa registrada (API externa no disponible)."
+                ),
+            )
+            bd.add(tasa)
+            bd.commit()
+            bd.refresh(tasa)
+            return _construir_tasa_hoy_salida(
+                tasa,
+                ultimo_recargo,
+                alerta_extra=(
+                    f"Verificar tasa BCV del próximo día hábil ({etiqueta_vig}) — API externa no disponible."
+                    if es_dia_no_habil
+                    else "API externa no disponible — Usando última tasa de respaldo. Verifica y confirma el recargo."
+                ),
+                requiere_verificacion_bcv=es_dia_no_habil,
             )
 
         return TasaHoySalida(
             fecha=hoy,
+            fecha_operacion=hoy,
+            fecha_valor_bcv=fecha_valor_obj,
+            es_tasa_proximo_dia_habil=es_dia_no_habil,
+            etiqueta_vigencia_bcv=etiqueta_vig,
+            requiere_verificacion_bcv=es_dia_no_habil,
             permite_bolivares=False,
-            alerta="No se pudieron obtener las tasas automáticas. Ingresa las tasas y confirma el porcentaje de recargo.",
+            alerta=(
+                f"Verificar tasa BCV del próximo día hábil ({etiqueta_vig}) e ingresar manualmente."
+                if es_dia_no_habil
+                else "No se pudieron obtener las tasas automáticas. Ingresa las tasas y confirma el porcentaje de recargo."
+            ),
             tasa_bcv=None,
             tasa_usdt=None,
             recargo_porcentaje=float(ultimo_recargo) if ultimo_recargo is not None else None,
@@ -183,6 +295,7 @@ def confirmar_tasa_hoy(
     bd: Session = Depends(obtener_bd),
 ) -> TasaHoySalida:
     hoy = obtener_fecha_hoy()
+    fecha_valor_obj = datos.fecha_valor_bcv or calcular_fecha_valor_bcv(hoy)
     ultimo_recargo = obtener_ultimo_recargo(bd, hoy)
     tasa = (
         bd.query(TasaDiaria)
@@ -200,6 +313,7 @@ def confirmar_tasa_hoy(
         tasa_usdt_val = datos.tasa_usdt if datos.tasa_usdt is not None else datos.tasa_bcv
         tasa = TasaDiaria(
             fecha=hoy,
+            fecha_valor_bcv=fecha_valor_obj,
             tasa_bcv=datos.tasa_bcv,
             tasa_usdt=tasa_usdt_val,
             recargo_porcentaje=datos.porcentaje_recargo,
@@ -221,6 +335,7 @@ def confirmar_tasa_hoy(
         if ajuste_manual:
             tasa.origen = OrigenTasa.MANUAL.value
             tasa.fuente_tasa = "MANUAL"
+        tasa.fecha_valor_bcv = datos.fecha_valor_bcv or tasa.fecha_valor_bcv or fecha_valor_obj
         tasa.recargo_porcentaje = datos.porcentaje_recargo
         tasa.recargo_confirmado = True
         tasa.publicado_por_id = usuario_actual.id
@@ -244,6 +359,9 @@ def sincronizar_tasas_hoy(
 ) -> TasaHoySalida:
     """Refresca BCV y USDT desde la API externa sin borrar ni desconfirmar el recargo del día."""
     hoy = obtener_fecha_hoy()
+    fecha_valor_obj = calcular_fecha_valor_bcv(hoy)
+    es_dia_no_habil = fecha_valor_obj > hoy
+    etiqueta_vig = formatear_etiqueta_vigencia_bcv(hoy, fecha_valor_obj)
     ultimo_recargo = obtener_ultimo_recargo(bd, hoy)
     tasa = (
         bd.query(TasaDiaria)
@@ -257,6 +375,7 @@ def sincronizar_tasas_hoy(
         if tasa is None:
             tasa = TasaDiaria(
                 fecha=hoy,
+                fecha_valor_bcv=fecha_valor_obj,
                 tasa_bcv=externas["tasa_bcv"],
                 tasa_usdt=externas["tasa_usdt"],
                 recargo_porcentaje=ultimo_recargo if ultimo_recargo is not None else Decimal("0"),
@@ -270,8 +389,8 @@ def sincronizar_tasas_hoy(
         else:
             tasa.tasa_bcv = externas["tasa_bcv"]
             tasa.tasa_usdt = externas["tasa_usdt"]
+            tasa.fecha_valor_bcv = fecha_valor_obj
             tasa.fuente_tasa = "API_VIVO"
-            # Preserva intactos recargo_porcentaje y recargo_confirmado
         bd.commit()
         tasa_refrescada = (
             bd.query(TasaDiaria)
@@ -281,7 +400,6 @@ def sincronizar_tasas_hoy(
         )
         return _construir_tasa_hoy_salida(tasa_refrescada, ultimo_recargo)
 
-    # Si falla la API externa, nunca romper la app
     if tasa is not None:
         tasa.fuente_tasa = "RESPALDO_MANUAL"
         bd.commit()
@@ -289,13 +407,19 @@ def sincronizar_tasas_hoy(
         return _construir_tasa_hoy_salida(
             tasa,
             ultimo_recargo,
-            alerta_extra="No se pudo conectar con la API externa — Se mantienen las tasas de respaldo.",
+            alerta_extra=(
+                f"Verificar tasa BCV del próximo día hábil ({etiqueta_vig}) — API externa no disponible."
+                if es_dia_no_habil
+                else "No se pudo conectar con la API externa — Se mantienen las tasas de respaldo."
+            ),
+            requiere_verificacion_bcv=es_dia_no_habil,
         )
 
     respaldo = obtener_ultima_tasa_anterior(bd, hoy)
     if respaldo is not None:
         tasa = TasaDiaria(
             fecha=hoy,
+            fecha_valor_bcv=fecha_valor_obj,
             tasa_bcv=respaldo.tasa_bcv,
             tasa_usdt=respaldo.tasa_usdt,
             recargo_porcentaje=respaldo.recargo_porcentaje,
@@ -310,11 +434,21 @@ def sincronizar_tasas_hoy(
         return _construir_tasa_hoy_salida(
             tasa,
             ultimo_recargo,
-            alerta_extra="API externa no disponible — Usando última tasa de respaldo.",
+            alerta_extra=(
+                f"Verificar tasa BCV del próximo día hábil ({etiqueta_vig}) — Usando respaldo temporal."
+                if es_dia_no_habil
+                else "API externa no disponible — Usando última tasa de respaldo."
+            ),
+            requiere_verificacion_bcv=es_dia_no_habil,
         )
 
     return TasaHoySalida(
         fecha=hoy,
+        fecha_operacion=hoy,
+        fecha_valor_bcv=fecha_valor_obj,
+        es_tasa_proximo_dia_habil=es_dia_no_habil,
+        etiqueta_vigencia_bcv=etiqueta_vig,
+        requiere_verificacion_bcv=es_dia_no_habil,
         permite_bolivares=False,
         alerta="No se pudo conectar con la API externa y no hay tasas previas en respaldo.",
         tasa_bcv=None,
@@ -389,6 +523,7 @@ def crear_tasa(
 
     nueva = TasaDiaria(
         fecha=datos.fecha,
+        fecha_valor_bcv=datos.fecha_valor_bcv or calcular_fecha_valor_bcv(datos.fecha),
         tasa_bcv=datos.tasa_bcv,
         tasa_usdt=datos.tasa_usdt,
         recargo_porcentaje=recargo,
@@ -418,6 +553,7 @@ def actualizar_tasa_hoy(
     bd: Session = Depends(obtener_bd),
 ) -> TasaSalida:
     hoy = obtener_fecha_hoy()
+    fecha_valor_obj = datos.fecha_valor_bcv or calcular_fecha_valor_bcv(hoy)
     tasa = (
         bd.query(TasaDiaria)
         .options(joinedload(TasaDiaria.publicado_por))
@@ -441,6 +577,7 @@ def actualizar_tasa_hoy(
                 )
         tasa = TasaDiaria(
             fecha=hoy,
+            fecha_valor_bcv=fecha_valor_obj,
             tasa_bcv=datos.tasa_bcv,
             tasa_usdt=datos.tasa_usdt,
             recargo_porcentaje=recargo,
@@ -460,6 +597,7 @@ def actualizar_tasa_hoy(
             tasa.recargo_porcentaje = datos.recargo_porcentaje
         if datos.nota is not None:
             tasa.nota = datos.nota.strip()
+        tasa.fecha_valor_bcv = datos.fecha_valor_bcv or tasa.fecha_valor_bcv or fecha_valor_obj
         tasa.recargo_confirmado = True
         tasa.origen = OrigenTasa.MANUAL.value
         tasa.fuente_tasa = "MANUAL"

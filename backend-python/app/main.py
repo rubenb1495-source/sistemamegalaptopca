@@ -122,6 +122,11 @@ def asegurar_columnas_compatibles() -> None:
                         "ADD COLUMN fuente_tasa VARCHAR(30) NOT NULL DEFAULT 'MANUAL'"
                     )
                 )
+        if "fecha_valor_bcv" not in columnas_tasas:
+            with motor.begin() as conexion:
+                conexion.execute(
+                    text("ALTER TABLE tasas_diarias ADD COLUMN fecha_valor_bcv DATE NULL")
+                )
     if inspector.has_table("usuarios"):
         columnas_usr = {col["name"] for col in inspector.get_columns("usuarios")}
         nuevas_usuarios = [

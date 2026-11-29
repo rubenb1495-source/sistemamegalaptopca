@@ -46,7 +46,7 @@ def cliente() -> TestClient:
 def _login_dir(cliente: TestClient) -> dict[str, str]:
     resp = cliente.post(
         "/api/auth/login",
-        json={"correo": "direccion@alfaimportaciones.com", "clave": "Alfa2026!"},
+        json={"correo": "megalaptop.ve@gmail.com", "clave": "MegaLaptop2026!"},
     )
     assert resp.status_code == 200, resp.text
     return {"Authorization": f"Bearer {resp.json()['token']}"}
@@ -56,7 +56,7 @@ def test_cierre_diario_excluye_comisiones_y_consolida_operacion(cliente: TestCli
     cab = _login_dir(cliente)
     hoy = obtener_fecha_hoy()
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab).json()}
-    t38_id = sucs["Local T38"]
+    t38_id = sucs["MegaLaptop Free Market"]
 
     # Crear Encargado de Tienda y Asesora Online sin acceso
     encargado = cliente.post(
@@ -92,7 +92,7 @@ def test_cierre_diario_excluye_comisiones_y_consolida_operacion(cliente: TestCli
         },
     )
 
-    # Ingresar 3 equipos LISTO hoy en Local T38 (se cuentan como recepciones y stock disponible)
+    # Ingresar 3 equipos LISTO hoy en MegaLaptop Free Market (se cuentan como recepciones y stock disponible)
     cliente.post(
         "/api/logistica/compras",
         headers=cab,
@@ -119,6 +119,7 @@ def test_cierre_diario_excluye_comisiones_y_consolida_operacion(cliente: TestCli
         "/api/ventas",
         headers=cab,
         json={
+            "sin_cargador": True,
             "sucursal_id": t38_id,
             "asesor_id": encargado["id"],
             "canal_visita": "Tienda",
@@ -132,6 +133,7 @@ def test_cierre_diario_excluye_comisiones_y_consolida_operacion(cliente: TestCli
         "/api/ventas",
         headers=cab,
         json={
+            "sin_cargador": True,
             "sucursal_id": t38_id,
             "asesor_id": asesora["id"],
             "canal_visita": "WhatsApp",

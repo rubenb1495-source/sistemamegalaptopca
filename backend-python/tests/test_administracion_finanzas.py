@@ -87,7 +87,7 @@ def _excel_bytes(headers: list[str], rows: list[list]) -> bytes:
 
 def test_1_libro_iva_excel_y_retenciones_pdf(entorno):
     client, _Sesion = entorno
-    headers = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    headers = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     hoy_str = obtener_fecha_hoy().isoformat()
 
     # Registrar factura de gasto deducible con IVA 16% (Base 5000 Bs -> IVA 800 Bs -> Total 5800 Bs)
@@ -144,7 +144,7 @@ def test_1_libro_iva_excel_y_retenciones_pdf(entorno):
 
 def test_2_pago_nomina_y_obligacion_descuentan_tesoreria_y_auditan(entorno):
     client, Sesion = entorno
-    headers = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    headers = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     hoy_str = obtener_fecha_hoy().isoformat()
 
     bd = Sesion()
@@ -218,7 +218,7 @@ def test_2_pago_nomina_y_obligacion_descuentan_tesoreria_y_auditan(entorno):
 
 def test_3_carga_masiva_gastos_y_extracto_con_validacion(entorno):
     client, Sesion = entorno
-    headers = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    headers = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     hoy_str = obtener_fecha_hoy().isoformat()
 
     bd = Sesion()
@@ -275,7 +275,7 @@ def test_3_carga_masiva_gastos_y_extracto_con_validacion(entorno):
 
 def test_4_rbac_admin_director_encargado_en_administracion(entorno):
     client, _Sesion = entorno
-    h_admin = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    h_admin = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
 
     client.post(
         "/api/usuarios",

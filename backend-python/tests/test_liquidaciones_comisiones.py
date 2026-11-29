@@ -46,7 +46,7 @@ def cliente() -> TestClient:
 def _login_dir(cliente: TestClient) -> dict[str, str]:
     resp = cliente.post(
         "/api/auth/login",
-        json={"correo": "direccion@alfaimportaciones.com", "clave": "Alfa2026!"},
+        json={"correo": "megalaptop.ve@gmail.com", "clave": "MegaLaptop2026!"},
     )
     assert resp.status_code == 200, resp.text
     return {"Authorization": f"Bearer {resp.json()['token']}"}
@@ -56,7 +56,7 @@ def test_liquidacion_exitosa_bloqueo_doble_pago_y_anulacion(cliente: TestClient)
     cab = _login_dir(cliente)
     hoy = obtener_fecha_hoy()
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab).json()}
-    t38_id = sucs["Local T38"]
+    t38_id = sucs["MegaLaptop Free Market"]
 
     # 1. Crear asesora online sin acceso al sistema
     asesora = cliente.post(
@@ -108,6 +108,7 @@ def test_liquidacion_exitosa_bloqueo_doble_pago_y_anulacion(cliente: TestClient)
         "/api/ventas",
         headers=cab,
         json={
+            "sin_cargador": True,
             "sucursal_id": t38_id,
             "asesor_id": asesora["id"],
             "canal_visita": "Tienda",
@@ -121,6 +122,7 @@ def test_liquidacion_exitosa_bloqueo_doble_pago_y_anulacion(cliente: TestClient)
         "/api/ventas",
         headers=cab,
         json={
+            "sin_cargador": True,
             "sucursal_id": t38_id,
             "asesor_id": asesora["id"],
             "canal_visita": "WhatsApp",
@@ -218,7 +220,7 @@ def test_integracion_liquidacion_con_finanzas_usd_bs_reversion_y_bloqueo(cliente
     cab = _login_dir(cliente)
     hoy = obtener_fecha_hoy()
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab).json()}
-    t38_id = sucs["Local T38"]
+    t38_id = sucs["MegaLaptop Free Market"]
 
     asesor = cliente.post(
         "/api/usuarios",
@@ -268,6 +270,7 @@ def test_integracion_liquidacion_con_finanzas_usd_bs_reversion_y_bloqueo(cliente
         "/api/ventas",
         headers=cab,
         json={
+            "sin_cargador": True,
             "sucursal_id": t38_id,
             "asesor_id": asesor["id"],
             "canal_visita": "WhatsApp",
@@ -283,6 +286,7 @@ def test_integracion_liquidacion_con_finanzas_usd_bs_reversion_y_bloqueo(cliente
         "/api/ventas",
         headers=cab,
         json={
+            "sin_cargador": True,
             "sucursal_id": t38_id,
             "asesor_id": asesor["id"],
             "canal_visita": "WhatsApp",

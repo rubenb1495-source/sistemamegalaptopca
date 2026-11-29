@@ -109,7 +109,7 @@ def _login(client: TestClient, correo: str, clave: str) -> dict[str, str]:
 
 def test_1_plan_cuentas_y_validacion_partida_doble(entorno):
     client, _Sesion = entorno
-    h = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    h = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
 
     plan = client.get("/api/contabilidad/plan-cuentas", headers=h)
     assert plan.status_code == 200
@@ -148,7 +148,7 @@ def test_1_plan_cuentas_y_validacion_partida_doble(entorno):
 
 def test_2_costeo_real_preparacion_venta_y_rentabilidad_post_comision(entorno):
     client, Sesion = entorno
-    h = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    h = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
 
     bd = Sesion()
     suc = bd.query(Sucursal).first()
@@ -204,6 +204,7 @@ def test_2_costeo_real_preparacion_venta_y_rentabilidad_post_comision(entorno):
         "/api/ventas",
         headers=h,
         json={
+            "sin_cargador": True,
             "sucursal_id": suc.id,
             "asesor_id": asesor_id,
             "origen_venta": "LEAD",
@@ -225,7 +226,7 @@ def test_2_costeo_real_preparacion_venta_y_rentabilidad_post_comision(entorno):
 
 def test_3_prestamos_balance_y_rbac(entorno):
     client, Sesion = entorno
-    h_admin = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    h_admin = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
 
     bd = Sesion()
     cta_usd = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.moneda == MonedaInstrumento.USD.value).first()

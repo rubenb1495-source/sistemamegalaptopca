@@ -48,15 +48,15 @@ def test_hoja_traslado_pdf_y_recepcion_item_por_item(entorno):
     client, Sesion = entorno
     r_login = client.post(
         "/api/auth/login",
-        json={"usuario": "Dirección General Alfa", "clave": "Alfa2026!"},
+        json={"usuario": "admin", "clave": "MegaLaptop2026!"},
     )
     assert r_login.status_code == 200, r_login.text
     headers = {"Authorization": f"Bearer {r_login.json()['token']}"}
     hoy_str = obtener_fecha_hoy().isoformat()
 
     bd = Sesion()
-    origen_id = bd.query(Sucursal).filter(Sucursal.nombre == "Almacén Guaparo Norte").first().id
-    destino_id = bd.query(Sucursal).filter(Sucursal.nombre == "Local T38").first().id
+    origen_id = bd.query(Sucursal).filter(Sucursal.nombre == "Almacén Cristal").first().id
+    destino_id = bd.query(Sucursal).filter(Sucursal.nombre == "MegaLaptop Free Market").first().id
     bd.close()
 
     art_eq = client.post(

@@ -47,13 +47,13 @@ def test_lote_en_transito_sin_seriales_y_recepcion_flexible_prorrateo_contabilid
     client, Sesion = entorno
     r_login = client.post(
         "/api/auth/login",
-        json={"usuario": "Dirección General Alfa", "clave": "Alfa2026!"},
+        json={"usuario": "admin", "clave": "MegaLaptop2026!"},
     )
     assert r_login.status_code == 200, r_login.text
     headers = {"Authorization": f"Bearer {r_login.json()['token']}"}
 
     bd = Sesion()
-    alm_id = bd.query(Sucursal).filter(Sucursal.nombre == "Almacén Guaparo Norte").first().id
+    alm_id = bd.query(Sucursal).filter(Sucursal.nombre == "Almacén Cristal").first().id
     bd.close()
 
     # 1. Registrar Lote en Tránsito SIN seriales (3 Laptops @ $200 + 4 SSD @ $20 + $60 flete + $30 aduana = $770)

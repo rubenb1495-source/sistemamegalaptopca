@@ -42,20 +42,20 @@ def entorno():
     ejecutar_semilla_contabilidad(bd)
 
     sucs = {s.nombre: s for s in bd.query(Sucursal).all()}
-    alm = sucs["Almacén Guaparo Norte"]
-    sede1 = sucs["Local T38"]
-    sede2 = sucs["Local V30-V31"]
+    alm = sucs["Almacén Cristal"]
+    sede1 = sucs["MegaLaptop Free Market"]
+    sede2 = sucs["MegaLaptop Gran Bazar"]
 
     # Sembrar saldos iniciales en cajas/bancos para probar cuadre exacto
     for inst in bd.query(InstrumentoFinanciero).all():
-        if inst.nombre == "Efectivo divisas":
+        if inst.nombre == "Efectivo divisas Free Market":
             inst.saldo_inicial = Decimal("500.00")
         elif inst.nombre == "Zelle":
             inst.saldo_inicial = Decimal("1000.00")
-        elif inst.nombre == "Bancamiga (Bs)":
+        elif inst.nombre == "Bancamiga Jurídica MegaLaptop":
             inst.saldo_inicial = Decimal("20000.00")
 
-    admin_user = bd.query(Usuario).filter(Usuario.correo == "direccion@alfaimportaciones.com").first()
+    admin_user = bd.query(Usuario).filter(Usuario.correo == "megalaptop.ve@gmail.com").first()
     enc1 = Usuario(
         nombre="Encargado Sede 1",
         usuario="encargado_sede1",
@@ -177,6 +177,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
         "/api/ventas",
         headers=h_admin,
         json={
+            "sin_cargador": True,
             "sucursal_id": sede1_id,
             "asesor_id": ids["enc1_id"],
             "canal_visita": "Tienda",
@@ -184,7 +185,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
             "entrega": "Tienda",
             "items": [{"equipo_id": eqs["CD-S1-1"]["id"], "cantidad": 1}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"]["id"], "monto_moneda_origen": 200.0},
+                {"instrumento_id": insts["Efectivo divisas Free Market"]["id"], "monto_moneda_origen": 200.0},
                 {"instrumento_id": insts["Zelle"]["id"], "monto_moneda_origen": 100.0, "referencia": "ZEL-S1"},
             ],
         },
@@ -198,6 +199,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
         "/api/ventas",
         headers=h_admin,
         json={
+            "sin_cargador": True,
             "sucursal_id": sede2_id,
             "asesor_id": ids["enc2_id"],
             "canal_visita": "Instagram",
@@ -205,7 +207,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
             "entrega": "Tienda",
             "items": [{"equipo_id": eqs["CD-S2-1"]["id"], "cantidad": 1}],
             "pagos": [
-                {"instrumento_id": insts["Bancamiga (Bs)"]["id"], "monto_moneda_origen": 42000.0, "referencia": "BM-S2"},
+                {"instrumento_id": insts["Bancamiga Jurídica MegaLaptop"]["id"], "monto_moneda_origen": 42000.0, "referencia": "BM-S2"},
             ],
         },
     )
@@ -215,6 +217,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
         "/api/ventas",
         headers=h_admin,
         json={
+            "sin_cargador": True,
             "sucursal_id": sede2_id,
             "asesor_id": ids["enc2_id"],
             "canal_visita": "Tienda",
@@ -222,7 +225,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
             "entrega": "Tienda",
             "items": [{"equipo_id": eqs["CD-S2-2"]["id"], "cantidad": 1}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"]["id"], "monto_moneda_origen": 180.0},
+                {"instrumento_id": insts["Efectivo divisas Free Market"]["id"], "monto_moneda_origen": 180.0},
                 {"instrumento_id": insts["Cashea · financiado"]["id"], "monto_moneda_origen": 30000.0, "referencia": "CSH-S2"},
             ],
         },
@@ -269,7 +272,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
         [
             Pago(
                 venta_id=None,
-                instrumento_id=insts["Efectivo divisas"]["id"],
+                instrumento_id=insts["Efectivo divisas Free Market"]["id"],
                 fecha=hoy,
                 tipo_movimiento=TipoMovimientoPago.EGRESO.value,
                 tipo_documento=TipoDocumentoPago.GASTO.value,
@@ -320,7 +323,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
     assert d_e1["recibido_por_instrumento"]["total_usd"] == 300.0
     assert d_e1["saldos_cajas"] is None
     assert d_e1["egresos_dia"] is None
-    assert "LOCAL T38" in d_e1["mensaje_whatsapp"].upper()
+    assert "MEGALAPTOP FREE MARKET" in d_e1["mensaje_whatsapp"].upper()
     assert "ADMINISTRACIÓN GENERAL" not in d_e1["mensaje_whatsapp"].upper()
 
     assert client.get(f"/api/cierre-diario?fecha={hoy.isoformat()}&sucursal_id={sede2_id}", headers=h_enc1).status_code == 403
@@ -336,7 +339,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
     assert d_e2["ventas_dia"]["cashea_cantidad"] == 1
     assert len(d_e2["garantias_casos"]["recibidas_hoy"]) == 1
     assert d_e2["saldos_cajas"] is None
-    assert "LOCAL V30-V31" in d_e2["mensaje_whatsapp"].upper()
+    assert "MEGALAPTOP GRAN BAZAR" in d_e2["mensaje_whatsapp"].upper()
 
     assert client.get(f"/api/cierre-diario?fecha={hoy.isoformat()}&sucursal_id={sede1_id}", headers=h_enc2).status_code == 403
     assert client.get(f"/api/cierre-diario?fecha={hoy.isoformat()}&alcance=GENERAL", headers=h_enc2).status_code == 403
@@ -359,8 +362,8 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
 
     # Total General Ingresos == SEDE-01 + SEDE-02 + ADMIN-GEN
     comp = {c["nombre"]: c for c in d_gen["comparativa_tiendas"]}
-    ing_s1 = comp["Local T38"]["ingresos_usd"]
-    ing_s2 = comp["Local V30-V31"]["ingresos_usd"]
+    ing_s1 = comp["MegaLaptop Free Market"]["ingresos_usd"]
+    ing_s2 = comp["MegaLaptop Gran Bazar"]["ingresos_usd"]
     ing_adm = comp["Administración General"]["ingresos_usd"]
     assert round(ing_s1 + ing_s2 + ing_adm, 2) == round(d_gen["resumen_financiero"]["ingresos_totales_usd"], 2)
     assert round(ing_s1, 2) == round(d_adm_s1["recibido_por_instrumento"]["total_usd"], 2)
@@ -383,20 +386,20 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
     # Verificar saldos concretos de Efectivo divisas, Zelle y Bancamiga (Bs)
     cajas_map = {c["nombre"]: c for c in d_gen["saldos_cajas"]}
     # Efectivo divisas: 500 + (200 + 180) - 25 = 855.00
-    assert cajas_map["Efectivo divisas"]["saldo_inicial"] == 500.0
-    assert cajas_map["Efectivo divisas"]["entradas"] == 380.0
-    assert cajas_map["Efectivo divisas"]["salidas"] == 25.0
-    assert cajas_map["Efectivo divisas"]["saldo_final"] == 855.0
+    assert cajas_map["Efectivo divisas Free Market"]["saldo_inicial"] == 500.0
+    assert cajas_map["Efectivo divisas Free Market"]["entradas"] == 380.0
+    assert cajas_map["Efectivo divisas Free Market"]["salidas"] == 25.0
+    assert cajas_map["Efectivo divisas Free Market"]["saldo_final"] == 855.0
     # Zelle: 1000 + 100 - 150 = 950.00
     assert cajas_map["Zelle"]["saldo_inicial"] == 1000.0
     assert cajas_map["Zelle"]["entradas"] == 100.0
     assert cajas_map["Zelle"]["salidas"] == 150.0
     assert cajas_map["Zelle"]["saldo_final"] == 950.0
     # Bancamiga (Bs): 20000 + 42000 - 0 = 62000.00 Bs (620.00 USD a BCV 100)
-    assert cajas_map["Bancamiga (Bs)"]["saldo_inicial"] == 20000.0
-    assert cajas_map["Bancamiga (Bs)"]["entradas"] == 42000.0
-    assert cajas_map["Bancamiga (Bs)"]["saldo_final"] == 62000.0
-    assert cajas_map["Bancamiga (Bs)"]["saldo_final_usd"] == 620.0
+    assert cajas_map["Bancamiga Jurídica MegaLaptop"]["saldo_inicial"] == 20000.0
+    assert cajas_map["Bancamiga Jurídica MegaLaptop"]["entradas"] == 42000.0
+    assert cajas_map["Bancamiga Jurídica MegaLaptop"]["saldo_final"] == 62000.0
+    assert cajas_map["Bancamiga Jurídica MegaLaptop"]["saldo_final_usd"] == 620.0
 
     # Operación general: 1 traslado despachado/recibido + 1 venta Cashea
     assert d_gen["operacion_general"]["traslados_recibidos_hoy"] == 1

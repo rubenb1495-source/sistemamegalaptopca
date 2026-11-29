@@ -42,6 +42,9 @@ export default function ModalAperturaDiaria({
   const [fuenteActual, setFuenteActual] = useState(
     tasaHoy.fuente_tasa || "RESPALDO_MANUAL"
   );
+  const [fechaValorBcv, setFechaValorBcv] = useState(
+    tasaHoy.fecha_valor_bcv || tasaHoy.fecha
+  );
   const [sincronizando, setSincronizando] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +134,7 @@ export default function ModalAperturaDiaria({
             porcentaje_recargo: recargoNum,
             tasa_bcv: bcvNum,
             tasa_usdt: usdtNum,
+            fecha_valor_bcv: fechaValorBcv || undefined,
           }),
         }
       );
@@ -171,6 +175,9 @@ export default function ModalAperturaDiaria({
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EDF3FA] text-[#003566] text-[11px] font-bold uppercase tracking-wider">
                 <Calendar className="w-3 h-3" />
                 Jornada {tasaHoy.fecha} (Venezuela)
+                {tasaHoy.es_tasa_proximo_dia_habil && tasaHoy.etiqueta_vigencia_bcv
+                  ? ` · ${tasaHoy.etiqueta_vigencia_bcv}`
+                  : ""}
               </div>
               <h2
                 id="titulo-apertura-diaria"
@@ -231,6 +238,28 @@ export default function ModalAperturaDiaria({
               Refrescar tasas
             </button>
           </div>
+
+          {tasaHoy.es_tasa_proximo_dia_habil && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2">
+              <p className="font-bold flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                {tasaHoy.requiere_verificacion_bcv
+                  ? "Verificar tasa BCV del próximo día hábil"
+                  : `Vigencia fin de semana / feriado (${tasaHoy.etiqueta_vigencia_bcv})`}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-[11px] font-bold text-amber-900">
+                  Fecha valor BCV:
+                </label>
+                <input
+                  type="date"
+                  value={fechaValorBcv}
+                  onChange={(e) => setFechaValorBcv(e.target.value)}
+                  className="px-2.5 py-1 rounded-lg border border-amber-300 bg-white text-xs font-bold"
+                />
+              </div>
+            </div>
+          )}
 
           {error && (
             <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">

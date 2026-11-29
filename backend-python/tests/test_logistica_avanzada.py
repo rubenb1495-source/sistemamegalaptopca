@@ -71,7 +71,7 @@ def entorno():
 def _login_admin(client: TestClient) -> dict[str, str]:
     resp = client.post(
         "/api/auth/login",
-        json={"correo": "direccion@alfaimportaciones.com", "clave": "Alfa2026!"},
+        json={"correo": "megalaptop.ve@gmail.com", "clave": "MegaLaptop2026!"},
     )
     assert resp.status_code == 200, resp.text
     datos = resp.json()

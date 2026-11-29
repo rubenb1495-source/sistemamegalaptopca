@@ -30,7 +30,7 @@ def entorno():
     ejecutar_semilla_finanzas(bd)
     ejecutar_semilla_contabilidad(bd)
 
-    suc = bd.query(Sucursal).filter(Sucursal.nombre == "Local T38").first()
+    suc = bd.query(Sucursal).filter(Sucursal.nombre == "MegaLaptop Free Market").first()
     enc = Usuario(
         nombre="Carlos Mendoza",
         usuario="Carlos Mendoza",
@@ -100,7 +100,7 @@ def test_login_por_nombre_bloqueo_5_intentos_alerta_desbloqueo_y_cambio_clave(en
     # Verificar Alerta de Seguridad en /api/alertas/resumen como ADMIN
     r_adm = client.post(
         "/api/auth/login",
-        json={"usuario": "Dirección General Alfa", "clave": "Alfa2026!"},
+        json={"usuario": "admin", "clave": "MegaLaptop2026!"},
     )
     assert r_adm.status_code == 200, r_adm.text
     h_adm = {"Authorization": f"Bearer {r_adm.json()['token']}"}

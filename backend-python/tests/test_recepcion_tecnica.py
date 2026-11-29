@@ -34,7 +34,7 @@ def entorno():
     ejecutar_semilla_finanzas(bd)
     ejecutar_semilla_contabilidad(bd)
 
-    suc = bd.query(Sucursal).filter(Sucursal.nombre == "Local T38").first()
+    suc = bd.query(Sucursal).filter(Sucursal.nombre == "MegaLaptop Free Market").first()
     enc = Usuario(
         nombre="Encargado Prueba T38",
         correo="encargado.test@alfadigitalstore.com",
@@ -77,7 +77,7 @@ def _login(client: TestClient, correo: str, clave: str) -> dict[str, str]:
 
 def test_recepcion_garantia_servicio_tecnico_pdf_y_cierre_diario(entorno):
     client, Sesion = entorno
-    h_admin = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    h_admin = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     h_enc = _login(client, "encargado.test@alfadigitalstore.com", "Encargado2026!")
     h_tec = _login(client, "tecnico.test@alfadigitalstore.com", "Tecnico2026!")
     hoy_str = obtener_fecha_hoy().isoformat()
@@ -91,7 +91,7 @@ def test_recepcion_garantia_servicio_tecnico_pdf_y_cierre_diario(entorno):
     assert r_tasa.status_code == 200, r_tasa.text
 
     bd = Sesion()
-    suc = bd.query(Sucursal).filter(Sucursal.nombre == "Local T38").first()
+    suc = bd.query(Sucursal).filter(Sucursal.nombre == "MegaLaptop Free Market").first()
     tec = bd.query(Usuario).filter(Usuario.correo == "tecnico.test@alfadigitalstore.com").first()
     inst_usd = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.moneda == MonedaInstrumento.USD.value).first()
     suc_id, tec_id, inst_id = suc.id, tec.id, inst_usd.id
@@ -153,6 +153,7 @@ def test_recepcion_garantia_servicio_tecnico_pdf_y_cierre_diario(entorno):
         "/api/ventas",
         headers=h_enc,
         json={
+            "sin_cargador": True,
             "sucursal_id": suc_id,
             "cliente_id": cli["id"],
             "origen_venta": "PASILLO",

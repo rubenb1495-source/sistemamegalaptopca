@@ -48,7 +48,7 @@ def cliente() -> TestClient:
 def _login_dir(cliente: TestClient) -> dict[str, str]:
     resp = cliente.post(
         "/api/auth/login",
-        json={"correo": "direccion@alfaimportaciones.com", "clave": "Alfa2026!"},
+        json={"correo": "megalaptop.ve@gmail.com", "clave": "MegaLaptop2026!"},
     )
     assert resp.status_code == 200, resp.text
     return {"Authorization": f"Bearer {resp.json()['token']}"}
@@ -61,7 +61,7 @@ def test_reporte_comisiones_filtros_personal_rango_fechas_y_origen(cliente: Test
     hace_10_dias = hoy - timedelta(days=10)
 
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab).json()}
-    t38_id = sucs["Local T38"]
+    t38_id = sucs["MegaLaptop Free Market"]
 
     # 1. Crear Asesora Online SIN acceso al sistema y Encargado de Tienda
     asesora_online = cliente.post(
@@ -127,6 +127,7 @@ def test_reporte_comisiones_filtros_personal_rango_fechas_y_origen(cliente: Test
             "/api/ventas",
             headers=cab,
             json={
+            "sin_cargador": True,
                 "sucursal_id": t38_id,
                 "fecha": fecha_vta.isoformat(),
                 "asesor_id": asesor_id,

@@ -84,7 +84,7 @@ def test_venta_cashea_impacta_cxc_rentabilidad_y_contabilidad_cuadrada(entorno):
     client, Sesion = entorno
     r_login = client.post(
         "/api/auth/login",
-        json={"usuario": "Dirección General Alfa", "clave": "Alfa2026!"},
+        json={"usuario": "admin", "clave": "MegaLaptop2026!"},
     )
     assert r_login.status_code == 200, r_login.text
     headers = {"Authorization": f"Bearer {r_login.json()['token']}"}
@@ -99,7 +99,7 @@ def test_venta_cashea_impacta_cxc_rentabilidad_y_contabilidad_cuadrada(entorno):
     assert r_tasa.status_code == 200, r_tasa.text
 
     bd = Sesion()
-    suc_id = bd.query(Sucursal).filter(Sucursal.nombre == "Local T38").first().id
+    suc_id = bd.query(Sucursal).filter(Sucursal.nombre == "MegaLaptop Free Market").first().id
     inst_efe = (
         bd.query(InstrumentoFinanciero)
         .filter(InstrumentoFinanciero.moneda == MonedaInstrumento.USD.value)
@@ -169,6 +169,7 @@ def test_venta_cashea_impacta_cxc_rentabilidad_y_contabilidad_cuadrada(entorno):
         "/api/ventas",
         headers=headers,
         json={
+            "sin_cargador": True,
             "sucursal_id": suc_id,
             "cliente_id": cli["id"],
             "origen_venta": "PASILLO",

@@ -49,7 +49,7 @@ def entorno_pruebas():
 def _login_dir(cliente: TestClient) -> dict[str, str]:
     resp = cliente.post(
         "/api/auth/login",
-        json={"correo": "direccion@alfaimportaciones.com", "clave": "Alfa2026!"},
+        json={"correo": "megalaptop.ve@gmail.com", "clave": "MegaLaptop2026!"},
     )
     assert resp.status_code == 200, resp.text
     return {"Authorization": f"Bearer {resp.json()['token']}"}

@@ -115,14 +115,14 @@ def test_respaldo_solo_admin_y_contenido_zip_valido(entorno):
     assert r_zip.status_code == 200
     assert r_zip.headers["content-type"].startswith("application/zip")
     cd = r_zip.headers.get("content-disposition", "")
-    assert "attachment; filename=\"respaldo_alfa_" in cd
+    assert "attachment; filename=\"respaldo_megalaptop_" in cd
     assert cd.endswith(".zip\"")
 
     # 4. Validar estructura interna del ZIP
     with zipfile.ZipFile(io.BytesIO(r_zip.content), "r") as zf:
         nombres = set(zf.namelist())
         assert "backup_completo.json" in nombres
-        assert "resumen_legible_alfa.xlsx" in nombres
+        assert "resumen_legible_megalaptop.xlsx" in nombres
 
         # Validar JSON
         datos_json = json.loads(zf.read("backup_completo.json").decode("utf-8"))
@@ -137,7 +137,7 @@ def test_respaldo_solo_admin_y_contenido_zip_valido(entorno):
         assert "instrumentos_financieros" in datos_json["tablas"]
 
         # Validar Excel legible
-        wb = load_workbook(io.BytesIO(zf.read("resumen_legible_alfa.xlsx")))
+        wb = load_workbook(io.BytesIO(zf.read("resumen_legible_megalaptop.xlsx")))
         hojas_esperadas = {
             "Saldos Cajas y Bancos",
             "Inventario Equipos",

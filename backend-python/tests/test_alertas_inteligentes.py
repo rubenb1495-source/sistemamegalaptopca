@@ -78,7 +78,7 @@ def _login(client: TestClient, correo: str, clave: str) -> dict[str, str]:
 
 def test_1_alertas_stock_agotado_bajo_y_en_transito(entorno):
     client, Sesion = entorno
-    headers = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    headers = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
 
     bd = Sesion()
     sucs = bd.query(Sucursal).order_by(Sucursal.id.asc()).all()
@@ -159,7 +159,7 @@ def test_1_alertas_stock_agotado_bajo_y_en_transito(entorno):
 
 def test_2_alertas_cxp_vencida_vence_hoy_y_proxima(entorno):
     client, _Sesion = entorno
-    headers = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    headers = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     hoy = obtener_fecha_hoy()
 
     facturas = [
@@ -200,7 +200,7 @@ def test_2_alertas_cxp_vencida_vence_hoy_y_proxima(entorno):
 
 def test_3_alertas_rbac_admin_director_vs_encargado(entorno):
     client, _Sesion = entorno
-    headers_admin = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    headers_admin = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
 
     # Crear DIRECTOR y ENCARGADO_TIENDA
     r_dir = client.post(

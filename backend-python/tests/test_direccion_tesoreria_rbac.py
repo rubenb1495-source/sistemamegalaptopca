@@ -75,7 +75,7 @@ def _login(client: TestClient, correo: str, clave: str) -> dict[str, str]:
 
 def test_1_director_solo_lectura_y_compartir_credenciales(entorno):
     client, _Sesion = entorno
-    headers_admin = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    headers_admin = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
 
     # Admin crea usuario DIRECTOR
     creado = client.post(
@@ -102,7 +102,7 @@ def test_1_director_solo_lectura_y_compartir_credenciales(entorno):
     assert reset.status_code == 200, reset.text
     clave_temp = reset.json()["clave_temporal"]
     assert reset.json()["debe_cambiar_clave"] is True
-    assert reset.json()["url_app"] == "https://alfa-admin-web.vercel.app"
+    assert reset.json()["url_app"] == "https://megalaptop-admin-web.vercel.app"
 
     # Director inicia sesión con la clave temporal -> bloqueado hasta cambiar clave
     headers_dir = _login(client, "socio@alfaimportaciones.com", clave_temp)
@@ -162,7 +162,7 @@ def test_1_director_solo_lectura_y_compartir_credenciales(entorno):
 
 def test_2_tesoreria_cambio_ganancia_perdida_y_anulacion(entorno):
     client, Sesion = entorno
-    headers_admin = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+    headers_admin = _login(client, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
 
     bd = Sesion()
     cta_usd = (

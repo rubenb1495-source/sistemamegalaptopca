@@ -89,7 +89,7 @@ def entorno_e2e():
 def _login_admin(client: TestClient) -> dict[str, str]:
     r = client.post(
         "/api/auth/login",
-        json={"correo": "direccion@alfaimportaciones.com", "clave": "Alfa2026!"},
+        json={"correo": "megalaptop.ve@gmail.com", "clave": "MegaLaptop2026!"},
     )
     assert r.status_code == 200, r.text
     token = r.json().get("token") or r.json().get("access_token")
@@ -193,6 +193,7 @@ def test_flujo_integral_completo_alfa(entorno_e2e):
         "/api/ventas",
         headers=headers,
         json={
+            "sin_cargador": True,
             "sucursal_id": suc_id,
             "asesor_id": asesor_id,
             "origen_venta": "LEAD",
@@ -274,6 +275,7 @@ def test_flujo_integral_completo_alfa(entorno_e2e):
         "/api/ventas",
         headers=headers,
         json={
+            "sin_cargador": True,
             "sucursal_id": suc_id,
             "asesor_id": asesor_id,
             "origen_venta": "LEAD",
@@ -291,6 +293,7 @@ def test_flujo_integral_completo_alfa(entorno_e2e):
         "/api/ventas",
         headers=headers,
         json={
+            "sin_cargador": True,
             "sucursal_id": suc_id,
             "asesor_id": asesor_id,
             "origen_venta": "LEAD",

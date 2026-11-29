@@ -53,10 +53,10 @@ def _login(cliente: TestClient, correo: str, clave: str) -> tuple[dict[str, str]
 
 
 def test_rbac_admin_vs_encargado_de_tienda_y_sanitizacion_costos(cliente: TestClient) -> None:
-    cab_admin, admin_u = _login(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_admin, admin_u = _login(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     hoy = obtener_fecha_hoy()
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab_admin).json()}
-    t38_id = sucs["Local T38"]
+    t38_id = sucs["MegaLaptop Free Market"]
 
     # Verificar /api/auth/me para ADMIN
     me_admin = cliente.get("/api/auth/me", headers=cab_admin).json()
@@ -135,6 +135,7 @@ def test_rbac_admin_vs_encargado_de_tienda_y_sanitizacion_costos(cliente: TestCl
         "/api/ventas",
         headers=cab_enc,
         json={
+            "sin_cargador": True,
             "sucursal_id": t38_id,
             "asesor_id": encargado_id,
             "canal_visita": "Tienda",

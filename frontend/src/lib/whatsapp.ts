@@ -57,6 +57,30 @@ function formatearFechaHora(fecha: string, creadoEn?: string | null): string {
   }
 }
 
+export function formatearWhatsAppTasaDia(tasa: {
+  fecha: string;
+  tasa_bcv: number | null;
+  tasa_usdt: number | null;
+  recargo_porcentaje: number | null;
+  es_tasa_proximo_dia_habil?: boolean;
+  etiqueta_vigencia_bcv?: string;
+}): string {
+  const bcvTxt = tasa.tasa_bcv !== null ? formatearBs(tasa.tasa_bcv) : "—";
+  const vigTxt =
+    tasa.es_tasa_proximo_dia_habil && tasa.etiqueta_vigencia_bcv
+      ? ` (${tasa.etiqueta_vigencia_bcv})`
+      : "";
+  const usdtTxt = tasa.tasa_usdt !== null ? formatearBs(tasa.tasa_usdt) : "—";
+  const recTxt =
+    tasa.recargo_porcentaje !== null ? `${tasa.recargo_porcentaje}%` : "—";
+  return [
+    `☀️ *MEGALAPTOP C.A. · Tasas de Apertura (${tasa.fecha})*`,
+    `🏦 *Tasa BCV:* ${bcvTxt}${vigTxt}`,
+    `💵 *Tasa USDT:* ${usdtTxt}`,
+    `📈 *Recargo del día:* ${recTxt}`,
+  ].join("\n");
+}
+
 /**
  * 1. Mensaje completo de Ventas y Servicios Técnicos (sin costos internos).
  */

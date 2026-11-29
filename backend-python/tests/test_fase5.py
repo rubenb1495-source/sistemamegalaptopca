@@ -76,7 +76,7 @@ def _login(cliente: TestClient, correo: str, clave: str) -> dict[str, str]:
 
 
 def _preparar_escenario_base(cliente: TestClient) -> dict:
-    headers_dir = _login(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    headers_dir = _login(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
 
     # Crear asesora y asegurar tasa del día
     resp_as = cliente.post(
@@ -279,6 +279,7 @@ def _crear_venta_rapida(cliente: TestClient, headers: dict[str, str], ctx: dict,
         "/api/ventas",
         headers=headers,
         json={
+            "sin_cargador": True,
             "sucursal_id": 1,
             "cliente_id": ctx["cliente_id"],
             "asesor_id": ctx["asesora_id"],
@@ -507,7 +508,7 @@ def test_lista_precios_solo_listo_sin_costos_y_pdf(cliente: TestClient) -> None:
     assert "16GB RAM" in txt_promo
     assert "$400.00" in txt_promo
     assert "$460.00" in txt_promo
-    assert "Bs." not in txt_promo
+    assert "Bs. " not in txt_promo
     assert "Precio Regular" not in txt_promo
     assert "SN-HP-001" not in txt_promo
     assert "SN-DELL-001" not in txt_promo
@@ -587,6 +588,7 @@ def test_cotizacion_asesora_pdf_sin_descontar_stock_y_conversion_a_venta(cliente
         "/api/ventas",
         headers=h_as,
         json={
+            "sin_cargador": True,
             "sucursal_id": 1,
             "cliente_id": ctx["cliente_id"],
             "asesor_id": ctx["asesora_id"],

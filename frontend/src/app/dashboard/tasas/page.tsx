@@ -6,10 +6,15 @@ import {
   AlertTriangle,
   Calendar,
   CheckCircle2,
+  Copy,
   Save,
   TrendingUp,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import {
+  copiarTextoPortapapeles,
+  formatearWhatsAppTasaDia,
+} from "@/lib/whatsapp";
 import {
   ErrorApi,
   esRolAdministrativo,
@@ -120,14 +125,38 @@ export default function PaginaTasas() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-black text-slate-900">
-          Tasas Diarias y Diferencial Cambiario
-        </h2>
-        <p className="text-sm text-slate-500">
-          Las tasas de fechas pasadas son inmutables para preservar el historial
-          financiero.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-black text-slate-900">
+            Tasas Diarias y Diferencial Cambiario
+          </h2>
+          <p className="text-sm text-slate-500">
+            Las tasas de fechas pasadas son inmutables para preservar el historial
+            financiero.
+            {tasaHoy?.es_tasa_proximo_dia_habil && tasaHoy.etiqueta_vigencia_bcv ? (
+              <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-xs font-bold">
+                Tasa BCV: {formatearBs(tasaHoy.tasa_bcv)} ({tasaHoy.etiqueta_vigencia_bcv})
+              </span>
+            ) : null}
+          </p>
+        </div>
+        {tasaHoy && tasaHoy.tasa_bcv !== null && (
+          <button
+            type="button"
+            onClick={async () => {
+              const ok = await copiarTextoPortapapeles(
+                formatearWhatsAppTasaDia(tasaHoy)
+              );
+              if (ok) {
+                setMensajeExito("Mensaje matutino de tasas copiado para WhatsApp.");
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            Copiar Tasas WhatsApp
+          </button>
+        )}
       </div>
 
       {/* Alerta si falta la tasa de hoy */}

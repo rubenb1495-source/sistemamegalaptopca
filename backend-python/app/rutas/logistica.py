@@ -96,13 +96,25 @@ def generar_correlativo(bd: Session, modelo: type, columna: Any, prefijo: str) -
 
 
 def obtener_bodega(bd: Session) -> Sucursal:
-    bodega = bd.query(Sucursal).filter(Sucursal.nombre == "Bodega").first()
+    bodega = (
+        bd.query(Sucursal)
+        .filter(
+            Sucursal.estado == EstadoSucursal.ACTIVA.value,
+            (
+                Sucursal.nombre.ilike("%cristal%")
+                | Sucursal.nombre.ilike("%almac%")
+                | Sucursal.nombre.ilike("%bodega%")
+            ),
+        )
+        .order_by(Sucursal.id.asc())
+        .first()
+    )
     if bodega is None:
         bodega = bd.query(Sucursal).filter(Sucursal.estado == EstadoSucursal.ACTIVA.value).first()
     if bodega is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No existe una sucursal Bodega activa en el sistema.",
+            detail="No existe una sucursal Almacén/Bodega activa en el sistema.",
         )
     return bodega
 

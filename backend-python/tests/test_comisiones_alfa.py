@@ -84,11 +84,11 @@ def test_comisiones_alfa_cuatro_escenarios_y_exclusiones(cliente: TestClient) ->
     - Ventas ANULADA excluidas del cálculo
     - Incluso cuando el cliente paga en Bs a Precio Regular (recargo 30%), la base es Precio Promo USD.
     """
-    cab_dir, _ = _login(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir, _ = _login(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     hoy = obtener_fecha_hoy()
 
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab_dir).json()}
-    t38_id = sucs["Local T38"]
+    t38_id = sucs["MegaLaptop Free Market"]
 
     # 1. Crear usuarios ASESORA y ENCARGADO_TIENDA
     asesora = _crear_usuario(
@@ -125,7 +125,7 @@ def test_comisiones_alfa_cuatro_escenarios_y_exclusiones(cliente: TestClient) ->
     )
     assert resp_tasa.status_code in (200, 201), resp_tasa.text
 
-    # 3. Ingresar 6 equipos LISTO en Local T38 con precios promo conocidos
+    # 3. Ingresar 6 equipos LISTO en MegaLaptop Free Market con precios promo conocidos
     equipos_compra = [
         ("ALFA-COM-1", "Laptop Dell 1", 200.0),
         ("ALFA-COM-2", "Laptop Dell 2", 300.0),
@@ -196,6 +196,7 @@ def test_comisiones_alfa_cuatro_escenarios_y_exclusiones(cliente: TestClient) ->
             "/api/ventas",
             headers=cab_dir,
             json={
+            "sin_cargador": True,
                 "sucursal_id": t38_id,
                 "asesor_id": asesor_id,
                 "canal_visita": "WhatsApp" if origen_venta == "LEAD" else "Tienda",

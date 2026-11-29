@@ -27,7 +27,7 @@ def entorno():
     bd = Sesion()
     ejecutar_semilla(bd)
     ejecutar_semilla_finanzas(bd)
-    sede = bd.query(Sucursal).filter(Sucursal.nombre == "Local T38").first()
+    sede = bd.query(Sucursal).filter(Sucursal.nombre == "MegaLaptop Free Market").first()
     sede_id = sede.id
     bd.close()
 
@@ -50,7 +50,7 @@ def test_cambio_clave_obligatorio_primer_ingreso_y_reset_admin(entorno):
     # Login ADMIN principal (debe tener debe_cambiar_clave == False para no bloquearse)
     r_adm = client.post(
         "/api/auth/login",
-        json={"usuario": "direccion@alfaimportaciones.com", "clave": "Alfa2026!"},
+        json={"usuario": "megalaptop.ve@gmail.com", "clave": "MegaLaptop2026!"},
     )
     assert r_adm.status_code == 200, r_adm.text
     assert r_adm.json()["debe_cambiar_clave"] is False

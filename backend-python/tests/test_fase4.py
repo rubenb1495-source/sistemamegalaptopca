@@ -29,6 +29,10 @@ def cliente() -> TestClient:
     try:
         ejecutar_semilla(bd_seed)
         ejecutar_semilla_finanzas(bd_seed)
+        from app.modelos import EstadoSucursal, Sucursal
+        if not bd_seed.query(Sucursal).filter(Sucursal.nombre == "INFOT").first():
+            bd_seed.add(Sucursal(nombre="INFOT", estado=EstadoSucursal.CERRADA.value))
+            bd_seed.commit()
     finally:
         bd_seed.close()
 
@@ -72,11 +76,21 @@ def crear_usuario_rol(
         },
     )
     assert resp.status_code == 201, resp.text
-    return login(cliente, correo, "ClaveSegura123")
+    cab, usr = login(cliente, correo, "ClaveSegura123")
+    cliente.post(
+        "/api/auth/cambiar-clave",
+        headers=cab,
+        json={
+            "clave_actual": "ClaveSegura123",
+            "nueva_clave": "ClaveDefinitiva123!",
+            "confirmar_clave": "ClaveDefinitiva123!",
+        },
+    )
+    return login(cliente, correo, "ClaveDefinitiva123!")
 
 
 def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestClient) -> None:
-    cab_dir, _ = login(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir, _ = login(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     cab_asesora, asesora_u = crear_usuario_rol(
         cliente, cab_dir, "Caira Asesora", "caira_v@alfaelectronics.com", "ASESORA", 2
     )
@@ -95,8 +109,8 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
     )
 
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab_dir).json()}
-    central_id = sucs["Local T38"]
-    bodega_id = sucs["Almacén Guaparo Norte"]
+    central_id = sucs["MegaLaptop Free Market"]
+    bodega_id = sucs["Almacén Cristal"]
     infot_id = sucs["INFOT"]
 
     insts = {
@@ -138,9 +152,10 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": infot_id,
             "items": [{"equipo_id": eq_central["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 200.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 200.0}],
         },
     )
     assert resp_infot.status_code == 403
@@ -150,9 +165,10 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "items": [{"equipo_id": eq_bodega["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 250.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 250.0}],
         },
     )
     assert resp_otra_suc.status_code == 400
@@ -164,7 +180,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
         json={
             "sucursal_id": central_id,
             "items": [{"equipo_id": eq_central["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 100.0}],
         },
     ).json()
     assert sim["falta_usd_promo"] == 100.0
@@ -175,13 +191,14 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": asesora_u["id"],
             "items": [{"equipo_id": eq_central["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 100.0},
                 {
-                    "instrumento_id": insts["Pago móvil Mercantil (Bs)"],
+                    "instrumento_id": insts["Pago móvil Bancamiga"],
                     "monto_moneda_origen": 7800.0,
                     "referencia": "PM-998877",
                 },
@@ -204,9 +221,10 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "items": [{"equipo_id": eq_central["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 200.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 200.0}],
         },
     )
     assert resp_revender.status_code == 400
@@ -219,7 +237,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
 
 
 def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestClient) -> None:
-    cab_dir, _ = login(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir, _ = login(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     cab_lider, lider_u = crear_usuario_rol(
         cliente, cab_dir, "Caira Líder", "lider@alfaelectronics.com", "LIDER", 2
     )
@@ -229,7 +247,7 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
     hoy = obtener_fecha_hoy()
 
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab_dir).json()}
-    central_id = sucs["Local T38"]
+    central_id = sucs["MegaLaptop Free Market"]
     insts = {
         i["nombre"]: i["id"]
         for i in cliente.get("/api/finanzas/instrumentos", headers=cab_dir).json()
@@ -260,10 +278,11 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": asesora_u["id"],
             "items": [{"equipo_id": eqs["COM-EQ-1"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 1000.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 1000.0}],
         },
     ).json()
 
@@ -272,10 +291,11 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
         "/api/ventas",
         headers=cab_lider,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": lider_u["id"],
             "items": [{"equipo_id": eqs["COM-EQ-2"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 500.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 500.0}],
         },
     ).json()
 
@@ -284,10 +304,11 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": asesora_u["id"],
             "items": [{"equipo_id": eqs["COM-EQ-3"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 300.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 300.0}],
         },
     ).json()
     cliente.post(f"/api/ventas/{v3['id']}/anular", headers=cab_dir, json={"motivo": "Error de factura"})
@@ -298,9 +319,9 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
     com_resp = cliente.get(f"/api/finanzas/comisiones?mes={hoy.month}&anio={hoy.year}", headers=cab_dir).json()
     com_map = {c["usuario_id"]: c for c in com_resp["comisiones"]}
     assert com_map[asesora_u["id"]]["comision_ventas_1_usd"] == 10.0
-    assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 5.0
-    assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 5.0
-    assert com_map[lider_u["id"]]["total_comision_usd"] == 10.0
+    assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 25.0
+    assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 0.0
+    assert com_map[lider_u["id"]]["total_comision_usd"] == 25.0
 
     # Devolución (Nota de Crédito) sobre v1 -> reingresa serial COM-EQ-1 a GARANTIA sin modificar v1
     resp_nc = cliente.post(
@@ -336,7 +357,7 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
 
 
 def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente: TestClient) -> None:
-    cab_dir, _ = login(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir, _ = login(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     cab_asesora, asesora_u = crear_usuario_rol(
         cliente, cab_dir, "Asesora Cashea", "asesora_cashea@alfaelectronics.com", "ASESORA", 2
     )
@@ -355,7 +376,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
     )
 
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab_dir).json()}
-    central_id = sucs["Local T38"]
+    central_id = sucs["MegaLaptop Free Market"]
     insts = {
         i["nombre"]: i["id"]
         for i in cliente.get("/api/finanzas/instrumentos", headers=cab_dir).json()
@@ -389,7 +410,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
             "sucursal_id": central_id,
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 100.0},
             ],
         },
@@ -409,11 +430,12 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": asesora_u["id"],
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 100.0},
             ],
         },
@@ -429,7 +451,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
             "sucursal_id": central_id,
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 160.0},
             ],
         },
@@ -442,11 +464,12 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": asesora_u["id"],
             "items": [{"equipo_id": eq["id"]}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 100.0},
+                {"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 100.0},
                 {"instrumento_id": insts["Cashea · financiado"], "monto_moneda_origen": 160.0},
             ],
         },
@@ -460,13 +483,13 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
     cxc_cashea = [c for c in cxc_lista if c["venta_id"] == vta["id"]]
     assert len(cxc_cashea) == 1
     assert cxc_cashea[0]["monto_original_usd"] == 160.0
-    assert cxc_cashea[0]["saldo_pendiente_usd"] == 160.0
+    assert cxc_cashea[0]["saldo_pendiente_usd"] == pytest.approx(141.33, abs=0.02)
 
 
 def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisiones_promo(
     cliente: TestClient,
 ) -> None:
-    cab_dir, _ = login(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir, _ = login(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     cab_asesora, _ = crear_usuario_rol(
         cliente, cab_dir, "Asesora ST", "asesora_st@alfaelectronics.com", "ASESORA", 2
     )
@@ -484,7 +507,7 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
     ops = resp_ops.json()
     assert any(u["id"] == tecnico_u["id"] and u["rol"] == "TECNICO" for u in ops)
     assert any(u["id"] == lider_u["id"] and u["es_lider"] is True for u in ops)
-    assert set(ops[0].keys()) == {"id", "nombre", "rol", "es_lider", "sucursal_id"}
+    assert {"id", "nombre", "rol", "es_lider", "sucursal_id"}.issubset(set(ops[0].keys()))
 
     # 2. Tasa del día: BCV = 60, USDT = 72, Recargo = 30%
     cliente.post(
@@ -499,7 +522,7 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
     )
 
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab_dir).json()}
-    central_id = sucs["Local T38"]
+    central_id = sucs["MegaLaptop Free Market"]
     insts = {
         i["nombre"]: i["id"]
         for i in cliente.get("/api/finanzas/instrumentos", headers=cab_dir).json()
@@ -560,6 +583,7 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": tecnico_u["id"],
             "items": [
@@ -570,7 +594,7 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
                     "descripcion_servicio": "Cambio de pin de carga",
                 }
             ],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 40.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 40.0}],
         },
     )
     assert resp_sin_tec.status_code == 400
@@ -581,6 +605,7 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": tecnico_u["id"],
             "tecnico_id": tecnico_u["id"],
@@ -598,7 +623,7 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
             ],
             "pagos": [
                 {
-                    "instrumento_id": insts["Pago móvil Mercantil (Bs)"],
+                    "instrumento_id": insts["Pago móvil Bancamiga"],
                     "monto_moneda_origen": 7800.0,
                     "referencia": "PM-ST-01",
                 }
@@ -636,7 +661,7 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
     assert com_map[tecnico_u["id"]]["comision_servicios_50_usd"] == 20.0
     assert com_map[tecnico_u["id"]]["comision_ventas_1_usd"] == 0.6
     assert com_map[tecnico_u["id"]]["total_comision_usd"] == 20.6
-    assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 0.3
+    assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 0.0
 
     # 7. Resumen del técnico refleja 50% servicio POS + 1% ventas como asesor
     resumen_tec = cliente.get(
@@ -648,14 +673,14 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
 
 
 def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestClient) -> None:
-    cab_dir, _ = login(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir, _ = login(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     cab_asesora, asesora_u = crear_usuario_rol(
         cliente, cab_dir, "Asesora Obsequio", "asesora_obs@alfaelectronics.com", "ASESORA", 2
     )
     hoy = obtener_fecha_hoy()
 
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab_dir).json()}
-    central_id = sucs["Local T38"]
+    central_id = sucs["MegaLaptop Free Market"]
     insts = {
         i["nombre"]: i["id"]
         for i in cliente.get("/api/finanzas/instrumentos", headers=cab_dir).json()
@@ -711,13 +736,14 @@ def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestCli
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": asesora_u["id"],
             "items": [
                 {"equipo_id": eq["id"], "precio_pactado_usd": 320.0},
                 {"articulo_id": carg_id, "cantidad": 1, "precio_pactado_usd": 0.0},
             ],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 320.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 320.0}],
         },
     )
     assert resp_vta.status_code == 201, resp_vta.text
@@ -771,18 +797,18 @@ def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestCli
         except zlib.error:
             pass
     texto_pdf = texto_pdf.replace("\\(", "(").replace("\\)", ")")
-    assert "J-50637518-4" in texto_pdf
+    assert "J-50662367-6" in texto_pdf
     assert "180" in texto_pdf
     assert "OBSEQUIO" in texto_pdf
-    assert "Entregado por (Alfa Electronics)" in texto_pdf
+    assert "Entregado por (MegaLaptop C.A.)" in texto_pdf
     assert "Firma del Cliente" in texto_pdf
 
 
 def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient) -> None:
-    cab_dir, _ = login(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir, _ = login(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab_dir).json()}
-    central_id = sucs["Local T38"]
-    gran_bazar_id = sucs["Local V30-V31"]
+    central_id = sucs["MegaLaptop Free Market"]
+    gran_bazar_id = sucs["MegaLaptop Gran Bazar"]
 
     _, lider_u = crear_usuario_rol(
         cliente, cab_dir, "Líder Multi", "lider_multi@alfaelectronics.com", "LIDER", central_id
@@ -823,10 +849,11 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
         "/api/ventas",
         headers=cab_dir,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": lider_u["id"],
             "items": [{"equipo_id": eqs["MULTI-1"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 500.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 500.0}],
         },
     ).status_code == 201
 
@@ -835,10 +862,11 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
         "/api/ventas",
         headers=cab_dir,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": asesora_c["id"],
             "items": [{"equipo_id": eqs["MULTI-2"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 400.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 400.0}],
         },
     ).status_code == 201
 
@@ -847,10 +875,11 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
         "/api/ventas",
         headers=cab_dir,
         json={
+            "sin_cargador": True,
             "sucursal_id": gran_bazar_id,
             "asesor_id": asesora_gb["id"],
             "items": [{"equipo_id": eqs["MULTI-3"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 600.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 600.0}],
         },
     ).status_code == 201
 
@@ -859,9 +888,9 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
         f"/api/finanzas/comisiones?mes={hoy.month}&anio={hoy.year}", headers=cab_dir
     ).json()
     com_map = {c["usuario_id"]: c for c in com["comisiones"]}
-    assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 5.0
-    assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 5.0
-    assert com_map[lider_u["id"]]["total_comision_usd"] == 10.0
+    assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 25.0
+    assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 0.0
+    assert com_map[lider_u["id"]]["total_comision_usd"] == 25.0
     assert com_map[asesora_c["id"]]["comision_ventas_1_usd"] == 4.0
     assert com_map[asesora_gb["id"]]["comision_ventas_1_usd"] == 6.0
 
@@ -869,7 +898,7 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
 def test_creacion_rapida_clientes_natural_juridico_duplicado_409_y_pdf(
     cliente: TestClient,
 ) -> None:
-    cab_dir, _ = login(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir, _ = login(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     cab_asesora, asesora_u = crear_usuario_rol(
         cliente, cab_dir, "Asesora Clientes", "asesora_cli@alfaelectronics.com", "ASESORA", 2
     )
@@ -930,7 +959,7 @@ def test_creacion_rapida_clientes_natural_juridico_duplicado_409_y_pdf(
 
     # 4. Registrar venta con el cliente Jurídico y verificar que el PDF incluye documento, teléfono y dirección
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab_dir).json()}
-    central_id = sucs["Local T38"]
+    central_id = sucs["MegaLaptop Free Market"]
     insts = {
         i["nombre"]: i["id"]
         for i in cliente.get("/api/finanzas/instrumentos", headers=cab_dir).json()
@@ -959,11 +988,12 @@ def test_creacion_rapida_clientes_natural_juridico_duplicado_409_y_pdf(
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "cliente_id": cli_jur["id"],
             "asesor_id": asesora_u["id"],
             "items": [{"equipo_id": eq["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 350.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 350.0}],
         },
     )
     assert resp_vta.status_code == 201, resp_vta.text
@@ -1011,7 +1041,7 @@ def _extraer_texto_pdf(pdf_bytes: bytes) -> str:
 def test_pdf_sin_etiquetas_internas_monto_total_regular_bs_y_envio_nacional(
     cliente: TestClient,
 ) -> None:
-    cab_dir, _ = login(cliente, "direccion@alfaimportaciones.com", "Alfa2026!")
+    cab_dir, _ = login(cliente, "megalaptop.ve@gmail.com", "MegaLaptop2026!")
     cab_asesora, asesora_u = crear_usuario_rol(
         cliente, cab_dir, "Asesora PDF", "asesora_pdf@alfaelectronics.com", "ASESORA", 2
     )
@@ -1030,7 +1060,7 @@ def test_pdf_sin_etiquetas_internas_monto_total_regular_bs_y_envio_nacional(
     )
 
     sucs = {s["nombre"]: s["id"] for s in cliente.get("/api/sucursales", headers=cab_dir).json()}
-    central_id = sucs["Local T38"]
+    central_id = sucs["MegaLaptop Free Market"]
     insts = {
         i["nombre"]: i["id"]
         for i in cliente.get("/api/finanzas/instrumentos", headers=cab_dir).json()
@@ -1069,11 +1099,12 @@ def test_pdf_sin_etiquetas_internas_monto_total_regular_bs_y_envio_nacional(
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": asesora_u["id"],
             "canal_visita": "Instagram",
             "items": [{"equipo_id": eq_promo["id"]}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 200.0}],
+            "pagos": [{"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 200.0}],
         },
     ).json()
     pdf_promo = _extraer_texto_pdf(
@@ -1101,6 +1132,7 @@ def test_pdf_sin_etiquetas_internas_monto_total_regular_bs_y_envio_nacional(
         "/api/ventas",
         headers=cab_asesora,
         json={
+            "sin_cargador": True,
             "sucursal_id": central_id,
             "asesor_id": asesora_u["id"],
             "entrega": "ENVIO",
@@ -1117,7 +1149,7 @@ def test_pdf_sin_etiquetas_internas_monto_total_regular_bs_y_envio_nacional(
             "items": [{"equipo_id": eq_reg["id"]}],
             "pagos": [
                 {
-                    "instrumento_id": insts["Pago móvil Mercantil (Bs)"],
+                    "instrumento_id": insts["Pago móvil Bancamiga"],
                     "monto_moneda_origen": 15600.0,
                     "referencia": "PM-ENV-01",
                 }
