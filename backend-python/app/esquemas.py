@@ -73,6 +73,7 @@ class UsuarioSalida(BaseModel):
     bonos_fijos_usd: Decimal = Decimal("0")
     activo: bool
     motivo_estado: str | None = None
+    ultimo_acceso_en: datetime | None = None
     creado_en: datetime
     sucursal: SucursalSalida | None = None
     permisos: list[str] = Field(default_factory=list)
@@ -80,8 +81,14 @@ class UsuarioSalida(BaseModel):
 
 class LoginSalida(BaseModel):
     token: str
+    access_token: str | None = None
+    token_type: str = "bearer"
     debe_cambiar_clave: bool = False
     usuario: UsuarioSalida
+
+
+class GoogleLoginEntrada(BaseModel):
+    credential: str = Field(min_length=10)
 
 
 class UsuarioCrearEntrada(BaseModel):
