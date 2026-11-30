@@ -81,6 +81,7 @@ MAPA_ESTADOS_EQUIPO: dict[str, str] = {
     "DEFECTUOSO": EstadoEquipo.DEFECTUOSO.value,
     "RESERVADO": EstadoEquipo.RESERVADO.value,
     "EN_GARANTIA": EstadoEquipo.EN_GARANTIA.value,
+    "POR_INCIDENCIA": EstadoEquipo.POR_INCIDENCIA.value,
     "HOSPITAL": EstadoEquipo.HOSPITAL.value,
     "CEMENTERIO": EstadoEquipo.CEMENTERIO.value,
 }
@@ -93,6 +94,7 @@ ESTADOS_ETIQUETA_UI: dict[str, str] = {
     EstadoEquipo.DEFECTUOSO.value: "Defectuoso",
     EstadoEquipo.RESERVADO.value: "Reservado",
     EstadoEquipo.EN_GARANTIA.value: "En Garantía",
+    EstadoEquipo.POR_INCIDENCIA.value: "Por Incidencia",
     EstadoEquipo.EN_TRANSITO.value: "En Tránsito",
     EstadoEquipo.HOSPITAL.value: "Hospital",
     EstadoEquipo.CEMENTERIO.value: "Cementerio",

@@ -12,17 +12,24 @@ import {
   Plus,
   ShoppingBag,
   Trash2,
+  Wrench,
 } from "lucide-react";
 import ModalCargaMasiva, {
   descargarPlantillaLogistica,
   type TipoCargaMasiva,
 } from "@/components/ModalCargaMasiva";
 import PanelImportacionInternacional from "@/components/PanelImportacionInternacional";
+import PanelRequisicionesRepuestos from "@/components/PanelRequisicionesRepuestos";
+import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
 import { generarSkuLocalDesdeDescripcion } from "@/utils/sku";
 import type { ArticuloCatalogo, CatalogoPaginado, Sucursal } from "@/tipos/dominio";
 
-type TipoIngresoTab = "COMPRA_NACIONAL" | "COMPRA_INTERNACIONAL" | "CONSIGNACION";
+type TipoIngresoTab =
+  | "COMPRA_NACIONAL"
+  | "COMPRA_INTERNACIONAL"
+  | "CONSIGNACION"
+  | "REQUISICIONES";
 
 interface IngresoResumen {
   id: number;
@@ -76,10 +83,20 @@ const ETIQUETAS_TAB: Record<
     badge: "Consignación",
     labelProveedor: "Nombre del Consignante *",
   },
+  REQUISICIONES: {
+    titulo: "Requisiciones de Repuestos",
+    subtitulo:
+      "Repuestos faltantes detectados en taller casados por Serial, con vista agrupada para compras.",
+    badge: "Requisiciones",
+    labelProveedor: "",
+  },
 };
 
 export default function PaginaComprasIngresos() {
-  const [tab, setTab] = useState<TipoIngresoTab>("COMPRA_NACIONAL");
+  const { usuario } = usarSesion();
+  const [tab, setTab] = useState<TipoIngresoTab>(
+    usuario?.rol === "TECNICO" ? "REQUISICIONES" : "COMPRA_NACIONAL"
+  );
   const [ingresos, setIngresos] = useState<IngresoResumen[]>([]);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [catalogo, setCatalogo] = useState<ArticuloCatalogo[]>([]);
@@ -115,6 +132,10 @@ export default function PaginaComprasIngresos() {
   const [guardando, setGuardando] = useState(false);
 
   const cargarDatos = useCallback(async () => {
+    if (tab === "REQUISICIONES") {
+      setCargando(false);
+      return;
+    }
     setCargando(true);
     setError(null);
     try {
@@ -326,32 +347,34 @@ export default function PaginaComprasIngresos() {
           </h1>
           <p className="text-sm text-slate-600">{infoTab.subtitulo}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void descargarPlantillaLogistica(tab as TipoCargaMasiva)}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Download className="h-4 w-4 text-[#003566]" />
-            Descargar Plantilla (.xlsx)
-          </button>
-          <button
-            type="button"
-            onClick={() => setModalMasivoAbierto(true)}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#003566]/30 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-[#003566] hover:bg-sky-100"
-          >
-            <FileSpreadsheet className="h-4 w-4" />
-            Carga Masiva
-          </button>
-          <button
-            type="button"
-            onClick={() => setMostrarForm((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#003566] px-4 py-2 text-xs font-semibold text-white hover:bg-[#001D3D]"
-          >
-            <Plus className="h-4 w-4" />
-            {mostrarForm ? "Ocultar Formulario" : `Nuevo ${infoTab.badge}`}
-          </button>
-        </div>
+        {tab !== "REQUISICIONES" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void descargarPlantillaLogistica(tab as TipoCargaMasiva)}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-4 w-4 text-[#003566]" />
+              Descargar Plantilla (.xlsx)
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalMasivoAbierto(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-[#003566]/30 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-[#003566] hover:bg-sky-100"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Carga Masiva
+            </button>
+            <button
+              type="button"
+              onClick={() => setMostrarForm((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#003566] px-4 py-2 text-xs font-semibold text-white hover:bg-[#001D3D]"
+            >
+              <Plus className="h-4 w-4" />
+              {mostrarForm ? "Ocultar Formulario" : `Nuevo ${infoTab.badge}`}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Pestañas de flujo */}
@@ -372,6 +395,11 @@ export default function PaginaComprasIngresos() {
               id: "CONSIGNACION",
               label: "Consignación",
               icono: <Handshake className="h-4 w-4" />,
+            },
+            {
+              id: "REQUISICIONES",
+              label: "Requisiciones de Repuestos",
+              icono: <Wrench className="h-4 w-4" />,
             },
           ] as const
         ).map((t) => (
@@ -408,6 +436,10 @@ export default function PaginaComprasIngresos() {
         </div>
       )}
 
+      {tab === "REQUISICIONES" ? (
+        <PanelRequisicionesRepuestos />
+      ) : (
+        <>
       {/* Formulario de Ingreso Manual */}
       {mostrarForm && (
         <form
@@ -788,6 +820,8 @@ export default function PaginaComprasIngresos() {
           void cargarDatos();
         }}
       />
+        </>
+      )}
     </div>
   );
 }

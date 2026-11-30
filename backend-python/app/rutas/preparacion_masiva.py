@@ -1,0 +1,993 @@
+from __future__ import annotations
+
+import csv
+import io
+import re
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import StreamingResponse
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from pydantic import BaseModel, Field
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, joinedload
+
+from app.base_datos import obtener_bd
+from app.esquemas_logistica import normalizar_serial
+from app.modelos import CatalogoArticulo, EstadoSucursal, RolUsuario, Sucursal, TipoArticulo, Usuario
+from app.modelos_contabilidad import EquipoComponenteInstalado
+from app.modelos_logistica import (
+    Equipo,
+    EstadoEquipo,
+    HistorialEstadoEquipo,
+    HistorialProcesoEquipo,
+    MovimientoInventario,
+    TipoMovimientoInventario,
+)
+from app.modelos_taller import RequisicionRepuesto
+from app.rutas.logistica import calcular_stock_componente, generar_correlativo
+from app.rutas.tasas import obtener_fecha_hoy
+from app.seguridad import puede_ver_costos, requerir_roles
+from app.servicios.contabilidad import crear_asiento_contable
+
+enrutador = APIRouter(tags=["Carga Masiva Preparación y Requisiciones de Repuestos"])
+
+ROLES_PREPARACION_MASIVA = (
+    RolUsuario.DIRECCION,
+    RolUsuario.ADMINISTRACION,
+    RolUsuario.LOGISTICA,
+    RolUsuario.TECNICO,
+    RolUsuario.ENCARGADO_TIENDA,
+    RolUsuario.LIDER,
+)
+
+ROLES_LECTURA_REQUISICIONES = (
+    RolUsuario.DIRECCION,
+    RolUsuario.ADMINISTRACION,
+    RolUsuario.DIRECTOR,
+    RolUsuario.LOGISTICA,
+    RolUsuario.TECNICO,
+    RolUsuario.ENCARGADO_TIENDA,
+    RolUsuario.LIDER,
+)
+
+ROLES_GESTION_REQUISICIONES = (
+    RolUsuario.DIRECCION,
+    RolUsuario.ADMINISTRACION,
+    RolUsuario.LOGISTICA,
+)
+
+COLUMNAS_OFICIALES_28: list[str] = [
+    # 1. Diagnóstico Hardware (13)
+    "Fecha",
+    "Tecnico",
+    "Marca",
+    "Modelo",
+    "Serial",
+    "Windows",
+    "Licencia_BIOS",
+    "Procesador",
+    "GPU_Video",
+    "RAM_Detectada_Placa",
+    "Disco_Detectado_Placa",
+    "Bateria_Salud_Real",
+    "MAC_Address",
+    # 2. Componentes / Repuestos Instalados (12 en pares)
+    "RAM_Agregada",
+    "RAM_Almacen",
+    "Disco_Agregado",
+    "Disco_Almacen",
+    "Bateria_Agregada",
+    "Bateria_Almacen",
+    "Pantalla_Agregada",
+    "Pantalla_Almacen",
+    "Teclado_Agregado",
+    "Teclado_Almacen",
+    "Otros_Agregado",
+    "Otros_Almacen",
+    # 3. Incidencia y Requisición de Compras (3 nuevas)
+    "Repuesto_Faltante",
+    "Prioridad",
+    "Observaciones_Tecnico",
+]
+
+PARES_COMPONENTES: list[tuple[str, str, str]] = [
+    ("ram_agregada", "ram_almacen", "RAM"),
+    ("disco_agregado", "disco_almacen", "Disco"),
+    ("bateria_agregada", "bateria_almacen", "Batería"),
+    ("pantalla_agregada", "pantalla_almacen", "Pantalla"),
+    ("teclado_agregado", "teclado_almacen", "Teclado"),
+    ("otros_agregado", "otros_almacen", "Otros"),
+]
+
+VALORES_VACIOS_COMPONENTE: frozenset[str] = frozenset(
+    {"", "NO", "NINGUNO", "NINGUNA", "N/A", "NA", "-", "--", "0", "NONE", "NULL"}
+)
+
+PRIORIDADES_VALIDAS: frozenset[str] = frozenset({"ALTA", "MEDIA", "BAJA"})
+ESTADOS_REQUISICION_VALIDOS: frozenset[str] = frozenset(
+    {"PENDIENTE", "EN_COMPRA", "RECIBIDO", "INSTALADO", "CANCELADO"}
+)
+
+_PATRON_USB_DISCO = re.compile(
+    r"(generic\s+flash|flash\s+disk|usb\s+device|usb\s+flash|removable|datatraveler|sandisk\s+cruzer)",
+    flags=re.IGNORECASE,
+)
+
+
+def _q2(val: Decimal | float | int | None) -> Decimal:
+    return Decimal(str(val or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _r2(val: Decimal | float | int | None) -> float:
+    return float(_q2(val))
+
+
+def limpiar_mojibake(texto: Any) -> str:
+    """Corrige secuencias UTF-8 mal decodificadas como Latin-1/Windows-1252 (ej. MÃ³dulo(s) -> Módulo(s))."""
+    if texto is None:
+        return ""
+    s = str(texto).strip()
+    if not s:
+        return ""
+    if "Ã" in s or "Â" in s:
+        try:
+            reparado = s.encode("latin-1").decode("utf-8")
+            if reparado:
+                s = reparado
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def filtrar_discos_usb(disco_detectado: str) -> str:
+    """Filtra memorias USB de diagnóstico (ej. Generic Flash Disk USB Device) de Disco_Detectado_Placa."""
+    limpio = limpiar_mojibake(disco_detectado)
+    if not limpio:
+        return ""
+    segmentos = [seg.strip() for seg in limpio.split("|") if seg.strip()]
+    reales = [seg for seg in segmentos if not _PATRON_USB_DISCO.search(seg)]
+    return " | ".join(reales)
+
+
+def _normalizar_clave_col(col: Any) -> str:
+    txt = limpiar_mojibake(col).lower()
+    reemplazos = {"á": "a", "é": "e", "í": "i", "ó": "o", "ú": "u", "ñ": "n", " ": "_", "-": "_"}
+    for orig, dest in reemplazos.items():
+        txt = txt.replace(orig, dest)
+    return re.sub(r"_+", "_", txt).strip("_")
+
+
+def _leer_archivo_preparacion(contenido: bytes, nombre_archivo: str) -> list[tuple[int, dict[str, str]]]:
+    nombre = (nombre_archivo or "").lower()
+    if nombre.endswith(".xlsx") or nombre.endswith(".xlsm"):
+        wb = load_workbook(io.BytesIO(contenido), data_only=True)
+        ws = wb["Datos"] if "Datos" in wb.sheetnames else wb.active
+        filas = list(ws.iter_rows(values_only=True))
+        if not filas:
+            return []
+        headers = [_normalizar_clave_col(c) for c in filas[0]]
+        salida: list[tuple[int, dict[str, str]]] = []
+        for idx, row in enumerate(filas[1:], start=2):
+            if all(v is None or str(v).strip() == "" for v in row):
+                continue
+            dic = {
+                headers[i]: limpiar_mojibake(row[i])
+                for i in range(min(len(headers), len(row)))
+                if headers[i]
+            }
+            salida.append((idx, dic))
+        return salida
+
+    if nombre.endswith(".csv") or nombre.endswith(".txt"):
+        texto: str | None = None
+        for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+            try:
+                texto = contenido.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        if texto is None:
+            raise HTTPException(status_code=400, detail="No se pudo decodificar el archivo CSV.")
+        primera_linea = next((ln for ln in texto.splitlines() if ln.strip()), "")
+        delimitador = ";" if primera_linea.count(";") >= primera_linea.count(",") and ";" in primera_linea else ","
+        lector = csv.reader(io.StringIO(texto), delimiter=delimitador)
+        filas_csv = list(lector)
+        if not filas_csv:
+            return []
+        headers = [_normalizar_clave_col(c) for c in filas_csv[0]]
+        salida_csv: list[tuple[int, dict[str, str]]] = []
+        for idx, row in enumerate(filas_csv[1:], start=2):
+            if all(not (c or "").strip() for c in row):
+                continue
+            dic = {
+                headers[i]: limpiar_mojibake(row[i])
+                for i in range(min(len(headers), len(row)))
+                if headers[i]
+            }
+            salida_csv.append((idx, dic))
+        return salida_csv
+
+    raise HTTPException(status_code=400, detail="Formato no soportado. Sube un archivo .csv o .xlsx.")
+
+
+def _buscar_articulo_componente(
+    texto: str,
+    articulos: list[CatalogoArticulo],
+) -> CatalogoArticulo | None:
+    clave = texto.strip().lower()
+    if not clave:
+        return None
+    for a in articulos:
+        if (a.sku or "").strip().lower() == clave:
+            return a
+    for a in articulos:
+        if (a.descripcion or "").strip().lower() == clave:
+            return a
+    for a in articulos:
+        if clave in (a.descripcion or "").strip().lower() or clave in (a.sku or "").strip().lower():
+            return a
+    return None
+
+
+def _buscar_sucursal(nombre: str, sucursales: list[Sucursal], fallback_id: int | None) -> Sucursal | None:
+    limpio = nombre.strip().lower()
+    if limpio:
+        for s in sucursales:
+            if s.nombre.strip().lower() == limpio:
+                return s
+        for s in sucursales:
+            if limpio in s.nombre.strip().lower() or s.nombre.strip().lower() in limpio:
+                return s
+    if fallback_id is not None:
+        for s in sucursales:
+            if s.id == fallback_id:
+                return s
+    return sucursales[0] if sucursales else None
+
+
+def _costo_unitario_articulo(bd: Session, articulo: CatalogoArticulo) -> Decimal:
+    if getattr(articulo, "precios", None):
+        for p in articulo.precios:
+            if p.costo_referencia_usd is not None and Decimal(p.costo_referencia_usd) > 0:
+                return _q2(p.costo_referencia_usd)
+    ult_mov = (
+        bd.query(MovimientoInventario)
+        .filter(
+            MovimientoInventario.articulo_id == articulo.id,
+            MovimientoInventario.costo_unitario_usd > 0,
+        )
+        .order_by(MovimientoInventario.id.desc())
+        .first()
+    )
+    if ult_mov is not None:
+        return _q2(ult_mov.costo_unitario_usd)
+    return Decimal("0.00")
+
+
+def _analizar_lote_preparacion(
+    bd: Session,
+    filas_crudas: list[tuple[int, dict[str, str]]],
+    incluir_costos: bool,
+) -> dict[str, Any]:
+    sucursales = (
+        bd.query(Sucursal)
+        .filter(Sucursal.estado == EstadoSucursal.ACTIVA.value)
+        .order_by(Sucursal.id.asc())
+        .all()
+    )
+    articulos = (
+        bd.query(CatalogoArticulo)
+        .options(joinedload(CatalogoArticulo.precios))
+        .filter(
+            CatalogoArticulo.activo.is_(True),
+            CatalogoArticulo.tipo != TipoArticulo.EQUIPO.value,
+        )
+        .all()
+    )
+
+    seriales_vistos: set[str] = set()
+    consumo_acumulado: dict[tuple[int, int], int] = {}
+    stock_cache: dict[tuple[int, int], int] = {}
+
+    filas_out: list[dict[str, Any]] = []
+    validas_count = 0
+    errores_count = 0
+    resumen_listo = 0
+    resumen_incidencia = 0
+    total_requisiciones_nuevas = 0
+
+    for num_fila, raw in filas_crudas:
+        errores: list[str] = []
+        advertencias: list[str] = []
+
+        serial_raw = raw.get("serial", "").strip()
+        if not serial_raw:
+            errores.append("La columna Serial es obligatoria.")
+            serial_norm = ""
+        else:
+            serial_norm = normalizar_serial(serial_raw)
+            if serial_norm in seriales_vistos:
+                errores.append(f"Serial '{serial_norm}' duplicado dentro del archivo.")
+            else:
+                seriales_vistos.add(serial_norm)
+
+        equipo = (
+            bd.query(Equipo)
+            .options(joinedload(Equipo.ubicacion))
+            .filter(Equipo.serial == serial_norm)
+            .first()
+            if serial_norm
+            else None
+        )
+        if serial_norm and equipo is None:
+            errores.append(f"El Serial '{serial_norm}' no existe en el inventario.")
+        elif equipo is not None and equipo.estado == EstadoEquipo.VENDIDO.value:
+            errores.append(f"El Serial '{serial_norm}' ya figura como VENDIDO.")
+
+        marca = raw.get("marca", "")
+        modelo = raw.get("modelo", "")
+        marca_modelo = f"{marca} {modelo}".strip() or (equipo.modelo if equipo else "")
+        tecnico_nombre = raw.get("tecnico", "")
+        windows_os = raw.get("windows", "")
+        licencia_bios = raw.get("licencia_bios", "")
+        procesador = raw.get("procesador", "")
+        gpu_video = raw.get("gpu_video", "")
+        ram_detectada = raw.get("ram_detectada_placa", "")
+        disco_detectado = filtrar_discos_usb(raw.get("disco_detectado_placa", ""))
+        bateria_salud = raw.get("bateria_salud_real", "")
+        mac_address = raw.get("mac_address", "")
+        observaciones_tecnico = raw.get("observaciones_tecnico", "")
+
+        # Evaluar componentes instalados (6 pares)
+        componentes_descuento: list[dict[str, Any]] = []
+        for col_comp, col_alm, etiqueta in PARES_COMPONENTES:
+            comp_txt = raw.get(col_comp, "").strip()
+            if comp_txt.upper() in VALORES_VACIOS_COMPONENTE:
+                continue
+            alm_txt = raw.get(col_alm, "").strip()
+            art = _buscar_articulo_componente(comp_txt, articulos)
+            suc = _buscar_sucursal(alm_txt, sucursales, equipo.ubicacion_id if equipo else None)
+            if art is None:
+                errores.append(f"{etiqueta} '{comp_txt}' no encontrado en el catálogo de componentes/accesorios.")
+                continue
+            if suc is None:
+                errores.append(f"Almacén '{alm_txt}' para {etiqueta} '{comp_txt}' no encontrado.")
+                continue
+            llave = (art.id, suc.id)
+            if llave not in stock_cache:
+                stock_cache[llave] = calcular_stock_componente(bd, art.id, suc.id)
+            usado_previo = consumo_acumulado.get(llave, 0)
+            disponible_restante = stock_cache[llave] - usado_previo
+            if disponible_restante < 1:
+                errores.append(
+                    f"Stock insuficiente de '{art.sku} ({art.descripcion})' en '{suc.nombre}' (disponible: {max(0, disponible_restante)})."
+                )
+                continue
+            consumo_acumulado[llave] = usado_previo + 1
+            costo_u = _costo_unitario_articulo(bd, art)
+            item_comp: dict[str, Any] = {
+                "tipo_slot": etiqueta,
+                "articulo_id": art.id,
+                "sku": art.sku,
+                "descripcion": art.descripcion,
+                "sucursal_id": suc.id,
+                "sucursal": suc.nombre,
+                "cantidad": 1,
+                "stock_disponible": disponible_restante,
+            }
+            if incluir_costos:
+                item_comp["costo_unitario_usd"] = _r2(costo_u)
+            item_comp["_costo_dec"] = costo_u
+            componentes_descuento.append(item_comp)
+
+        # Evaluar Repuesto_Faltante + Prioridad
+        repuesto_raw = raw.get("repuesto_faltante", "").strip()
+        repuestos_lista = [
+            p.strip()
+            for p in repuesto_raw.split(",")
+            if p.strip() and p.strip().upper() not in VALORES_VACIOS_COMPONENTE
+        ]
+        prioridad_raw = raw.get("prioridad", "").strip().upper()
+        if repuestos_lista:
+            if not prioridad_raw:
+                prioridad_final = "MEDIA"
+            elif prioridad_raw in PRIORIDADES_VALIDAS:
+                prioridad_final = prioridad_raw
+            else:
+                prioridad_final = "MEDIA"
+                advertencias.append(f"Prioridad '{prioridad_raw}' no reconocida; se aplicará MEDIA.")
+            estado_destino = EstadoEquipo.POR_INCIDENCIA.value
+        else:
+            prioridad_final = ""
+            estado_destino = EstadoEquipo.LISTO.value
+
+        es_valida = len(errores) == 0
+        if es_valida:
+            validas_count += 1
+            if estado_destino == EstadoEquipo.LISTO.value:
+                resumen_listo += 1
+            else:
+                resumen_incidencia += 1
+                total_requisiciones_nuevas += len(repuestos_lista)
+        else:
+            errores_count += 1
+
+        filas_out.append(
+            {
+                "fila": num_fila,
+                "valida": es_valida,
+                "errores": errores,
+                "advertencias": advertencias,
+                "serial": serial_norm,
+                "equipo_id": equipo.id if equipo else None,
+                "existe_equipo": equipo is not None,
+                "marca_modelo": marca_modelo,
+                "fecha": raw.get("fecha", ""),
+                "tecnico": tecnico_nombre,
+                "windows_os": windows_os,
+                "licencia_bios": licencia_bios,
+                "procesador": procesador,
+                "gpu_video": gpu_video,
+                "ram_detectada": ram_detectada,
+                "disco_detectado": disco_detectado,
+                "bateria_salud_real": bateria_salud,
+                "mac_address": mac_address,
+                "observaciones_tecnico": observaciones_tecnico,
+                "estado_actual": equipo.estado if equipo else "",
+                "estado_destino": estado_destino,
+                "componentes_a_descontar": componentes_descuento,
+                "requisiciones_a_crear": [
+                    {
+                        "repuesto_solicitado": rep,
+                        "prioridad": prioridad_final,
+                        "observaciones_tecnico": observaciones_tecnico,
+                    }
+                    for rep in repuestos_lista
+                ],
+            }
+        )
+
+    return {
+        "total_filas": len(filas_out),
+        "validas_count": validas_count,
+        "errores_count": errores_count,
+        "resumen_listo": resumen_listo,
+        "resumen_incidencia": resumen_incidencia,
+        "total_requisiciones_nuevas": total_requisiciones_nuevas,
+        "filas": filas_out,
+    }
+
+
+def _limpiar_campos_internos(analisis: dict[str, Any]) -> dict[str, Any]:
+    for f in analisis["filas"]:
+        for c in f["componentes_a_descontar"]:
+            c.pop("_costo_dec", None)
+    return analisis
+
+
+@enrutador.get("/api/preparacion/carga-masiva/plantilla")
+def descargar_plantilla_preparacion_28(
+    formato: Literal["xlsx", "csv"] = Query(default="xlsx"),
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_PREPARACION_MASIVA)),
+) -> StreamingResponse:
+    """Descarga la plantilla oficial de 28 columnas para Carga Masiva de Revisión y Preparación."""
+    ejemplo_listo = [
+        obtener_fecha_hoy().isoformat(),
+        "Luis Técnico",
+        "Lenovo",
+        "ThinkPad T14 Gen 2",
+        "SN-PREP-001",
+        "Windows 11 Pro 24H2",
+        "OEM Digital Activa",
+        "Intel Core i5-1145G7",
+        "Intel Iris Xe",
+        "16GB (2 Módulo(s) DDR4)",
+        "512GB NVMe SSD",
+        "88% (42Wh / 48Wh)",
+        "AA:BB:CC:DD:EE:01",
+        "",
+        "",
+        "CO-DISCO-256",
+        "Almacén Cristal",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "Equipo verificado y listo para venta",
+    ]
+    ejemplo_incidencia = [
+        obtener_fecha_hoy().isoformat(),
+        "Luis Técnico",
+        "Dell",
+        "Latitude 3190",
+        "SN-PREP-002",
+        "Windows 11 Pro",
+        "OEM Digital",
+        "Intel Pentium N5030",
+        "Intel UHD 605",
+        "8GB DDR4",
+        "256GB SSD",
+        "12% (Dañada)",
+        "AA:BB:CC:DD:EE:02",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "Batería Dell 3190, Teclado Español",
+        "ALTA",
+        "Batería hinchada y teclas A/S no responden",
+    ]
+
+    if formato == "csv":
+        buf_txt = io.StringIO()
+        writer = csv.writer(buf_txt, delimiter=";")
+        writer.writerow(COLUMNAS_OFICIALES_28)
+        writer.writerow(ejemplo_listo)
+        writer.writerow(ejemplo_incidencia)
+        bytes_csv = buf_txt.getvalue().encode("utf-8-sig")
+        return StreamingResponse(
+            io.BytesIO(bytes_csv),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="Plantilla_Preparacion_28_Columnas_MegaLaptop.csv"'},
+        )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Datos"
+    ws.append(COLUMNAS_OFICIALES_28)
+    fill = PatternFill(start_color="1F3673", end_color="1F3673", fill_type="solid")
+    font = Font(bold=True, color="FFFFFF")
+    for cell in ws[1]:
+        cell.fill = fill
+        cell.font = font
+        cell.alignment = Alignment(horizontal="center")
+        ws.column_dimensions[cell.column_letter].width = 22
+    ws.append(ejemplo_listo)
+    ws.append(ejemplo_incidencia)
+
+    ws_i = wb.create_sheet("Instrucciones")
+    ws_i.append(["Plantilla Oficial de Revisión y Preparación (28 Columnas) — MegaLaptop C.A."])
+    ws_i["A1"].font = Font(bold=True, size=12, color="1F3673")
+    for nota in [
+        "Serial: debe existir en inventario.",
+        "Componentes *_Agregado + *_Almacen: si se completan, se descuenta 1 unidad del almacén y se suma al costo de preparación.",
+        "Repuesto_Faltante: si viene con datos (separados por coma si hay varios), crea requisiciones en PENDIENTE y pasa el equipo a POR_INCIDENCIA.",
+        "Repuesto_Faltante vacío: el equipo pasa automáticamente a LISTO (disponible para venta).",
+        "Prioridad: ALTA, MEDIA o BAJA (por defecto MEDIA si hay repuesto faltante).",
+    ]:
+        ws_i.append([f"• {nota}"])
+    ws_i.column_dimensions["A"].width = 95
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Plantilla_Preparacion_28_Columnas_MegaLaptop.xlsx"'},
+    )
+
+
+@enrutador.post("/api/preparacion/carga-masiva/preview")
+async def preview_carga_masiva_preparacion(
+    archivo: UploadFile = File(...),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PREPARACION_MASIVA)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Valida el archivo .csv / .xlsx de 28 columnas y devuelve vista previa sin modificar la BD."""
+    contenido = await archivo.read()
+    filas = _leer_archivo_preparacion(contenido, archivo.filename or "preparacion.csv")
+    if not filas:
+        raise HTTPException(status_code=400, detail="El archivo no contiene filas de datos.")
+    analisis = _analizar_lote_preparacion(bd, filas, puede_ver_costos(usuario_actual.rol))
+    analisis["nombre_archivo"] = archivo.filename or "preparacion.csv"
+    return _limpiar_campos_internos(analisis)
+
+
+@enrutador.post("/api/preparacion/carga-masiva/confirmar", status_code=status.HTTP_201_CREATED)
+async def confirmar_carga_masiva_preparacion(
+    archivo: UploadFile = File(...),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PREPARACION_MASIVA)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Ejecuta en una sola transacción atómica:
+    1. Actualiza la ficha técnica de cada equipo por Serial.
+    2. Descuenta componentes instalados del almacén, suma costo de preparación y genera asiento contable cuadrado.
+    3. Crea requisiciones de repuestos casadas por Serial si hay Repuesto_Faltante (estado POR_INCIDENCIA) o pasa a LISTO.
+    """
+    contenido = await archivo.read()
+    filas = _leer_archivo_preparacion(contenido, archivo.filename or "preparacion.csv")
+    if not filas:
+        raise HTTPException(status_code=400, detail="El archivo no contiene filas de datos.")
+
+    analisis = _analizar_lote_preparacion(bd, filas, incluir_costos=True)
+    if analisis["errores_count"] > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "mensaje": f"El archivo tiene {analisis['errores_count']} fila(s) con errores. Corrige antes de confirmar.",
+                "filas_con_error": [f for f in _limpiar_campos_internos(analisis)["filas"] if not f["valida"]],
+            },
+        )
+
+    hoy = obtener_fecha_hoy()
+    equipos_listos = 0
+    equipos_incidencia = 0
+    componentes_descontados = 0
+    requisiciones_creadas: list[dict[str, Any]] = []
+
+    try:
+        for f in analisis["filas"]:
+            eq = bd.query(Equipo).filter(Equipo.id == f["equipo_id"]).first()
+            if eq is None:
+                raise HTTPException(status_code=404, detail=f"Equipo '{f['serial']}' no encontrado.")
+
+            estado_anterior = eq.estado
+            eq.windows_os = f["windows_os"]
+            eq.licencia_bios = f["licencia_bios"]
+            eq.gpu_video = f["gpu_video"]
+            eq.ram_detectada = f["ram_detectada"]
+            eq.disco_detectado = f["disco_detectado"]
+            eq.bateria_salud_real = f["bateria_salud_real"]
+            eq.mac_address = f["mac_address"]
+            eq.observaciones_tecnico = f["observaciones_tecnico"]
+            if f["procesador"] and not eq.configuracion:
+                eq.configuracion = f"{f['procesador']} / {f['ram_detectada']} / {f['disco_detectado']}".strip(" /")
+
+            # Descontar componentes instalados y sumar costo + asiento contable cuadrado
+            costo_comps_fila = Decimal("0.00")
+            for c in f["componentes_a_descontar"]:
+                costo_u = _q2(c["_costo_dec"])
+                costo_comps_fila += costo_u
+                componentes_descontados += 1
+
+                bd.add(
+                    EquipoComponenteInstalado(
+                        equipo_id=eq.id,
+                        articulo_id=c["articulo_id"],
+                        sku=c["sku"],
+                        descripcion=c["descripcion"],
+                        cantidad=1,
+                        costo_unitario_usd=costo_u,
+                        costo_total_usd=costo_u,
+                        instalado_por_id=usuario_actual.id,
+                    )
+                )
+                bd.add(
+                    MovimientoInventario(
+                        tipo=TipoMovimientoInventario.TALLER.value,
+                        articulo_id=c["articulo_id"],
+                        equipo_id=None,
+                        sucursal_id=c["sucursal_id"],
+                        cantidad=-1,
+                        costo_unitario_usd=costo_u,
+                        documento_ref=f"PREP-CSV-{eq.serial}",
+                        motivo=f"Instalado en preparación masiva de {eq.serial} ({c['tipo_slot']})",
+                        usuario_id=usuario_actual.id,
+                    )
+                )
+
+            if costo_comps_fila > 0:
+                eq.costo_taller_usd = _q2(Decimal(eq.costo_taller_usd or 0) + costo_comps_fila)
+                eq.costo_componentes_usd = _q2(Decimal(eq.costo_componentes_usd or 0) + costo_comps_fila)
+                base_primer = Decimal(eq.primer_costo_usd or 0) or (
+                    Decimal(eq.costo_compra_usd or 0) + Decimal(eq.costo_flete_usd or 0)
+                )
+                eq.costo_final_usd = _q2(
+                    base_primer + Decimal(eq.costo_componentes_usd or 0) + Decimal(eq.comision_preparacion_usd or 0)
+                )
+                cuenta_destino = "1.1.03" if f["estado_destino"] == EstadoEquipo.LISTO.value else "1.1.04"
+                crear_asiento_contable(
+                    bd=bd,
+                    usuario=usuario_actual,
+                    fecha_op=hoy,
+                    descripcion=f"Costeo preparación masiva {eq.serial}",
+                    origen_tipo="PREPARACION_MASIVA",
+                    origen_id=eq.id,
+                    lineas=[
+                        {
+                            "cuenta_codigo": cuenta_destino,
+                            "debe_usd": costo_comps_fila,
+                            "haber_usd": Decimal("0"),
+                            "nota": f"Componentes instalados en {eq.serial}",
+                        },
+                        {
+                            "cuenta_codigo": "1.1.05",
+                            "debe_usd": Decimal("0"),
+                            "haber_usd": costo_comps_fila,
+                            "nota": f"Salida almacén componentes para {eq.serial}",
+                        },
+                    ],
+                )
+
+            # Estado destino + Requisiciones casadas por Serial
+            eq.estado = f["estado_destino"]
+            if f["estado_destino"] == EstadoEquipo.POR_INCIDENCIA.value:
+                equipos_incidencia += 1
+                for req_item in f["requisiciones_a_crear"]:
+                    codigo_req = generar_correlativo(bd, RequisicionRepuesto, RequisicionRepuesto.codigo, "REQ")
+                    req_obj = RequisicionRepuesto(
+                        codigo=codigo_req,
+                        equipo_id=eq.id,
+                        serial_equipo=eq.serial,
+                        marca_modelo=f["marca_modelo"] or eq.modelo,
+                        repuesto_solicitado=req_item["repuesto_solicitado"],
+                        prioridad=req_item["prioridad"],
+                        observaciones_tecnico=req_item["observaciones_tecnico"],
+                        tecnico_nombre=f["tecnico"] or usuario_actual.nombre,
+                        sucursal_id=eq.ubicacion_id,
+                        estado="PENDIENTE",
+                    )
+                    bd.add(req_obj)
+                    bd.flush()
+                    requisiciones_creadas.append(
+                        {
+                            "id": req_obj.id,
+                            "codigo": req_obj.codigo,
+                            "serial_equipo": req_obj.serial_equipo,
+                            "repuesto_solicitado": req_obj.repuesto_solicitado,
+                            "prioridad": req_obj.prioridad,
+                            "estado": req_obj.estado,
+                        }
+                    )
+            else:
+                equipos_listos += 1
+
+            nota_hist = (
+                f"Carga masiva ({f['tecnico'] or usuario_actual.nombre})"
+                + (f": {f['observaciones_tecnico']}" if f["observaciones_tecnico"] else "")
+            )
+            bd.add(
+                HistorialEstadoEquipo(
+                    equipo_id=eq.id,
+                    estado_anterior=estado_anterior,
+                    estado_nuevo=eq.estado,
+                    usuario_id=usuario_actual.id,
+                    nota_tecnica=nota_hist,
+                )
+            )
+            bd.add(
+                HistorialProcesoEquipo(
+                    equipo_id=eq.id,
+                    estado_anterior=estado_anterior,
+                    estado_nuevo=eq.estado,
+                    usuario_id=usuario_actual.id,
+                    nota=nota_hist,
+                )
+            )
+
+        bd.commit()
+    except HTTPException:
+        bd.rollback()
+        raise
+    except Exception as exc:
+        bd.rollback()
+        raise HTTPException(status_code=500, detail=f"Error en transacción de carga masiva: {exc}") from exc
+
+    return {
+        "mensaje": (
+            f"Carga masiva confirmada: {equipos_listos} equipo(s) LISTO, "
+            f"{equipos_incidencia} POR_INCIDENCIA, {len(requisiciones_creadas)} requisición(es) creada(s)."
+        ),
+        "total_procesados": len(analisis["filas"]),
+        "equipos_listos": equipos_listos,
+        "equipos_por_incidencia": equipos_incidencia,
+        "componentes_descontados": componentes_descontados,
+        "requisiciones_creadas": requisiciones_creadas,
+    }
+
+
+# ==============================================================================
+# REQUISICIONES DE COMPRAS DE REPUESTOS CASADAS POR SERIAL
+# ==============================================================================
+
+def _serializar_requisicion(r: RequisicionRepuesto) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "codigo": r.codigo,
+        "equipo_id": r.equipo_id,
+        "serial_equipo": r.serial_equipo,
+        "marca_modelo": r.marca_modelo,
+        "repuesto_solicitado": r.repuesto_solicitado,
+        "prioridad": r.prioridad,
+        "observaciones_tecnico": r.observaciones_tecnico or "",
+        "tecnico_nombre": r.tecnico_nombre or "",
+        "sucursal_id": r.sucursal_id,
+        "sucursal": r.sucursal.nombre if r.sucursal else "",
+        "estado": r.estado,
+        "compra_id": r.compra_id,
+        "fecha_solicitud": r.fecha_solicitud.isoformat() if r.fecha_solicitud else None,
+        "fecha_actualizacion": r.fecha_actualizacion.isoformat() if r.fecha_actualizacion else None,
+    }
+
+
+@enrutador.get("/api/compras/requisiciones-repuestos")
+def listar_requisiciones_repuestos(
+    estado: str | None = Query(default=None),
+    prioridad: str | None = Query(default=None),
+    serial_equipo: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_LECTURA_REQUISICIONES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Lista requisiciones casadas por serial + resumen agrupado por repuesto para compras."""
+    consulta = bd.query(RequisicionRepuesto).options(joinedload(RequisicionRepuesto.sucursal))
+    if estado and estado.strip():
+        consulta = consulta.filter(RequisicionRepuesto.estado == estado.strip().upper())
+    if prioridad and prioridad.strip():
+        consulta = consulta.filter(RequisicionRepuesto.prioridad == prioridad.strip().upper())
+    if serial_equipo and serial_equipo.strip():
+        consulta = consulta.filter(RequisicionRepuesto.serial_equipo.ilike(f"%{serial_equipo.strip()}%"))
+    if q and q.strip():
+        pat = f"%{q.strip()}%"
+        consulta = consulta.filter(
+            or_(
+                RequisicionRepuesto.codigo.ilike(pat),
+                RequisicionRepuesto.serial_equipo.ilike(pat),
+                RequisicionRepuesto.marca_modelo.ilike(pat),
+                RequisicionRepuesto.repuesto_solicitado.ilike(pat),
+                RequisicionRepuesto.observaciones_tecnico.ilike(pat),
+            )
+        )
+
+    filas = consulta.order_by(RequisicionRepuesto.id.desc()).all()
+
+    # Agrupado por repuesto para facilitar compra al proveedor
+    orden_prio = {"ALTA": 0, "MEDIA": 1, "BAJA": 2}
+    grupos: dict[str, dict[str, Any]] = {}
+    for r in filas:
+        clave = r.repuesto_solicitado.strip().lower()
+        if clave not in grupos:
+            grupos[clave] = {
+                "repuesto": r.repuesto_solicitado.strip(),
+                "cantidad": 0,
+                "prioridad_maxima": r.prioridad,
+                "seriales": [],
+                "codigos": [],
+                "estados": [],
+            }
+        g = grupos[clave]
+        g["cantidad"] += 1
+        if orden_prio.get(r.prioridad, 9) < orden_prio.get(g["prioridad_maxima"], 9):
+            g["prioridad_maxima"] = r.prioridad
+        if r.serial_equipo not in g["seriales"]:
+            g["seriales"].append(r.serial_equipo)
+        g["codigos"].append(r.codigo)
+        if r.estado not in g["estados"]:
+            g["estados"].append(r.estado)
+
+    agrupado = sorted(
+        grupos.values(),
+        key=lambda x: (orden_prio.get(x["prioridad_maxima"], 9), -x["cantidad"], x["repuesto"].lower()),
+    )
+
+    return {
+        "resumen": {
+            "total": len(filas),
+            "pendientes": sum(1 for f in filas if f.estado == "PENDIENTE"),
+            "en_compra": sum(1 for f in filas if f.estado == "EN_COMPRA"),
+            "recibidos": sum(1 for f in filas if f.estado == "RECIBIDO"),
+            "instalados": sum(1 for f in filas if f.estado == "INSTALADO"),
+            "alta_prioridad": sum(1 for f in filas if f.prioridad == "ALTA" and f.estado in ("PENDIENTE", "EN_COMPRA")),
+        },
+        "items": [_serializar_requisicion(r) for r in filas],
+        "agrupado_por_repuesto": agrupado,
+    }
+
+
+class ActualizarEstadoRequisicionEntrada(BaseModel):
+    estado: Literal["PENDIENTE", "EN_COMPRA", "RECIBIDO", "INSTALADO", "CANCELADO"]
+    compra_id: int | None = None
+    observaciones_tecnico: str | None = Field(default=None, max_length=1000)
+
+
+@enrutador.patch("/api/compras/requisiciones-repuestos/{requisicion_id}/estado")
+def actualizar_estado_requisicion_repuesto(
+    requisicion_id: int,
+    datos: ActualizarEstadoRequisicionEntrada,
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_GESTION_REQUISICIONES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Avanza el estado de una requisición (EN_COMPRA -> RECIBIDO -> INSTALADO). Al pasar a RECIBIDO alerta al área técnica."""
+    req = (
+        bd.query(RequisicionRepuesto)
+        .options(joinedload(RequisicionRepuesto.sucursal))
+        .filter(RequisicionRepuesto.id == requisicion_id)
+        .first()
+    )
+    if req is None:
+        raise HTTPException(status_code=404, detail="Requisición de repuesto no encontrada.")
+
+    req.estado = datos.estado
+    if datos.compra_id is not None:
+        req.compra_id = datos.compra_id
+    if datos.observaciones_tecnico is not None:
+        req.observaciones_tecnico = datos.observaciones_tecnico.strip()
+    req.fecha_actualizacion = datetime.now(timezone.utc)
+    bd.commit()
+    bd.refresh(req)
+
+    salida = _serializar_requisicion(req)
+    if req.estado == "RECIBIDO":
+        salida["alerta_generada"] = (
+            f"Repuesto '{req.repuesto_solicitado}' RECIBIDO en almacén para el Serial {req.serial_equipo}."
+        )
+    return salida
+
+
+@enrutador.get("/api/compras/requisiciones-repuestos/exportar-excel")
+def exportar_requisiciones_excel(
+    estado: str | None = Query(default="PENDIENTE"),
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_LECTURA_REQUISICIONES)),
+    bd: Session = Depends(obtener_bd),
+) -> StreamingResponse:
+    """Exporta lista de compras de repuestos en .xlsx (hoja Agrupada para Comprar + hoja Por Serial)."""
+    datos = listar_requisiciones_repuestos(
+        estado=estado if estado else None,
+        prioridad=None,
+        serial_equipo=None,
+        q=None,
+        _usuario=_usuario,
+        bd=bd,
+    )
+    wb = Workbook()
+    ws_agr = wb.active
+    ws_agr.title = "Agrupado para Comprar"
+    ws_agr.append(["Repuesto Solicitado", "Cantidad", "Prioridad Máxima", "Seriales Asociados", "Códigos"])
+    fill = PatternFill(start_color="1F3673", end_color="1F3673", fill_type="solid")
+    font = Font(bold=True, color="FFFFFF")
+    for cell in ws_agr[1]:
+        cell.fill = fill
+        cell.font = font
+    for g in datos["agrupado_por_repuesto"]:
+        ws_agr.append([g["repuesto"], g["cantidad"], g["prioridad_maxima"], ", ".join(g["seriales"]), ", ".join(g["codigos"])])
+
+    ws_det = wb.create_sheet("Detalle por Serial")
+    ws_det.append(["Código", "Serial", "Marca / Modelo", "Repuesto", "Prioridad", "Estado", "Técnico", "Observaciones"])
+    for cell in ws_det[1]:
+        cell.fill = fill
+        cell.font = font
+    for it in datos["items"]:
+        ws_det.append([
+            it["codigo"],
+            it["serial_equipo"],
+            it["marca_modelo"],
+            it["repuesto_solicitado"],
+            it["prioridad"],
+            it["estado"],
+            it["tecnico_nombre"],
+            it["observaciones_tecnico"],
+        ])
+
+    for ws in (ws_agr, ws_det):
+        for col in ws.columns:
+            max_len = max(len(str(c.value or "")) for c in col)
+            ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 48)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="MegaLaptop_Requisiciones_Repuestos.xlsx"'},
+    )

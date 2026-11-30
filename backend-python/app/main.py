@@ -15,7 +15,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import admin_importacion, administracion, alertas, apertura, autenticacion, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, logistica, logistica_avanzada, operaciones, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import admin_importacion, administracion, alertas, apertura, autenticacion, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, logistica, logistica_avanzada, operaciones, preparacion_masiva, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -291,6 +291,14 @@ def asegurar_columnas_compatibles() -> None:
             ("costo_final_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
             ("grado_estetico", "VARCHAR(30) NOT NULL DEFAULT ''"),
             ("proceso_inicial", "VARCHAR(30) NOT NULL DEFAULT ''"),
+            ("windows_os", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("licencia_bios", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("gpu_video", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("ram_detectada", "VARCHAR(200) NOT NULL DEFAULT ''"),
+            ("disco_detectado", "VARCHAR(255) NOT NULL DEFAULT ''"),
+            ("bateria_salud_real", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("mac_address", "VARCHAR(80) NOT NULL DEFAULT ''"),
+            ("observaciones_tecnico", "TEXT NOT NULL DEFAULT ''"),
         ]
         for nombre_col, ddl_col in nuevas_eq:
             if nombre_col not in columnas_eq:
@@ -397,3 +405,4 @@ app.include_router(operaciones.enrutador)
 app.include_router(apertura.enrutador)
 app.include_router(flujo_importacion.enrutador)
 app.include_router(vueltos_y_metas.enrutador)
+app.include_router(preparacion_masiva.enrutador)
