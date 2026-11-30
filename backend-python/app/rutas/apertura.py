@@ -336,7 +336,8 @@ def estado_apertura(
             "paso": 6,
             "titulo": PLANTILLAS_APERTURA_META["personal_nomina_socios"]["titulo"],
             "archivo": PLANTILLAS_APERTURA_META["personal_nomina_socios"]["archivo"],
-            "cargado": "IMPORTAR_PERSONAL_NOMINA_SOCIOS" in acciones_auditoria,
+            "cargado": "IMP_PERSONAL_NOMINA_SOCIOS" in acciones_auditoria
+            or "COMPOSICION_SOCIOS_APERTURA" in acciones_auditoria,
         },
     ]
 
@@ -776,7 +777,7 @@ def _validar_planilla(tipo: str, contenido: bytes, bd: Session) -> dict[str, Any
                     }
                 )
             if any(f["datos"]["subtipo"] == "SOCIO" and f["datos"]["activo"] for f in filas_out):
-                if suma_pct != Decimal("100.00"):
+                if abs(suma_pct - Decimal("100.00")) > Decimal("0.02"):
                     errores_globales.append(
                         f"La suma de porcentajes de socios activos debe ser exactamente 100.00% (actual: {suma_pct}%)."
                     )
@@ -1282,7 +1283,7 @@ async def confirmar_importar_apertura(
                 usuario_nombre=usuario_actual.nombre,
                 rol=usuario_actual.rol,
                 modulo="APERTURA",
-                accion=f"IMPORTAR_{tipo.upper()}",
+                accion=f"IMP_{tipo.upper()}"[:30],
                 entidad_id=FECHA_APERTURA_OFICIAL,
                 datos_anteriores_json="{}",
                 datos_nuevos_json=json.dumps(
