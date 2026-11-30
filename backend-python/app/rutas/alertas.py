@@ -329,6 +329,33 @@ def obtener_resumen_alertas(
             }
         )
 
+    from app.modelos_finanzas import VueltoPagoMovil
+
+    vueltos_pend = (
+        bd.query(VueltoPagoMovil)
+        .options(joinedload(VueltoPagoMovil.venta), joinedload(VueltoPagoMovil.cliente))
+        .filter(VueltoPagoMovil.estado == "PENDIENTE")
+        .order_by(VueltoPagoMovil.fecha_limite_pago.asc())
+        .limit(30)
+        .all()
+    )
+    alertas_vueltos = [
+        {
+            "id": v.id,
+            "venta_id": v.venta_id,
+            "numero_venta": v.venta.numero_venta if v.venta else f"#{v.venta_id}",
+            "cliente": v.cliente.nombre if v.cliente else "Cliente general",
+            "monto_usd": _r2(Decimal(v.monto_usd or 0)),
+            "monto_bs": _r2(Decimal(v.monto_bs or 0)),
+            "fecha_limite_pago": v.fecha_limite_pago.isoformat(),
+            "vencido": v.fecha_limite_pago < hoy,
+            "telefono_destino": v.telefono_destino or "",
+            "banco_destino": v.banco_destino or "",
+        }
+        for v in vueltos_pend
+    ]
+    vueltos_vencidos = sum(1 for v in alertas_vueltos if v["vencido"])
+
     return {
         "fecha_evaluacion": hoy.isoformat(),
         "configuracion": {
@@ -336,8 +363,11 @@ def obtener_resumen_alertas(
             "dias_alerta_cxp": cfg.dias_alerta_cxp,
             "actualizado_por": cfg.actualizado_por,
         },
+        "alertas_vueltos": alertas_vueltos,
         "contadores": {
-            "total_criticas": criticas_inv + criticas_cxp + len(alertas_seguridad),
+            "total_vueltos_pendientes": len(alertas_vueltos),
+            "total_vueltos_vencidos": vueltos_vencidos,
+            "total_criticas": criticas_inv + criticas_cxp + len(alertas_seguridad) + vueltos_vencidos,
             "total_preventivas": preventivas_inv + preventivas_cxp,
             "total_alertas": len(alertas_inventario) + len(alertas_cxp) + len(alertas_seguridad),
             "agotados": criticas_inv,

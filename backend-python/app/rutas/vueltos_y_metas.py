@@ -117,11 +117,23 @@ def listar_vueltos_pago_movil(
     filas = q.order_by(VueltoPagoMovil.fecha_limite_pago.asc(), VueltoPagoMovil.id.desc()).all()
     pendientes = [f for f in filas if f.estado == "PENDIENTE"]
     pagados = [f for f in filas if f.estado == "PAGADO"]
+    hoy_v = obtener_fecha_hoy()
+    vencidos = [f for f in pendientes if f.fecha_limite_pago < hoy_v]
+    cuentas_bs = (
+        bd.query(InstrumentoFinanciero)
+        .filter(
+            InstrumentoFinanciero.activo.is_(True),
+            InstrumentoFinanciero.moneda == MonedaInstrumento.BS.value,
+        )
+        .order_by(InstrumentoFinanciero.nombre.asc())
+        .all()
+    )
 
     return {
         "resumen": {
             "total_registros": len(filas),
             "cantidad_pendientes": len(pendientes),
+            "cantidad_vencidos": len(vencidos),
             "cantidad_pagados": len(pagados),
             "total_pendiente_usd": _r2(sum((Decimal(f.monto_usd or 0) for f in pendientes), Decimal("0"))),
             "total_pendiente_bs": _r2(sum((Decimal(f.monto_bs or 0) for f in pendientes), Decimal("0"))),
@@ -129,11 +141,15 @@ def listar_vueltos_pago_movil(
             "total_pagado_bs": _r2(sum((Decimal(f.monto_bs or 0) for f in pagados), Decimal("0"))),
         },
         "items": [_serializar_vuelto(f) for f in filas],
+        "cuentas_bs_disponibles": [
+            {"id": c.id, "nombre": c.nombre, "moneda": c.moneda} for c in cuentas_bs
+        ],
     }
 
 
 class PagarVueltoEntrada(BaseModel):
-    instrumento_pago_id: int
+    instrumento_pago_id: int | None = None
+    cuenta_salida_id: int | None = None
     referencia_pago: str = Field(default="", max_length=120)
     fecha_pago: date | None = None
     nota: str = Field(default="", max_length=300)
@@ -164,9 +180,12 @@ def marcar_vuelto_pagado(
     if vuelto.estado == "ANULADO":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Este vuelto se encuentra anulado.")
 
+    inst_id = datos.instrumento_pago_id or datos.cuenta_salida_id
+    if not inst_id:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Debes indicar el instrumento bancario de salida.")
     inst = (
         bd.query(InstrumentoFinanciero)
-        .filter(InstrumentoFinanciero.id == datos.instrumento_pago_id, InstrumentoFinanciero.activo.is_(True))
+        .filter(InstrumentoFinanciero.id == inst_id, InstrumentoFinanciero.activo.is_(True))
         .first()
     )
     if inst is None:

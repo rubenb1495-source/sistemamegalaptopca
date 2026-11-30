@@ -15,6 +15,7 @@ import {
   Loader2,
   Receipt,
   ShieldCheck,
+  Smartphone,
   Users,
   Wallet,
 } from "lucide-react";
@@ -22,6 +23,7 @@ import ModalCargaMasiva, {
   descargarPlantillaLogistica,
   type TipoCargaMasiva,
 } from "@/components/ModalCargaMasiva";
+import PanelVueltosBs from "@/components/PanelVueltosBs";
 import TarjetaRespaldoBD from "@/components/TarjetaRespaldoBD";
 import { usarSesion } from "@/contexto/SesionContexto";
 import {
@@ -35,6 +37,7 @@ import {
 
 type TabAdmin =
   | "pnl"
+  | "vueltos"
   | "fiscal"
   | "gastos"
   | "nomina"
@@ -331,6 +334,7 @@ export default function PaginaAdministracionFinanzas() {
 
   const tabs: { id: TabAdmin; label: string; icono: React.ReactNode }[] = [
     { id: "pnl", label: "Resumen Gerencial (P&L)", icono: <BarChart3 className="h-4 w-4" /> },
+    { id: "vueltos", label: "Vueltos en Bs (Pago Móvil)", icono: <Smartphone className="h-4 w-4" /> },
     { id: "fiscal", label: "Fiscal y Tributario", icono: <Landmark className="h-4 w-4" /> },
     { id: "gastos", label: "Gastos, Servicios y CxP", icono: <Receipt className="h-4 w-4" /> },
     { id: "nomina", label: "Nómina y Parafiscales", icono: <Users className="h-4 w-4" /> },
@@ -401,6 +405,9 @@ export default function PaginaAdministracionFinanzas() {
         </div>
       ) : (
         <>
+          {/* TAB VUELTOS EN BS (PAGO MÓVIL) */}
+          {tab === "vueltos" && <PanelVueltosBs esAdmin={esAdmin} />}
+
           {/* TAB 1: P&L */}
           {tab === "pnl" && pnl && (
             <div className="space-y-4">

@@ -124,22 +124,33 @@ def parsear_html_bcv(html: str) -> tuple[Decimal | None, date | None]:
 
     tasa_bcv: Decimal | None = None
     m_dolar = re.search(
-        r'id=["\']dolar["\'][\s\S]{0,1200}?<strong>\s*([0-9][0-9\.,]+)\s*</strong>',
+        r"USD\s*</span>.*?<strong[^>]*>\s*([0-9.,]+)\s*</strong>",
         html,
-        flags=re.IGNORECASE,
+        flags=re.S | re.I,
     )
+    if not m_dolar:
+        m_dolar = re.search(
+            r'id=["\']dolar["\'].*?<strong[^>]*>\s*([0-9.,]+)\s*</strong>',
+            html,
+            flags=re.S | re.I,
+        )
     if m_dolar:
         crudo_num = m_dolar.group(1).strip()
-        # Formato venezolano: miles con punto, decimales con coma (ej. 54,1234 o 1.234,5678)
-        if "," in crudo_num:
+        if "," in crudo_num and "." in crudo_num:
             normalizado = crudo_num.replace(".", "").replace(",", ".")
+        elif "," in crudo_num:
+            normalizado = crudo_num.replace(",", ".")
         else:
             normalizado = crudo_num
         tasa_bcv = _a_decimal_positivo(normalizado)
 
     fecha_valor: date | None = None
-    # 1. Atributo content ISO dentro de span.date-display-single
+    # 1. Atributo content ISO cerca de Fecha Valor o dentro de span.date-display-single
     m_iso = re.search(
+        r'Fecha\s+Valor:.*?content=["\'](\d{4}-\d{2}-\d{2})',
+        html,
+        flags=re.S | re.I,
+    ) or re.search(
         r'date-display-single[^>]*content=["\'](\d{4}-\d{2}-\d{2})',
         html,
         flags=re.IGNORECASE,
@@ -265,7 +276,7 @@ def consultar_tasas_automaticas(timeout_segundos: float = 5.0) -> dict[str, Any]
     (que además sirve de respaldo si bcv.org.ve no responde).
     Nunca lanza excepción.
     """
-    bcv_oficial = consultar_tasa_bcv_oficial(timeout_segundos=timeout_segundos)
+    bcv_oficial = consultar_tasa_bcv_oficial(timeout_segundos=max(timeout_segundos, 6.0))
     dolarapi = _consultar_dolarapi(timeout_segundos=timeout_segundos)
 
     tasa_bcv: Decimal | None = None
