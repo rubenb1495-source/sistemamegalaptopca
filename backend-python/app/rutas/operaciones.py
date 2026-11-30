@@ -799,6 +799,11 @@ def _construir_lista_precios(
         "tipo_precio": modo,
         "total_modelos": len(items),
         "total_unidades": sum(i["disponibles"] for i in items),
+        "condiciones_comerciales": {
+            "condicion": "Equipos Refurbished (usados certificados) en excelente estado.",
+            "garantia": "6 meses de garantía.",
+            "bateria": "Batería con aval mínimo de duración de 2 horas.",
+        },
         "items": items,
     }
     if modo == "REGULAR":

@@ -335,23 +335,42 @@ def generar_pdf_lista_precios(
             subtitulo_der=sub_der,
             pagina=num_pag,
         )
+        # Franja informativa fija: Refurbished, 6 meses de garantía y batería mínima 2h
+        alto_nota = 0.44 * inch
+        y_nota = y_inicio - alto_nota + 0.04 * inch
+        pdf.setFillColorRGB(0.929, 0.953, 0.980)  # #EDF3FA
+        pdf.setStrokeColorRGB(0.059, 0.659, 0.878)  # #0FA8E0
+        pdf.setLineWidth(0.8)
+        pdf.roundRect(0.50 * inch, y_nota, ancho - 1.0 * inch, alto_nota, 4, fill=1, stroke=1)
+        pdf.setFillColorRGB(0.122, 0.212, 0.451)  # #1F3673
+        pdf.setFont("Helvetica-Bold", 7.8)
+        pdf.drawString(0.62 * inch, y_nota + 0.27 * inch, "CONDICIONES DE NUESTROS EQUIPOS:")
+        pdf.setFillColorRGB(0.12, 0.16, 0.22)
+        pdf.setFont("Helvetica", 7.6)
+        pdf.drawString(
+            0.62 * inch,
+            y_nota + 0.11 * inch,
+            "• Equipos Refurbished (usados certificados) en excelente estado   • 6 meses de garantía   • Batería con aval mínimo de duración de 2 horas.",
+        )
+
+        y_tabla = y_nota - 0.12 * inch
         # Encabezado de tabla claro (#F3F4F6)
         pdf.setFillColorRGB(0.953, 0.957, 0.965)
-        pdf.rect(0.50 * inch, y_inicio - 0.24 * inch, ancho - 1.0 * inch, 0.28 * inch, fill=1, stroke=0)
-        pdf.setStrokeColorRGB(0.0, 0.208, 0.40)
+        pdf.rect(0.50 * inch, y_tabla - 0.24 * inch, ancho - 1.0 * inch, 0.28 * inch, fill=1, stroke=0)
+        pdf.setStrokeColorRGB(0.122, 0.212, 0.451)
         pdf.setLineWidth(1.0)
-        pdf.line(0.50 * inch, y_inicio - 0.24 * inch, ancho - 0.50 * inch, y_inicio - 0.24 * inch)
+        pdf.line(0.50 * inch, y_tabla - 0.24 * inch, ancho - 0.50 * inch, y_tabla - 0.24 * inch)
 
         pdf.setFillColorRGB(0.0, 0.031, 0.078)
         pdf.setFont("Helvetica-Bold", 8.4)
-        pdf.drawString(0.58 * inch, y_inicio - 0.14 * inch, "Modelo y Características")
-        pdf.drawCentredString(5.55 * inch, y_inicio - 0.14 * inch, "Disponibles")
+        pdf.drawString(0.58 * inch, y_tabla - 0.14 * inch, "Modelo y Características")
+        pdf.drawCentredString(5.55 * inch, y_tabla - 0.14 * inch, "Disponibles")
         pdf.drawRightString(
             ancho - 0.56 * inch,
-            y_inicio - 0.14 * inch,
+            y_tabla - 0.14 * inch,
             "Precio (USD / Bs)" if es_regular else "Precio (USD)",
         )
-        return y_inicio - 0.44 * inch
+        return y_tabla - 0.44 * inch
 
     y = iniciar_pagina(pagina)
 
@@ -375,7 +394,7 @@ def generar_pdf_lista_precios(
                 pdf.drawString(
                     0.50 * inch,
                     0.48 * inch,
-                    "Disponibilidad sujeta a inventario al momento de la compra · Garantía MegaLaptop C.A.",
+                    "Equipos Refurbished (usados certificados) · 6 meses de garantía MegaLaptop C.A. · Batería con aval mínimo de 2 horas.",
                 )
                 pdf.showPage()
                 pagina += 1
@@ -425,8 +444,15 @@ def generar_pdf_lista_precios(
             y -= alto_fila
 
     # Pie corporativo final
+    pdf.setFillColorRGB(0.122, 0.212, 0.451)
+    pdf.setFont("Helvetica-Bold", 7.6)
+    pdf.drawString(
+        0.50 * inch,
+        0.69 * inch,
+        "Equipos Refurbished (usados certificados) · 6 meses de garantía · Batería con aval mínimo de duración de 2 horas.",
+    )
     pdf.setFillColorRGB(0.45, 0.45, 0.45)
-    pdf.setFont("Helvetica-Oblique", 7.6)
+    pdf.setFont("Helvetica-Oblique", 7.5)
     texto_pie = (
         "Precios expresados en USD y Bolívares referenciales a tasa BCV del día. Disponibilidad sujeta a inventario al momento de la compra."
         if es_regular

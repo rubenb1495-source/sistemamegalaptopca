@@ -435,7 +435,12 @@ export function formatearWhatsAppListaPrecios(
 
   lineas.push(
     "",
-    "🛡️ _Todos nuestros equipos incluyen 180 días de garantía MEGALAPTOP C.A.._",
+    "────────────────────",
+    "ℹ️ *CONDICIONES DE NUESTROS EQUIPOS:*",
+    "• Equipos *Refurbished (usados)* en excelente estado.",
+    "• *6 meses de garantía*.",
+    "• Batería con *aval mínimo de duración de 2 horas*.",
+    "────────────────────",
     "📲 WhatsApp: CC Free Market / CC Gran Bazar · Valencia"
   );
   return lineas.join("\n");
