@@ -58,6 +58,25 @@ export interface ItemListaPrecio {
   precio_bs?: number | null;
 }
 
+export interface ContactoAsesoraLista {
+  modo: "ASESORA" | "SEDE_ASESORAS" | "SEDE" | string;
+  asesora_id: number | null;
+  nombre: string;
+  telefono: string;
+  texto_pdf: string;
+  texto_whatsapp: string;
+  contactos: { nombre: string; telefono: string; sucursal: string }[];
+}
+
+export interface AsesoraContactoOpcion {
+  id: number;
+  nombre: string;
+  rol: string;
+  telefono: string;
+  sucursal_id: number | null;
+  sucursal: string;
+}
+
 export interface ListaPreciosRespuesta {
   fecha_emision: string;
   sucursal: string;
@@ -65,6 +84,8 @@ export interface ListaPreciosRespuesta {
   tasa_bcv?: number;
   total_modelos: number;
   total_unidades: number;
+  contacto_asesora?: ContactoAsesoraLista;
+  asesoras_disponibles?: AsesoraContactoOpcion[];
   items: ItemListaPrecio[];
 }
 

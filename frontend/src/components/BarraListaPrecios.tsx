@@ -1,20 +1,28 @@
 ﻿"use client";
 
 import React, { useEffect, useState } from "react";
-import { Check, Copy, FileDown, Loader2 } from "lucide-react";
+import { Check, Copy, FileDown, FileSpreadsheet, Loader2 } from "lucide-react";
+import { usarSesion } from "@/contexto/SesionContexto";
 import {
   copiarTextoPortapapeles,
   formatearWhatsAppListaPrecios,
 } from "@/lib/whatsapp";
 import {
   descargarPdfApi,
+  obtenerToken,
   solicitarApi,
 } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
 import type {
+  AsesoraContactoOpcion,
   ListaPreciosRespuesta,
   TipoPrecioLista,
 } from "@/tipos/operaciones";
+
+const URL_BASE_API =
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") ||
+  process.env.NEXT_PUBLIC_URL_API_PYTHON?.replace(/\/+$/, "") ||
+  "http://localhost:8000";
 
 interface BarraListaPreciosProps {
   sucursalInicialId?: string;
@@ -25,10 +33,19 @@ export default function BarraListaPrecios({
   sucursalInicialId = "",
   categoria = "",
 }: BarraListaPreciosProps) {
+  const { usuario } = usarSesion();
+  const puedeElegirAsesora =
+    usuario?.rol === "DIRECCION" ||
+    usuario?.rol === "ADMINISTRACION" ||
+    usuario?.rol === "DIRECTOR";
+
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
+  const [asesoras, setAsesoras] = useState<AsesoraContactoOpcion[]>([]);
   const [sucursalId, setSucursalId] = useState(sucursalInicialId);
+  const [asesoraId, setAsesoraId] = useState("");
   const [tipoPrecio, setTipoPrecio] = useState<TipoPrecioLista>("PROMO");
   const [descargandoPdf, setDescargandoPdf] = useState(false);
+  const [descargandoExcel, setDescargandoExcel] = useState(false);
   const [copiandoWa, setCopiandoWa] = useState(false);
   const [copiadoOk, setCopiadoOk] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -40,6 +57,13 @@ export default function BarraListaPrecios({
   }, []);
 
   useEffect(() => {
+    if (!puedeElegirAsesora) return;
+    solicitarApi<ListaPreciosRespuesta>("/api/catalogo/lista-precios?tipo_precio=PROMO")
+      .then((res) => setAsesoras(res.asesoras_disponibles || []))
+      .catch(() => {});
+  }, [puedeElegirAsesora]);
+
+  useEffect(() => {
     setSucursalId(sucursalInicialId);
   }, [sucursalInicialId]);
 
@@ -48,6 +72,7 @@ export default function BarraListaPrecios({
     params.set("tipo_precio", tipoPrecio);
     if (sucursalId) params.set("sucursal_id", sucursalId);
     if (categoria.trim()) params.set("categoria", categoria.trim());
+    if (puedeElegirAsesora && asesoraId) params.set("asesora_id", asesoraId);
     return `?${params.toString()}`;
   };
 
@@ -66,6 +91,37 @@ export default function BarraListaPrecios({
       );
     } finally {
       setDescargandoPdf(false);
+    }
+  };
+
+  const descargarExcel = async () => {
+    setDescargandoExcel(true);
+    setErrorMsg(null);
+    try {
+      const token = obtenerToken();
+      const sufijo = tipoPrecio === "REGULAR" ? "Regular" : "Promo";
+      const resp = await fetch(
+        `${URL_BASE_API}/api/catalogo/lista-precios-excel${construirQuery()}`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        }
+      );
+      if (!resp.ok) throw new Error("No se pudo descargar la lista en Excel.");
+      const blob = await resp.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Lista_Precios_MegaLaptop_${sufijo}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Error al descargar el Excel."
+      );
+    } finally {
+      setDescargandoExcel(false);
     }
   };
 
@@ -148,6 +204,23 @@ export default function BarraListaPrecios({
           ))}
         </select>
 
+        {puedeElegirAsesora && (
+          <select
+            value={asesoraId}
+            onChange={(e) => setAsesoraId(e.target.value)}
+            className="rounded-xl border border-neutral-200 bg-white/90 px-3 py-2 text-xs font-medium text-brand-ink focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
+            aria-label="Asesora de contacto"
+          >
+            <option value="">Asesora: Todas / Sede</option>
+            {asesoras.map((a) => (
+              <option key={a.id} value={String(a.id)}>
+                {a.nombre}
+                {a.telefono ? ` (${a.telefono})` : ""}
+              </option>
+            ))}
+          </select>
+        )}
+
         <button
           type="button"
           onClick={descargarPdf}
@@ -159,7 +232,21 @@ export default function BarraListaPrecios({
           ) : (
             <FileDown className="w-3.5 h-3.5" />
           )}
-          Descargar Lista de Precios
+          PDF
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void descargarExcel()}
+          disabled={descargandoExcel}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-brand-primary/30 bg-sky-50 hover:bg-sky-100 text-brand-primary px-3.5 py-2 text-xs font-semibold transition-colors disabled:opacity-60"
+        >
+          {descargandoExcel ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+          )}
+          Excel (.xlsx)
         </button>
 
         <button

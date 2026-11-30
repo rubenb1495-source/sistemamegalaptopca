@@ -433,6 +433,12 @@ export function formatearWhatsAppListaPrecios(
     }
   }
 
+  const contactoTxt =
+    lista.contacto_asesora?.texto_whatsapp?.trim() ||
+    (lista.contacto_asesora?.nombre && lista.contacto_asesora?.telefono
+      ? `${lista.contacto_asesora.nombre} · ${lista.contacto_asesora.telefono}`
+      : "CC Free Market / CC Gran Bazar · Valencia");
+
   lineas.push(
     "",
     "────────────────────",
@@ -441,7 +447,7 @@ export function formatearWhatsAppListaPrecios(
     "• *6 meses de garantía*.",
     "• Batería con *aval mínimo de duración de 2 horas*.",
     "────────────────────",
-    "📲 WhatsApp: CC Free Market / CC Gran Bazar · Valencia"
+    `📲 *Asesoría y Pedidos:* ${contactoTxt}`
   );
   return lineas.join("\n");
 }
