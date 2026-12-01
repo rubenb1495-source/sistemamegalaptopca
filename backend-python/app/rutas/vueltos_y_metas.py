@@ -43,8 +43,6 @@ ROLES_VENTAS_VIVO = (
     RolUsuario.ADMINISTRACION,
     RolUsuario.DIRECTOR,
     RolUsuario.LIDER_VENTAS,
-    RolUsuario.LIDER,
-    RolUsuario.ENCARGADO_TIENDA,
 )
 
 
