@@ -475,8 +475,8 @@ def _validar_planilla(tipo: str, contenido: bytes, bd: Session) -> dict[str, Any
             elif sn in seriales_bd:
                 errs.append(f"Serial ya existe en inventario: {sn}")
             seriales_archivo.add(sn)
-            if estado not in ("LISTO", "POR_PREPARAR", "HOSPITAL"):
-                errs.append("estado_actual debe ser LISTO, POR_PREPARAR o HOSPITAL")
+            if estado not in ("LISTO", "POR_PREPARAR", "HOSPITAL", "CEMENTERIO"):
+                errs.append("estado_actual debe ser LISTO, POR_PREPARAR, HOSPITAL o CEMENTERIO")
             if costo is None or costo < 0:
                 errs.append("costo_acumulado_usd inválido")
             config = str(d.get("configuracion") or "").strip() or " / ".join(

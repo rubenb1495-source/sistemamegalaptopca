@@ -192,7 +192,7 @@ def generar_plantilla_oficial_apertura(tipo: str) -> bytes:
                 "Ej. 16GB",
                 "Ej. 256GB NVMe",
                 "Ej. 14 FHD",
-                "LISTO | POR_PREPARAR | HOSPITAL",
+                "LISTO | POR_PREPARAR | HOSPITAL | CEMENTERIO",
                 "EXCELENTE | BUENO | CON_DETALLES | CON_FALLA",
                 "SI | NO",
                 "Costo total acumulado USD (propio)",
