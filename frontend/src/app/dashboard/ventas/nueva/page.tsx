@@ -100,10 +100,8 @@ const ROLES_VENDEDORES = new Set([
   "ASESORA",
   "ENCARGADO_TIENDA",
   "LIDER",
+  "LIDER_VENTAS",
   "TECNICO",
-  "ADMINISTRACION",
-  "DIRECCION",
-  "OTRO",
 ]);
 
 function redondear2(valor: number): number {
@@ -289,6 +287,7 @@ export default function PaginaNuevaVentaPOS() {
         (usuario.rol === "ASESORA" ||
           usuario.rol === "ENCARGADO_TIENDA" ||
           usuario.rol === "LIDER" ||
+          usuario.rol === "LIDER_VENTAS" ||
           usuario.rol === "TECNICO")
       ) {
         setAsesorId(String(usuario.id));
