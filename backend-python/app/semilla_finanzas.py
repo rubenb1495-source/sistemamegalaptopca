@@ -49,7 +49,7 @@ def resolver_nombre_instrumento_hoja(nombre_hoja: str) -> str:
 
 
 # ==============================================================================
-# CATÁLOGO OFICIAL DE 17 INSTRUMENTOS FINANCIEROS — MEGALAPTOP C.A.
+# CATÁLOGO OFICIAL DE 20 INSTRUMENTOS FINANCIEROS — MEGALAPTOP C.A.
 # Todos con saldo_inicial = 0.00.
 # Estructura:
 #   (nombre, moneda, tipo_precio, req_verif, liq_bs, tipo_instrumento, cuenta_contable, sede_nombre)
@@ -117,6 +117,26 @@ INSTRUMENTOS_INICIALES: list[
         "Efectivo",
         "Caja principal",
         None,
+    ),
+    (
+        "Caja Chica MegaLaptop Free Market",
+        MonedaInstrumento.USD.value,
+        TipoPrecioInstrumento.PROMO.value,
+        False,
+        False,
+        "Efectivo",
+        "Caja chica",
+        "MegaLaptop Free Market",
+    ),
+    (
+        "Caja Chica MegaLaptop Gran Bazar",
+        MonedaInstrumento.USD.value,
+        TipoPrecioInstrumento.PROMO.value,
+        False,
+        False,
+        "Efectivo",
+        "Caja chica",
+        "MegaLaptop Gran Bazar",
     ),
     # 2. Billeteras y plataformas digitales (General)
     (
@@ -192,6 +212,16 @@ INSTRUMENTOS_INICIALES: list[
     ),
     (
         "Bancamiga Jurídica MegaLaptop",
+        MonedaInstrumento.BS.value,
+        TipoPrecioInstrumento.REGULAR.value,
+        True,
+        True,
+        "Banco",
+        "Bancos nacionales en bolívares",
+        None,
+    ),
+    (
+        "Banco Provincial Jurídico",
         MonedaInstrumento.BS.value,
         TipoPrecioInstrumento.REGULAR.value,
         True,
