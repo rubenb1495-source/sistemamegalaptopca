@@ -358,15 +358,9 @@ export default function DisenoDashboard({
           visible: esAdmin || esDirector,
         },
         {
-          href: "/dashboard/administracion",
-          etiqueta: "Depto. Administración",
+          href: "/dashboard/administracion?tab=gastos",
+          etiqueta: "Gastos y CxP",
           icono: <FileSpreadsheet className="w-4 h-4 shrink-0" />,
-          visible: esAdmin || esDirector,
-        },
-        {
-          href: "/dashboard/contabilidad",
-          etiqueta: "Contabilidad y Balance",
-          icono: <BarChart3 className="w-4 h-4 shrink-0" />,
           visible: esAdmin || esDirector,
         },
         {
@@ -388,27 +382,9 @@ export default function DisenoDashboard({
           visible: esAdmin || esDirector,
         },
         {
-          href: "/dashboard/administracion?tab=fiscal",
-          etiqueta: "Fiscal · SENIAT",
-          icono: <Receipt className="w-4 h-4 shrink-0" />,
-          visible: esAdmin || esDirector,
-        },
-        {
-          href: "/dashboard/administracion?tab=nomina",
-          etiqueta: "Nómina y Laboral",
-          icono: <Users className="w-4 h-4 shrink-0" />,
-          visible: esAdmin || esDirector,
-        },
-        {
           href: "/dashboard/contabilidad?tab=prestamos",
           etiqueta: "Préstamos",
           icono: <Wallet className="w-4 h-4 shrink-0" />,
-          visible: esAdmin || esDirector,
-        },
-        {
-          href: "/dashboard/finanzas/auditoria",
-          etiqueta: "Auditoría Interna",
-          icono: <ShieldCheck className="w-4 h-4 shrink-0" />,
           visible: esAdmin || esDirector,
         },
         {

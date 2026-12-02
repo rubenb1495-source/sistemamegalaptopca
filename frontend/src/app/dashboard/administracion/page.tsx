@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   BarChart3,
@@ -192,21 +193,41 @@ interface InstrumentoSimple {
 
 export default function PaginaAdministracionFinanzas() {
   const { usuario } = usarSesion();
+  const router = useRouter();
   const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
 
-  const [tab, setTab] = useState<TabAdmin>("pnl");
+  const [tab, setTab] = useState<TabAdmin>("gastos");
   const [modalResumenPlAbierto, setModalResumenPlAbierto] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const t = new URLSearchParams(window.location.search).get("tab") as TabAdmin | null;
-    if (
-      t &&
-      ["pnl", "vueltos", "fiscal", "gastos", "nomina", "conciliacion", "activos", "auditoria"].includes(t)
-    ) {
-      setTab(t);
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t === "fiscal") {
+      router.replace("/dashboard/fiscal");
+      return;
     }
-  }, []);
+    if (t === "nomina") {
+      router.replace("/dashboard/laboral");
+      return;
+    }
+    if (t === "auditoria") {
+      router.replace("/dashboard/auditoria");
+      return;
+    }
+    if (t === "pnl" || t === "activos") {
+      router.replace("/dashboard/contable");
+      return;
+    }
+    if (t === "vueltos") {
+      router.replace("/dashboard/finanzas/vueltos");
+      return;
+    }
+    if (t === "conciliacion") {
+      router.replace("/dashboard/finanzas/conciliacion");
+      return;
+    }
+    setTab("gastos");
+  }, [router]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
@@ -348,17 +369,6 @@ export default function PaginaAdministracionFinanzas() {
     }
   };
 
-  const tabs: { id: TabAdmin; label: string; icono: React.ReactNode }[] = [
-    { id: "pnl", label: "Resumen Gerencial (P&L)", icono: <BarChart3 className="h-4 w-4" /> },
-    { id: "vueltos", label: "Vueltos en Bs (Pago Móvil)", icono: <Smartphone className="h-4 w-4" /> },
-    { id: "fiscal", label: "Fiscal y Tributario", icono: <Landmark className="h-4 w-4" /> },
-    { id: "gastos", label: "Gastos, Servicios y CxP", icono: <Receipt className="h-4 w-4" /> },
-    { id: "nomina", label: "Nómina y Parafiscales", icono: <Users className="h-4 w-4" /> },
-    { id: "conciliacion", label: "Tesorería y Conciliación", icono: <Wallet className="h-4 w-4" /> },
-    { id: "activos", label: "Activos Fijos y Contratos", icono: <Building2 className="h-4 w-4" /> },
-    { id: "auditoria", label: "Auditoría", icono: <ShieldCheck className="h-4 w-4" /> },
-  ];
-
   const abrirMasivo = (tipo: TipoCargaMasiva, titulo: string) =>
     setModalMasivo({ tipo, titulo });
 
@@ -366,39 +376,17 @@ export default function PaginaAdministracionFinanzas() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EDF3FA] px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#003566]">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EDF3FA] px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#1F3673]">
             <Briefcase className="h-3.5 w-3.5" />
-            Departamento de Administración y Finanzas · Venezuela
+            Administración y Finanzas · Cuentas por Pagar
           </span>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#001D3D]">
-            Gestión Fiscal, Laboral, Contable y Auditoría
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#152652]">
+            Gastos, Servicios y Cuentas por Pagar
           </h1>
           <p className="text-xs text-slate-600">
-            SENIAT, Alcaldía, LOTTT, Conciliación Bancaria, Activos Fijos, P&amp;L y Bitácora Inmutable.
+            Registro y pago de gastos operativos, servicios (luz, internet, condominio, alquiler) y cuentas por pagar a proveedores.
           </p>
         </div>
-      </div>
-
-      {/* Respaldo de Base de Datos (solo visible para ADMIN) */}
-      {esAdmin && <TarjetaRespaldoBD />}
-
-      {/* Pestañas */}
-      <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-3">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
-              tab === t.id
-                ? "bg-[#003566] text-white shadow-xs"
-                : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            {t.icono}
-            {t.label}
-          </button>
-        ))}
       </div>
 
       {error && (

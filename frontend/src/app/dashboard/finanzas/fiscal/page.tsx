@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 export default function RedirectFiscal() {
   const router = useRouter();
   useEffect(() => {
-    router.replace("/dashboard/administracion?tab=fiscal");
+    router.replace("/dashboard/fiscal");
   }, [router]);
   return null;
 }
