@@ -46,6 +46,7 @@ export default function PaginaCierreDiario() {
   const { usuario } = usarSesion();
   const rolUsuario = usuario?.rol || "";
   const esEjecutivo = ["DIRECCION", "ADMINISTRACION", "DIRECTOR"].includes(rolUsuario);
+  const esAdmin = ["DIRECCION", "ADMINISTRACION"].includes(rolUsuario);
   const esSoloLectura = rolUsuario === "DIRECTOR";
 
   const usuarioSucursalId = usuario?.sucursal?.id ?? null;
@@ -75,6 +76,17 @@ export default function PaginaCierreDiario() {
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
 
+  // Modal Recibir Caja (Tienda -> Administración)
+  const [instrumentosLiq, setInstrumentosLiq] = useState<
+    { id: number; nombre: string; moneda: string }[]
+  >([]);
+  const [modalRecibirCaja, setModalRecibirCaja] = useState(false);
+  const [cajaOrigenId, setCajaOrigenId] = useState("");
+  const [cajaDestinoId, setCajaDestinoId] = useState("");
+  const [montoRecibir, setMontoRecibir] = useState("");
+  const [notaRecibir, setNotaRecibir] = useState("");
+  const [enviandoRecibir, setEnviandoRecibir] = useState(false);
+
   useEffect(() => {
     if (!esEjecutivo && usuarioSucursalId) {
       setAlcance("TIENDA");
@@ -86,7 +98,20 @@ export default function PaginaCierreDiario() {
     solicitarApi<Sucursal[]>("/api/sucursales")
       .then((res) => setSucursales(res.filter((s) => s.estado === "ACTIVA")))
       .catch(() => {});
-  }, []);
+    if (esAdmin) {
+      solicitarApi<{ id: number; nombre: string; moneda: string }[]>(
+        "/api/finanzas/instrumentos?solo_liquidos=true"
+      )
+        .then((res) => {
+          setInstrumentosLiq(res);
+          if (res.length >= 2) {
+            setCajaOrigenId(String(res[0].id));
+            setCajaDestinoId(String(res[1].id));
+          }
+        })
+        .catch(() => {});
+    }
+  }, [esAdmin]);
 
   const cargarCierre = useCallback(async () => {
     setCargando(true);
@@ -457,7 +482,23 @@ export default function PaginaCierreDiario() {
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {esAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setExito(null);
+                        setMontoRecibir("");
+                        setNotaRecibir("");
+                        setModalRecibirCaja(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-xs font-bold cursor-pointer"
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      Recibir Caja
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -1080,6 +1121,137 @@ export default function PaginaCierreDiario() {
                 Reenviar por WhatsApp
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {modalRecibirCaja && esAdmin && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-[#1F3673] text-white px-5 py-3.5 flex items-center justify-between">
+              <span className="font-black text-sm">
+                Recibir Caja (Tienda → Administración)
+              </span>
+              <button
+                type="button"
+                onClick={() => setModalRecibirCaja(false)}
+                className="text-white/80 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setEnviandoRecibir(true);
+                setError(null);
+                setExito(null);
+                try {
+                  await solicitarApi("/api/cierre-diario/recibir-caja", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      fecha: fecha || undefined,
+                      sucursal_id: sucursalId ? Number(sucursalId) : undefined,
+                      instrumento_origen_id: Number(cajaOrigenId),
+                      instrumento_destino_id: Number(cajaDestinoId),
+                      monto_origen: Number(montoRecibir),
+                      nota: notaRecibir.trim() || "Entrega de caja al cierre",
+                    }),
+                  });
+                  setExito(
+                    "Traslado de caja registrado correctamente sin distorsionar el Cierre Diario."
+                  );
+                  setModalRecibirCaja(false);
+                  await cargarCierre();
+                } catch (err) {
+                  setError(
+                    err instanceof ErrorApi
+                      ? err.message
+                      : "No se pudo registrar la recepción de caja."
+                  );
+                } finally {
+                  setEnviandoRecibir(false);
+                }
+              }}
+              className="p-5 space-y-3 text-xs"
+            >
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Caja Origen (Tienda) *
+                </label>
+                <select
+                  required
+                  value={cajaOrigenId}
+                  onChange={(e) => setCajaOrigenId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
+                >
+                  {instrumentosLiq.map((i) => (
+                    <option key={i.id} value={String(i.id)}>
+                      {i.nombre} ({i.moneda})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Caja / Banco Destino (Administración) *
+                </label>
+                <select
+                  required
+                  value={cajaDestinoId}
+                  onChange={(e) => setCajaDestinoId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
+                >
+                  {instrumentosLiq.map((i) => (
+                    <option key={i.id} value={String(i.id)}>
+                      {i.nombre} ({i.moneda})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Monto Recibido (en moneda de la caja) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={montoRecibir}
+                  onChange={(e) => setMontoRecibir(e.target.value)}
+                  placeholder="Ej. 250.00"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Nota / Referencia
+                </label>
+                <input
+                  type="text"
+                  value={notaRecibir}
+                  onChange={(e) => setNotaRecibir(e.target.value)}
+                  placeholder="Entrega efectivo cierre"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalRecibirCaja(false)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={enviandoRecibir}
+                  className="px-4 py-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {enviandoRecibir ? "Registrando..." : "Confirmar Recepción"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
