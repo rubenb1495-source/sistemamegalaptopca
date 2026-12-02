@@ -6,6 +6,7 @@ import {
   Building2,
   Check,
   Copy,
+  Eye,
   Globe,
   KeyRound,
   Lock,
@@ -16,11 +17,14 @@ import {
   Share2,
   ShieldAlert,
   UserCheck,
+  UserPlus,
   UserX,
   Users,
   X,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import ModalFichaEmpleado from "@/components/ModalFichaEmpleado";
+import ModalNuevoIngresoPersonal from "@/components/ModalNuevoIngresoPersonal";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, esRolAdministrativo, solicitarApi } from "@/servicios/api";
 import type {
@@ -168,6 +172,8 @@ export default function PaginaPersonalYUsuarios() {
   // Modal cambio de estado (borrado lógico)
   const [usuarioEstado, setUsuarioEstado] = useState<Usuario | null>(null);
   const [motivoEstado, setMotivoEstado] = useState("");
+  const [fichaUsuarioId, setFichaUsuarioId] = useState<number | null>(null);
+  const [modalNuevoIngreso, setModalNuevoIngreso] = useState(false);
 
   const permitido = usuario ? esRolAdministrativo(usuario.rol) : false;
 
@@ -409,14 +415,24 @@ export default function PaginaPersonalYUsuarios() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={abrirModalCrear}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-sm font-bold shadow-sm transition-colors cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Nuevo colaborador
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModalNuevoIngreso(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-sm font-bold shadow-sm transition-colors cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            Nuevo Ingreso Unificado
+          </button>
+          <button
+            type="button"
+            onClick={abrirModalCrear}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-[#1F3673]/30 bg-white hover:bg-[#EDF3FA] text-[#1F3673] text-sm font-bold transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Rápido
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -607,6 +623,14 @@ export default function PaginaPersonalYUsuarios() {
                             {restableciendoId === u.id ? "..." : "Regenerar clave temporal"}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => setFichaUsuarioId(u.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#1F3673]/30 bg-[#EDF3FA] hover:bg-[#1F3673] hover:text-white text-[#1F3673] text-xs font-bold cursor-pointer transition-colors"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Ver Ficha
+                        </button>
                         <button
                           type="button"
                           onClick={() => abrirModalEditar(u)}
@@ -1109,6 +1133,16 @@ export default function PaginaPersonalYUsuarios() {
           </div>
         </div>
       )}
+      <ModalFichaEmpleado
+        usuarioId={fichaUsuarioId}
+        alCerrar={() => setFichaUsuarioId(null)}
+      />
+      <ModalNuevoIngresoPersonal
+        abierto={modalNuevoIngreso}
+        sucursales={sucursales}
+        alCerrar={() => setModalNuevoIngreso(false)}
+        alGuardar={cargarDatos}
+      />
     </div>
   );
 }

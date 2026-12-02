@@ -200,3 +200,45 @@ def test_prorrateo_automatico_por_fecha_egreso(entorno):
     assert calc["prorrateo_motivo"] == "EGRESO"
     assert calc["monto_prorrateado_usd"] == pytest.approx(80.00, abs=0.01)
     assert calc["sueldo_neto_quincena_usd"] == pytest.approx(80.00, abs=0.01)
+
+
+def test_registro_unificado_nuevo_ingreso_y_ficha_integral(entorno):
+    cliente, headers, bd = entorno
+    suc = bd.query(Sucursal).filter(Sucursal.estado == EstadoSucursal.ACTIVA.value).first()
+
+    r_new = cliente.post(
+        "/api/nomina/nuevo-ingreso",
+        headers=headers,
+        json={
+            "nombre": "Andrea Ingreso Unificado",
+            "cedula": "V-27888999",
+            "telefono": "0414-7778899",
+            "rol": "ASESORA",
+            "modalidad": "PRESENCIAL",
+            "sucursal_id": suc.id if suc else None,
+            "cargo": "Asesora de Ventas",
+            "fecha_ingreso": "2026-12-01",
+            "horas_jornada_diaria": 8.0,
+            "salario_base_usd": 360.00,
+            "bono_alimentacion_usd": 40.00,
+            "cuenta_bancaria_pago": "Banesco 0134-0000",
+            "tiene_acceso": True,
+            "usuario": "Andrea Unificado",
+            "correo": "andrea.unif@megalaptop.ve",
+            "clave": "ClaveSegura123!",
+        },
+    )
+    assert r_new.status_code == 201, r_new.text
+    uid = r_new.json()["usuario_id"]
+
+    r_ficha = cliente.get(f"/api/nomina/ficha/{uid}", headers=headers)
+    assert r_ficha.status_code == 200, r_ficha.text
+    ficha = r_ficha.json()
+    assert ficha["perfil"]["nombre"] == "Andrea Ingreso Unificado"
+    assert ficha["perfil"]["cuenta_bancaria_pago"] == "Banesco 0134-0000"
+    assert ficha["paquete_salarial"]["total_mensual_usd"] == pytest.approx(400.00, abs=0.01)
+    assert ficha["paquete_salarial"]["quincena_base_usd"] == pytest.approx(200.00, abs=0.01)
+    assert "estado_quincena_actual" in ficha
+    assert "historial_pagos_nomina" in ficha
+    assert "resumen_deudas" in ficha
+    assert "resumen_comercial" in ficha

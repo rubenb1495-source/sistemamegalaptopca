@@ -83,8 +83,8 @@ def _cuenta_gasto_por_categoria(categoria: str, descripcion: str = "") -> str:
     return "7.3.02"
 
 
-def _q2(valor: Decimal) -> Decimal:
-    return valor.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+def _q2(valor: Decimal | float | int | None) -> Decimal:
+    return Decimal(str(valor or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def _r2(valor: Decimal) -> float:
@@ -2004,6 +2004,307 @@ def alias_comprobante_nomina_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="comprobante_nomina_{det.id}.pdf"'},
     )
+
+
+class NuevoIngresoPersonalEntrada(BaseModel):
+    usuario_id: int | None = None
+    nombre: str = Field(min_length=2, max_length=150)
+    cedula: str = Field(default="", max_length=40)
+    telefono: str = Field(default="", max_length=40)
+    rol: str = Field(default="ASESORA", max_length=30)
+    modalidad: Literal["PRESENCIAL", "ONLINE"] = "PRESENCIAL"
+    sucursal_id: int | None = None
+    tiene_acceso: bool = False
+    usuario: str = Field(default="", max_length=120)
+    correo: str = Field(default="", max_length=180)
+    clave: str = Field(default="", max_length=128)
+    cargo: str = Field(default="", max_length=120)
+    fecha_ingreso: date | None = None
+    fecha_egreso: date | None = None
+    horas_jornada_diaria: Decimal = Field(default=Decimal("8.00"), gt=Decimal("0"), le=Decimal("24"))
+    salario_base_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
+    bono_alimentacion_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
+    bonos_fijos_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
+    tipo_contrato: str = Field(default="", max_length=40)
+    cuenta_bancaria_pago: str = Field(default="", max_length=120)
+
+
+def _esquema_comision_resumen(rol: str) -> str:
+    r = (rol or "").upper()
+    if r == "ASESORA":
+        return "Lead 8% / Pasillo 1%"
+    if r in ("ENCARGADO_TIENDA", "LIDER", "LIDER_VENTAS"):
+        return "Lead 8% / Pasillo 5%"
+    if r == "TECNICO":
+        return "Servicio Técnico 50% mano de obra + preparaciones"
+    return "Sueldo fijo (sin esquema de comisiones)"
+
+
+@enrutador.post("/nominas/nuevo-ingreso", status_code=status.HTTP_201_CREATED)
+@enrutador_nomina_alias.post("/nuevo-ingreso", status_code=status.HTTP_201_CREATED)
+def registrar_nuevo_ingreso_unificado(
+    datos: NuevoIngresoPersonalEntrada,
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Registro unificado de Nuevo Ingreso de Personal (datos personales + acceso + ficha salarial)."""
+    from app.modelos import RolUsuario
+    from app.seguridad import generar_hash_clave
+
+    roles_validos = {r.value for r in RolUsuario}
+    rol_norm = datos.rol.strip().upper()
+    if rol_norm not in roles_validos:
+        raise HTTPException(status_code=400, detail=f"Rol inválido '{rol_norm}'.")
+
+    if datos.sucursal_id is not None:
+        if bd.query(Sucursal.id).filter(Sucursal.id == datos.sucursal_id).first() is None:
+            raise HTTPException(status_code=404, detail="La sucursal indicada no existe.")
+
+    correo_norm = datos.correo.strip().lower() or None
+    usuario_acceso = " ".join((datos.usuario or datos.nombre).split()) if datos.tiene_acceso else None
+
+    if datos.usuario_id is not None:
+        emp = bd.query(Usuario).filter(Usuario.id == datos.usuario_id).first()
+        if emp is None:
+            raise HTTPException(status_code=404, detail="Colaborador no encontrado.")
+        if correo_norm:
+            dup = bd.query(Usuario.id).filter(func.lower(Usuario.correo) == correo_norm, Usuario.id != emp.id).first()
+            if dup:
+                raise HTTPException(status_code=409, detail="Ya existe otro usuario con ese correo.")
+        if usuario_acceso:
+            dup_u = bd.query(Usuario.id).filter(func.lower(Usuario.usuario) == usuario_acceso.lower(), Usuario.id != emp.id).first()
+            if dup_u:
+                raise HTTPException(status_code=409, detail=f"Ya existe otro usuario con el acceso '{usuario_acceso}'.")
+        emp.nombre = datos.nombre.strip()
+        emp.cedula = datos.cedula.strip()
+        emp.telefono = datos.telefono.strip()
+        emp.rol = rol_norm
+        emp.modalidad = datos.modalidad
+        emp.sucursal_id = datos.sucursal_id
+        emp.tiene_acceso = bool(datos.tiene_acceso)
+        emp.usuario = usuario_acceso
+        emp.correo = correo_norm
+        if datos.tiene_acceso and datos.clave.strip():
+            if len(datos.clave.strip()) < 6:
+                raise HTTPException(status_code=400, detail="La contraseña debe tener al menos 6 caracteres.")
+            emp.clave_hash = generar_hash_clave(datos.clave.strip())
+        emp.cargo = datos.cargo.strip() or rol_norm
+        emp.fecha_ingreso = datos.fecha_ingreso
+        emp.fecha_egreso = datos.fecha_egreso
+        emp.horas_jornada_diaria = datos.horas_jornada_diaria
+        emp.salario_base_usd = _q2(datos.salario_base_usd)
+        emp.bono_alimentacion_usd = _q2(datos.bono_alimentacion_usd)
+        emp.bonos_fijos_usd = _q2(datos.bonos_fijos_usd)
+        emp.tipo_contrato = datos.tipo_contrato.strip()
+        emp.cuenta_bancaria_pago = datos.cuenta_bancaria_pago.strip()
+        accion_aud = "ACTUALIZAR_INGRESO"
+    else:
+        if correo_norm and bd.query(Usuario.id).filter(func.lower(Usuario.correo) == correo_norm).first():
+            raise HTTPException(status_code=409, detail="Ya existe un usuario con ese correo.")
+        if usuario_acceso and bd.query(Usuario.id).filter(func.lower(Usuario.usuario) == usuario_acceso.lower()).first():
+            raise HTTPException(status_code=409, detail=f"Ya existe un usuario con el acceso '{usuario_acceso}'.")
+        if datos.tiene_acceso and len(datos.clave.strip()) < 6:
+            raise HTTPException(
+                status_code=400,
+                detail="Si habilitas acceso al sistema, indica una contraseña de al menos 6 caracteres.",
+            )
+        emp = Usuario(
+            nombre=datos.nombre.strip(),
+            usuario=usuario_acceso,
+            correo=correo_norm,
+            clave_hash=generar_hash_clave(datos.clave.strip()) if datos.tiene_acceso else None,
+            rol=rol_norm,
+            modalidad=datos.modalidad,
+            telefono=datos.telefono.strip(),
+            cedula=datos.cedula.strip(),
+            tiene_acceso=bool(datos.tiene_acceso),
+            sucursal_id=datos.sucursal_id,
+            cargo=datos.cargo.strip() or rol_norm,
+            fecha_ingreso=datos.fecha_ingreso or obtener_fecha_hoy(),
+            fecha_egreso=datos.fecha_egreso,
+            horas_jornada_diaria=datos.horas_jornada_diaria,
+            salario_base_usd=_q2(datos.salario_base_usd),
+            bono_alimentacion_usd=_q2(datos.bono_alimentacion_usd),
+            bonos_fijos_usd=_q2(datos.bonos_fijos_usd),
+            tipo_contrato=datos.tipo_contrato.strip(),
+            cuenta_bancaria_pago=datos.cuenta_bancaria_pago.strip(),
+            activo=True,
+        )
+        bd.add(emp)
+        bd.flush()
+        accion_aud = "NUEVO_INGRESO"
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "PERSONAL_NOMINA",
+        accion_aud,
+        emp.id,
+        datos_nuevos={
+            "nombre": emp.nombre,
+            "rol": emp.rol,
+            "salario_base_usd": float(emp.salario_base_usd or 0),
+            "tiene_acceso": emp.tiene_acceso,
+        },
+    )
+    bd.commit()
+    bd.refresh(emp)
+    return {
+        "usuario_id": emp.id,
+        "nombre": emp.nombre,
+        "cedula": emp.cedula,
+        "rol": emp.rol,
+        "cargo": emp.cargo,
+        "tiene_acceso": emp.tiene_acceso,
+        "fecha_ingreso": emp.fecha_ingreso.isoformat() if emp.fecha_ingreso else None,
+        "salario_base_usd": _r2(emp.salario_base_usd),
+        "mensaje": f"Registro unificado guardado para {emp.nombre}.",
+    }
+
+
+@enrutador.get("/nominas/ficha/{usuario_id}")
+@enrutador_nomina_alias.get("/ficha/{usuario_id}")
+def obtener_ficha_integral_empleado(
+    usuario_id: int,
+    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve la Ficha Integral 360° del Empleado: perfil, paquete salarial, quincena actual, pagos PDF, deudas y ventas."""
+    from app.modelos_finanzas import EstadoVenta, Venta
+
+    emp = (
+        bd.query(Usuario)
+        .options(joinedload(Usuario.sucursal))
+        .filter(Usuario.id == usuario_id)
+        .first()
+    )
+    if emp is None:
+        raise HTTPException(status_code=404, detail="Colaborador no encontrado.")
+
+    sal = _q2(emp.salario_base_usd or 0)
+    alim = _q2(emp.bono_alimentacion_usd or 0)
+    fijos = _q2(emp.bonos_fijos_usd or 0)
+    total_mens = _q2(sal + alim + fijos)
+    hrs_j = _q2(getattr(emp, "horas_jornada_diaria", None) or Decimal("8.00"))
+    sal_diario = _q2(total_mens / Decimal("30"))
+    sal_hora = (total_mens / Decimal("30") / (hrs_j if hrs_j > 0 else Decimal("8"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    estado_q = _calcular_estado_quincena_usuario(bd, emp)
+
+    # Historial de pagos de nómina
+    detalles = (
+        bd.query(NominaDetalle)
+        .join(Nomina, NominaDetalle.nomina_id == Nomina.id)
+        .options(joinedload(NominaDetalle.nomina), joinedload(NominaDetalle.novedad))
+        .filter(NominaDetalle.personal_id == emp.id)
+        .order_by(Nomina.fecha_inicio.desc(), NominaDetalle.id.desc())
+        .limit(30)
+        .all()
+    )
+    historial_pagos = [
+        {
+            "detalle_id": d.id,
+            "nomina_id": d.nomina_id,
+            "codigo": d.nomina.codigo if d.nomina else f"NOM-{d.nomina_id}",
+            "periodo": f"{d.nomina.fecha_inicio} al {d.nomina.fecha_fin}" if d.nomina else "",
+            "estado": d.nomina.estado if d.nomina else "",
+            "referencia": d.nomina.referencia_pago if d.nomina else "",
+            "neto_pagar_usd": _r2(d.neto_pagar_usd),
+            "descuentos_usd": _r2(d.otras_deducciones_usd),
+            "dias_laborados": float(d.novedad.dias_laborados_prorrateo) if d.novedad else 15.0,
+            "comprobante_pdf_url": f"/api/nomina/pagos/{d.id}/comprobante-pdf",
+        }
+        for d in detalles
+    ]
+
+    # Deudas y adelantos
+    deudas = (
+        bd.query(PrestamoPersonal)
+        .filter(PrestamoPersonal.usuario_id == emp.id)
+        .order_by(PrestamoPersonal.id.desc())
+        .all()
+    )
+    tot_otorg = _q2(sum((Decimal(p.monto_original_usd or 0) for p in deudas), Decimal("0")))
+    saldo_pend = _q2(sum((Decimal(p.saldo_pendiente_usd or 0) for p in deudas if p.estado == "PENDIENTE"), Decimal("0")))
+    tot_desc = max(Decimal("0.00"), _q2(tot_otorg - saldo_pend))
+
+    # Resumen comercial (ventas recientes como asesor)
+    ventas_emp = (
+        bd.query(Venta)
+        .filter(Venta.asesor_id == emp.id, Venta.estado != EstadoVenta.ANULADA.value)
+        .order_by(Venta.fecha.desc(), Venta.id.desc())
+        .limit(20)
+        .all()
+    )
+    total_vendido = _q2(sum((Decimal(v.total_promo_usd or 0) for v in ventas_emp), Decimal("0")))
+
+    return {
+        "perfil": {
+            "usuario_id": emp.id,
+            "nombre": emp.nombre,
+            "cedula": emp.cedula or "",
+            "telefono": emp.telefono or "",
+            "correo": emp.correo or "",
+            "usuario": emp.usuario or "",
+            "rol": emp.rol,
+            "modalidad": emp.modalidad,
+            "sucursal": emp.sucursal.nombre if emp.sucursal else "General",
+            "sucursal_id": emp.sucursal_id,
+            "cargo": emp.cargo or emp.rol,
+            "fecha_ingreso": emp.fecha_ingreso.isoformat() if emp.fecha_ingreso else None,
+            "fecha_egreso": emp.fecha_egreso.isoformat() if getattr(emp, "fecha_egreso", None) else None,
+            "horas_jornada_diaria": float(hrs_j),
+            "tipo_contrato": emp.tipo_contrato or "",
+            "cuenta_bancaria_pago": emp.cuenta_bancaria_pago or "",
+            "tiene_acceso": bool(emp.tiene_acceso),
+            "activo": bool(emp.activo),
+            "ultimo_acceso_en": emp.ultimo_acceso_en.isoformat() if emp.ultimo_acceso_en else None,
+        },
+        "paquete_salarial": {
+            "salario_base_usd": _r2(sal),
+            "bono_alimentacion_usd": _r2(alim),
+            "bonos_fijos_usd": _r2(fijos),
+            "total_mensual_usd": _r2(total_mens),
+            "quincena_base_usd": _r2(total_mens / Decimal("2")),
+            "salario_diario_usd": _r2(sal_diario),
+            "salario_hora_usd": _r2(sal_hora),
+            "esquema_comision": _esquema_comision_resumen(emp.rol),
+        },
+        "estado_quincena_actual": estado_q,
+        "resumen_deudas": {
+            "total_otorgado_usd": _r2(tot_otorg),
+            "total_descontado_usd": _r2(tot_desc),
+            "saldo_pendiente_usd": _r2(saldo_pend),
+            "items": [
+                {
+                    "id": p.id,
+                    "fecha": p.fecha.isoformat(),
+                    "tipo": p.tipo,
+                    "monto_original_usd": _r2(p.monto_original_usd),
+                    "saldo_pendiente_usd": _r2(p.saldo_pendiente_usd if p.estado == "PENDIENTE" else Decimal("0")),
+                    "estado": p.estado,
+                    "nota": p.nota or "",
+                }
+                for p in deudas
+            ],
+        },
+        "historial_pagos_nomina": historial_pagos,
+        "resumen_comercial": {
+            "cantidad_ventas_recientes": len(ventas_emp),
+            "monto_vendido_reciente_usd": _r2(total_vendido),
+            "ultimas_ventas": [
+                {
+                    "id": v.id,
+                    "numero_venta": v.numero_venta,
+                    "fecha": v.fecha.isoformat(),
+                    "origen_venta": v.origen_venta,
+                    "total_promo_usd": _r2(v.total_promo_usd),
+                    "estado_comision": v.estado_comision,
+                }
+                for v in ventas_emp[:10]
+            ],
+        },
+    }
 
 
 @enrutador.get("/nominas/provisiones")
