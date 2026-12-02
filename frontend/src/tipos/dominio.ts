@@ -35,6 +35,9 @@ export interface Usuario {
   modalidad?: ModalidadPersonal;
   telefono?: string;
   cedula?: string;
+  fecha_ingreso?: string | null;
+  fecha_egreso?: string | null;
+  horas_jornada_diaria?: number;
   tiene_acceso?: boolean;
   debe_cambiar_clave?: boolean;
   intentos_fallidos?: number;

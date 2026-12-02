@@ -153,6 +153,9 @@ export default function PaginaPersonalYUsuarios() {
   const [modalidad, setModalidad] = useState<ModalidadPersonal>("PRESENCIAL");
   const [telefono, setTelefono] = useState("");
   const [cedula, setCedula] = useState("");
+  const [fechaIngreso, setFechaIngreso] = useState("");
+  const [fechaEgreso, setFechaEgreso] = useState("");
+  const [horasJornada, setHorasJornada] = useState("8");
   const [sucursalId, setSucursalId] = useState<string>("");
   const [tieneAcceso, setTieneAcceso] = useState(false);
   const [usuarioAcceso, setUsuarioAcceso] = useState("");
@@ -230,6 +233,9 @@ export default function PaginaPersonalYUsuarios() {
     setModalidad("PRESENCIAL");
     setTelefono("");
     setCedula("");
+    setFechaIngreso("");
+    setFechaEgreso("");
+    setHorasJornada("8");
     setSucursalId("");
     setTieneAcceso(false);
     setCorreo("");
@@ -246,6 +252,9 @@ export default function PaginaPersonalYUsuarios() {
     setModalidad(u.modalidad === "ONLINE" ? "ONLINE" : "PRESENCIAL");
     setTelefono(u.telefono || "");
     setCedula(u.cedula || "");
+    setFechaIngreso(u.fecha_ingreso || "");
+    setFechaEgreso(u.fecha_egreso || "");
+    setHorasJornada(String(u.horas_jornada_diaria ?? 8));
     setSucursalId(u.sucursal ? String(u.sucursal.id) : "");
     setTieneAcceso(u.tiene_acceso !== false);
     setCorreo(u.correo || "");
@@ -308,6 +317,9 @@ export default function PaginaPersonalYUsuarios() {
         nombre: nombre.trim(),
         usuario: tieneAcceso ? (usuarioAcceso.trim() || nombre.trim()) : null,
         rol: rolForm,
+        fecha_ingreso: fechaIngreso || null,
+        fecha_egreso: fechaEgreso || null,
+        horas_jornada_diaria: Math.max(1, Number(horasJornada) || 8),
         modalidad,
         telefono: telefono.trim(),
         cedula: cedula.trim(),
@@ -780,6 +792,45 @@ export default function PaginaPersonalYUsuarios() {
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Fecha de Ingreso
+                  </label>
+                  <input
+                    type="date"
+                    value={fechaIngreso}
+                    onChange={(e) => setFechaIngreso(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Fecha de Egreso (opcional)
+                  </label>
+                  <input
+                    type="date"
+                    value={fechaEgreso}
+                    onChange={(e) => setFechaEgreso(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Horas Jornada / Día
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="1"
+                    max="24"
+                    value={horasJornada}
+                    onChange={(e) => setHorasJornada(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
               </div>
 
               {/* Switch Dar acceso al sistema */}

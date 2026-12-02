@@ -149,6 +149,37 @@ class NominaDetalle(Base):
 
     nomina = relationship("Nomina", back_populates="detalles")
     personal = relationship("Usuario")
+    novedad = relationship("NominaNovedadQuincena", back_populates="nomina_detalle", uselist=False, cascade="all, delete-orphan")
+
+
+class NominaNovedadQuincena(Base):
+    """Novedades de quincena: prorrateos por ingreso/salida, días extras, horas extras y faltas."""
+
+    __tablename__ = "nomina_novedades_quincena"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    nomina_detalle_id: Mapped[int | None] = mapped_column(ForeignKey("nomina_detalle.id", ondelete="CASCADE"), index=True, nullable=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), index=True, nullable=False)
+    quincena: Mapped[str] = mapped_column(String(20), index=True, nullable=False)
+    dias_base_quincena: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
+    dias_laborados_prorrateo: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("15.00"), nullable=False)
+    prorrateo_motivo: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    dias_extras: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), nullable=False)
+    factor_dia_extra: Mapped[Decimal] = mapped_column(Numeric(4, 2), default=Decimal("1.00"), nullable=False)
+    horas_extras: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), nullable=False)
+    factor_hora_extra: Mapped[Decimal] = mapped_column(Numeric(4, 2), default=Decimal("1.50"), nullable=False)
+    dias_no_trabajados: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), nullable=False)
+    monto_prorrateado_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    monto_dias_extras_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    monto_horas_extras_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    monto_descuento_faltas_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    monto_descuento_adelantos_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    sueldo_neto_quincena_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    detalle_novedades: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    nomina_detalle = relationship("NominaDetalle", back_populates="novedad")
+    usuario = relationship("Usuario")
 
 
 class ContratoPoliza(Base):

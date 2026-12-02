@@ -145,6 +145,9 @@ def crear_usuario(
         debe_cambiar_clave=debe_cambiar_inicial,
         sucursal_id=datos.sucursal_id,
         cargo=datos.cargo.strip(),
+        fecha_ingreso=datos.fecha_ingreso,
+        fecha_egreso=datos.fecha_egreso,
+        horas_jornada_diaria=datos.horas_jornada_diaria,
         salario_base_usd=datos.salario_base_usd,
         bono_alimentacion_usd=datos.bono_alimentacion_usd,
         bonos_fijos_usd=datos.bonos_fijos_usd,
@@ -203,6 +206,9 @@ def actualizar_usuario(
     usuario.cedula = datos.cedula.strip()
     usuario.sucursal_id = datos.sucursal_id
     usuario.tiene_acceso = datos.tiene_acceso
+    usuario.fecha_ingreso = datos.fecha_ingreso
+    usuario.fecha_egreso = datos.fecha_egreso
+    usuario.horas_jornada_diaria = datos.horas_jornada_diaria
 
     if datos.tiene_acceso:
         from sqlalchemy import func as sqla_func

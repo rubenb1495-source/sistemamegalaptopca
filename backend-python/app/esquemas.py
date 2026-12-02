@@ -68,6 +68,9 @@ class UsuarioSalida(BaseModel):
     cuenta_bloqueada: bool = False
     fecha_bloqueo: datetime | None = None
     cargo: str = ""
+    fecha_ingreso: date | None = None
+    fecha_egreso: date | None = None
+    horas_jornada_diaria: Decimal = Decimal("8.00")
     salario_base_usd: Decimal = Decimal("0")
     bono_alimentacion_usd: Decimal = Decimal("0")
     bonos_fijos_usd: Decimal = Decimal("0")
@@ -104,11 +107,14 @@ class UsuarioCrearEntrada(BaseModel):
     clave: str | None = Field(default=None, max_length=128)
     sucursal_id: int | None = None
     cargo: str = Field(default="", max_length=120)
+    fecha_ingreso: date | None = None
+    fecha_egreso: date | None = None
+    horas_jornada_diaria: Decimal = Field(default=Decimal("8.00"), gt=Decimal("0"), le=Decimal("24"))
     salario_base_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     bono_alimentacion_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     bonos_fijos_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
 
-    @field_validator("usuario", "correo", "clave", mode="before")
+    @field_validator("usuario", "correo", "clave", "fecha_ingreso", "fecha_egreso", mode="before")
     @classmethod
     def vacio_a_none(cls, valor: object) -> object:
         if isinstance(valor, str) and not valor.strip():
@@ -150,11 +156,14 @@ class UsuarioActualizarEntrada(BaseModel):
     clave: str | None = Field(default=None, max_length=128)
     sucursal_id: int | None = None
     cargo: str = Field(default="", max_length=120)
+    fecha_ingreso: date | None = None
+    fecha_egreso: date | None = None
+    horas_jornada_diaria: Decimal = Field(default=Decimal("8.00"), gt=Decimal("0"), le=Decimal("24"))
     salario_base_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     bono_alimentacion_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     bonos_fijos_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
 
-    @field_validator("usuario", "correo", "clave", mode="before")
+    @field_validator("usuario", "correo", "clave", "fecha_ingreso", "fecha_egreso", mode="before")
     @classmethod
     def vacio_a_none(cls, valor: object) -> object:
         if isinstance(valor, str) and not valor.strip():

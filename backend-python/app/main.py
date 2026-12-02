@@ -180,6 +180,8 @@ def asegurar_columnas_compatibles() -> None:
             ("google_sub", "VARCHAR(255) NULL"),
             ("ultimo_acceso_en", "TIMESTAMP NULL"),
             ("fecha_ingreso", "DATE NULL"),
+            ("fecha_egreso", "DATE NULL"),
+            ("horas_jornada_diaria", "NUMERIC(4, 2) NOT NULL DEFAULT 8.00"),
             ("cargo", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("salario_base_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
             ("bono_alimentacion_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
@@ -421,6 +423,34 @@ def asegurar_columnas_compatibles() -> None:
                 """
             )
         )
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS nomina_novedades_quincena (
+                    id {tipo_pk},
+                    nomina_detalle_id INTEGER NULL REFERENCES nomina_detalle(id) ON DELETE CASCADE,
+                    usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
+                    quincena VARCHAR(20) NOT NULL,
+                    dias_base_quincena INTEGER NOT NULL DEFAULT 15,
+                    dias_laborados_prorrateo NUMERIC(5, 2) NOT NULL DEFAULT 15.00,
+                    prorrateo_motivo VARCHAR(80) NOT NULL DEFAULT '',
+                    dias_extras NUMERIC(5, 2) NOT NULL DEFAULT 0.00,
+                    factor_dia_extra NUMERIC(4, 2) NOT NULL DEFAULT 1.00,
+                    horas_extras NUMERIC(5, 2) NOT NULL DEFAULT 0.00,
+                    factor_hora_extra NUMERIC(4, 2) NOT NULL DEFAULT 1.50,
+                    dias_no_trabajados NUMERIC(5, 2) NOT NULL DEFAULT 0.00,
+                    monto_prorrateado_usd NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+                    monto_dias_extras_usd NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+                    monto_horas_extras_usd NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+                    monto_descuento_faltas_usd NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+                    monto_descuento_adelantos_usd NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+                    sueldo_neto_quincena_usd NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+                    detalle_novedades TEXT NOT NULL DEFAULT '',
+                    creado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+        )
 
 
 @asynccontextmanager
@@ -511,6 +541,7 @@ app.include_router(tesoreria.enrutador)
 app.include_router(direccion.enrutador)
 app.include_router(alertas.enrutador)
 app.include_router(administracion.enrutador)
+app.include_router(administracion.enrutador_nomina_alias)
 app.include_router(admin_importacion.enrutador)
 app.include_router(respaldo.enrutador)
 app.include_router(contabilidad.enrutador)
