@@ -5,6 +5,8 @@ import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  FileSpreadsheet,
+  FileText,
   Landmark,
   Loader2,
   Percent,
@@ -17,8 +19,14 @@ import {
   ErrorApi,
   esRolAdministrativo,
   formatearUsd,
+  obtenerToken,
   solicitarApi,
 } from "@/servicios/api";
+
+const URL_BASE_API =
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") ||
+  process.env.NEXT_PUBLIC_URL_API_PYTHON?.replace(/\/+$/, "") ||
+  "http://localhost:8000";
 
 type TabContab = "balance" | "pnl" | "rentabilidad" | "prestamos" | "diario";
 
@@ -121,6 +129,14 @@ export default function PaginaContabilidad() {
   const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
 
   const [tab, setTab] = useState<TabContab>("balance");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const t = new URLSearchParams(window.location.search).get("tab") as TabContab | null;
+    if (t && ["balance", "pnl", "rentabilidad", "prestamos", "diario"].includes(t)) {
+      setTab(t);
+    }
+  }, []);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
@@ -346,7 +362,52 @@ export default function PaginaContabilidad() {
         <>
           {/* 1. BALANCE GENERAL */}
           {tab === "balance" && balance && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const token = obtenerToken();
+                    const res = await fetch(
+                      `${URL_BASE_API}/api/contabilidad/balance-general/export?formato=xlsx`,
+                      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+                    );
+                    if (!res.ok) return;
+                    const blob = await res.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `balance_general_megalaptop_${balance.fecha_corte}.xlsx`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    window.URL.revokeObjectURL(url);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                  Exportar Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const token = obtenerToken();
+                    const res = await fetch(
+                      `${URL_BASE_API}/api/contabilidad/balance-general/export?formato=pdf`,
+                      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+                    );
+                    if (!res.ok) return;
+                    const blob = await res.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    window.open(url, "_blank", "noopener,noreferrer");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1F3673] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#152652] cursor-pointer"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Exportar PDF
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-xs">
                 <div className="flex items-center justify-between bg-[#003566] px-5 py-3.5 text-white">
                   <span className="text-sm font-bold">ACTIVOS (Al {balance.fecha_corte})</span>
@@ -404,6 +465,7 @@ export default function PaginaContabilidad() {
                   </p>
                 </div>
               </div>
+            </div>
             </div>
           )}
 

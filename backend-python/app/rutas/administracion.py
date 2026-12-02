@@ -2026,6 +2026,149 @@ def exportar_pnl_pdf(
     )
 
 
+@enrutador.get("/estado-resultados/resumen-ejecutivo")
+def obtener_resumen_ejecutivo_pnl(
+    fecha_inicio: date | None = Query(default=None),
+    fecha_fin: date | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Genera resumen ejecutivo P&L listo para copiar/compartir por WhatsApp."""
+    pnl = obtener_estado_resultados(fecha_inicio, fecha_fin, sucursal_id, usuario, bd)
+    ing = float(pnl["ingresos_ventas_usd"])
+    bruta = float(pnl["utilidad_bruta_usd"])
+    neta = float(pnl["utilidad_neta_operativa_usd"])
+    margen_bruto = round((bruta / ing) * 100, 2) if ing > 0 else 0.0
+    margen_neto = round((neta / ing) * 100, 2) if ing > 0 else 0.0
+    texto_wa = (
+        f"📊 *RESUMEN EJECUTIVO P&L — MEGALAPTOP C.A.*\n"
+        f"📅 Período: {pnl['periodo']['fecha_inicio']} al {pnl['periodo']['fecha_fin']}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"💵 *Ingresos por Ventas:* ${ing:,.2f}\n"
+        f"📦 *(-) Costo de Ventas (COGS):* ${float(pnl['costo_ventas_usd']):,.2f}\n"
+        f"✅ *Utilidad Bruta:* ${bruta:,.2f} ({margen_bruto:.1f}%)\n"
+        f"🏢 *(-) Gastos Operativos:* ${float(pnl['gastos_operativos_usd']):,.2f}\n"
+        f"👥 *(-) Nómina Pagada:* ${float(pnl['nomina_usd']):,.2f}\n"
+        f"🤝 *(-) Comisiones Pagadas:* ${float(pnl['comisiones_pagadas_usd']):,.2f}\n"
+        f"🏛️ *(-) Impuestos y Parafiscales:* ${float(pnl['impuestos_parafiscales_usd']):,.2f}\n"
+        f"💱 *(+/-) Resultado Cambiario:* ${float(pnl['resultado_cambiario_usd']):,.2f}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🏆 *UTILIDAD NETA OPERATIVA:* ${neta:,.2f} ({margen_neto:.1f}%)"
+    )
+    return {
+        **pnl,
+        "margen_bruto_pct": margen_bruto,
+        "margen_neto_pct": margen_neto,
+        "texto_whatsapp": texto_wa,
+    }
+
+
+@enrutador.get("/auditoria/exportar/{formato}")
+def exportar_auditoria(
+    formato: str,
+    modulo: str | None = Query(default=None),
+    usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> Any:
+    import csv
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    fmt = formato.lower().strip()
+    if fmt not in ("xlsx", "csv"):
+        raise HTTPException(status_code=400, detail="Formato inválido. Usa xlsx o csv.")
+    filas = listar_auditoria(modulo=modulo, accion=None, usuario_id=None, _usuario=usuario, bd=bd)
+    encabezados = ["ID", "Fecha/Hora", "Usuario", "Rol", "Módulo", "Acción", "Entidad ID"]
+    if fmt == "csv":
+        sio = io.StringIO()
+        w = csv.writer(sio)
+        w.writerow(encabezados)
+        for r in filas:
+            w.writerow([r["id"], r.get("fecha_hora") or "", r["usuario_nombre"], r["rol"], r["modulo"], r["accion"], r["entidad_id"]])
+        return Response(
+            content=sio.getvalue().encode("utf-8-sig"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="auditoria_megalaptop.csv"'},
+        )
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Auditoria"
+    ws.append(encabezados)
+    fill_h = PatternFill(start_color="1F3673", end_color="1F3673", fill_type="solid")
+    for cell in ws[1]:
+        cell.fill = fill_h
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.alignment = Alignment(horizontal="center")
+    for r in filas:
+        ws.append([r["id"], r.get("fecha_hora") or "", r["usuario_nombre"], r["rol"], r["modulo"], r["accion"], r["entidad_id"]])
+    for col in ws.columns:
+        max_len = max(len(str(c.value or "")) for c in col)
+        ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 42)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="auditoria_megalaptop.xlsx"'},
+    )
+
+
+@enrutador.get("/conciliacion/pdf")
+def exportar_conciliacion_pdf(
+    instrumento_id: int | None = Query(default=None),
+    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    q_inst = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.activo.is_(True))
+    if instrumento_id is not None:
+        q_inst = q_inst.filter(InstrumentoFinanciero.id == instrumento_id)
+    instrumentos = q_inst.order_by(InstrumentoFinanciero.nombre.asc()).all()
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    y = dibujar_encabezado_y_marca_agua(
+        c,
+        "REPORTE DE CONCILIACIÓN BANCARIA",
+        f"Corte: {obtener_fecha_hoy().isoformat()}",
+    )
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(45, y, "Instrumento")
+    c.drawString(260, y, "Moneda")
+    c.drawRightString(420, y, "Saldo Sistema")
+    c.drawRightString(555, y, "Pendientes")
+    y -= 18
+    c.setFont("Helvetica", 9.5)
+    for inst in instrumentos:
+        if y < 70:
+            c.showPage()
+            y = 740
+            c.setFont("Helvetica", 9.5)
+        pagos_inst = bd.query(Pago).filter(Pago.instrumento_id == inst.id, Pago.anulado.is_(False)).all()
+        saldo = sum(
+            (
+                Decimal(p.monto_moneda_origen or 0)
+                if p.tipo_movimiento == TipoMovimientoPago.INGRESO.value
+                else -Decimal(p.monto_moneda_origen or 0)
+                for p in pagos_inst
+            ),
+            Decimal("0.00"),
+        )
+        pend = sum(1 for p in pagos_inst if not getattr(p, "conciliado", False))
+        c.drawString(45, y, inst.nombre[:36])
+        c.drawString(260, y, inst.moneda)
+        c.drawRightString(420, y, f"{float(saldo):,.2f}")
+        c.drawRightString(555, y, str(pend))
+        y -= 16
+    c.showPage()
+    c.save()
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="conciliacion_bancaria_megalaptop.pdf"'},
+    )
+
+
 class LimpiarSimulacionEntrada(BaseModel):
     confirmacion: str = Field(min_length=5, max_length=60)
     prefijo: str = Field(default="[SIM-MEGALAPTOP]", min_length=4, max_length=40)

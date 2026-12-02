@@ -1474,6 +1474,7 @@ def registrar_devolucion(
 
 
 @enrutador.get("/ventas/{venta_id}/etiqueta-envio")
+@enrutador.get("/ventas/{venta_id}/etiqueta-envio-pdf")
 def descargar_etiqueta_envio_pdf(
     venta_id: int,
     bultos: int | None = Query(default=None, ge=1, le=99),

@@ -882,3 +882,480 @@ def obtener_rentabilidad_real_ventas(
         },
         "ventas": filas,
     }
+
+
+# ---------------- 8. Balance General Export (Excel / PDF) ----------------
+
+@enrutador.get("/balance-general/export")
+def exportar_balance_general(
+    formato: str = Query(default="xlsx", pattern="^(xlsx|pdf)$"),
+    usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> Any:
+    import io
+    from fastapi.responses import Response, StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+    from app.rutas.administracion import dibujar_encabezado_y_marca_agua
+
+    bal = obtener_balance_general(usuario, bd)
+
+    if formato == "xlsx":
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Balance General"
+        ws.append(["MEGALAPTOP C.A. — BALANCE GENERAL", f"Corte: {bal['fecha_corte']}", ""])
+        ws.append(["Sección / Código", "Cuenta", "Saldo (USD)"])
+        fill_hdr = PatternFill(start_color="1F3673", end_color="1F3673", fill_type="solid")
+        for cell in ws[2]:
+            cell.fill = fill_hdr
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.alignment = Alignment(horizontal="center")
+
+        for seccion, bloque in [
+            ("ACTIVOS", bal["activos"]),
+            ("PASIVOS", bal["pasivos"]),
+            ("PATRIMONIO", bal["patrimonio"]),
+        ]:
+            ws.append([seccion, f"TOTAL {seccion}", bloque["total_usd"]])
+            for d in bloque["detalle"]:
+                ws.append([d["codigo"], d["nombre"], d["saldo_usd"]])
+        ws.append(["CUADRE", "Diferencia Ecuación Contable", bal["diferencia_cuadre_usd"]])
+
+        for col in ws.columns:
+            max_len = max(len(str(c.value or "")) for c in col)
+            ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 48)
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return StreamingResponse(
+            buf,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="balance_general_megalaptop_{bal["fecha_corte"]}.xlsx"'},
+        )
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    y = dibujar_encabezado_y_marca_agua(
+        c,
+        "BALANCE GENERAL",
+        f"Fecha de corte: {bal['fecha_corte']} · Ecuación cuadrada: {'SÍ' if bal['ecuacion_cuadrada'] else 'NO'}",
+    )
+    for seccion, bloque in [
+        ("ACTIVOS", bal["activos"]),
+        ("PASIVOS", bal["pasivos"]),
+        ("PATRIMONIO", bal["patrimonio"]),
+    ]:
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(45, y, f"{seccion}")
+        c.drawRightString(555, y, f"$ {bloque['total_usd']:,.2f}")
+        y -= 18
+        c.setFont("Helvetica", 9.5)
+        for d in bloque["detalle"]:
+            if y < 70:
+                c.showPage()
+                y = 740
+                c.setFont("Helvetica", 9.5)
+            c.drawString(58, y, f"{d['codigo']}  {d['nombre']}")
+            c.drawRightString(555, y, f"$ {d['saldo_usd']:,.2f}")
+            y -= 15
+        y -= 8
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(45, y, "Diferencia de Cuadre (Activos - Pasivos - Patrimonio)")
+    c.drawRightString(555, y, f"$ {bal['diferencia_cuadre_usd']:,.2f}")
+    c.showPage()
+    c.save()
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="balance_general_megalaptop_{bal["fecha_corte"]}.pdf"'},
+    )
+
+
+# ---------------- 9. Socios y Reparto de Utilidades ----------------
+
+class SocioEntrada(BaseModel):
+    nombre: str = Field(min_length=2, max_length=160)
+    porcentaje_participacion: Decimal = Field(gt=0, le=100)
+    activo: bool = True
+
+
+class RepartoUtilidadEntrada(BaseModel):
+    periodo_mes: str = Field(pattern=r"^\d{4}-\d{2}$")
+    monto_distribuido_usd: Decimal = Field(gt=0)
+    utilidad_neta_base_usd: Decimal | None = Field(default=None, ge=0)
+    instrumento_id: int
+    fecha_pago: date | None = None
+    referencia_base: str = Field(default="", max_length=100)
+    notas: str = Field(default="", max_length=300)
+
+
+def _serializar_reparto(r: Any) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "periodo_mes": r.periodo_mes,
+        "utilidad_neta_base_usd": _r2(r.utilidad_neta_base_usd),
+        "monto_distribuido_usd": _r2(r.monto_distribuido_usd),
+        "fecha_pago": r.fecha_pago.isoformat(),
+        "instrumento_id": r.instrumento_id,
+        "instrumento": r.instrumento.nombre if r.instrumento else "",
+        "pago_egreso_id": r.pago_egreso_id,
+        "notas": r.notas,
+        "creado_por": r.creado_por.nombre if r.creado_por else "",
+        "detalles": [
+            {
+                "id": d.id,
+                "socio_id": d.socio_id,
+                "socio_nombre": d.socio.nombre if d.socio else "",
+                "porcentaje_aplicado": float(d.porcentaje_aplicado),
+                "monto_usd": _r2(d.monto_usd),
+                "referencia": d.referencia,
+            }
+            for d in r.detalles
+        ],
+    }
+
+
+@enrutador.get("/socios")
+def listar_socios(
+    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> list[dict[str, Any]]:
+    from app.modelos_contabilidad import Socio
+
+    filas = bd.query(Socio).order_by(Socio.id.asc()).all()
+    return [
+        {
+            "id": s.id,
+            "nombre": s.nombre,
+            "porcentaje_participacion": float(s.porcentaje_participacion),
+            "activo": s.activo,
+        }
+        for s in filas
+    ]
+
+
+@enrutador.post("/socios", status_code=status.HTTP_201_CREATED)
+def crear_socio(
+    datos: SocioEntrada,
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    from app.modelos_contabilidad import Socio
+
+    total_actual = sum(
+        (Decimal(s.porcentaje_participacion) for s in bd.query(Socio).filter(Socio.activo.is_(True)).all()),
+        Decimal("0.00"),
+    )
+    if datos.activo and (total_actual + datos.porcentaje_participacion) > Decimal("100.00"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"La suma de participación de socios activos excedería el 100% (actual: {float(total_actual):.2f}%).",
+        )
+    socio = Socio(
+        nombre=datos.nombre.strip(),
+        porcentaje_participacion=_q2(datos.porcentaje_participacion),
+        activo=datos.activo,
+    )
+    bd.add(socio)
+    bd.flush()
+    registrar_auditoria(bd, usuario_actual, "UTILIDADES", "CREAR_SOCIO", socio.id, datos_nuevos={"nombre": socio.nombre, "porcentaje": float(socio.porcentaje_participacion)})
+    bd.commit()
+    return {
+        "id": socio.id,
+        "nombre": socio.nombre,
+        "porcentaje_participacion": float(socio.porcentaje_participacion),
+        "activo": socio.activo,
+    }
+
+
+@enrutador.put("/socios/{socio_id}")
+def actualizar_socio(
+    socio_id: int,
+    datos: SocioEntrada,
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    from app.modelos_contabilidad import Socio
+
+    socio = bd.query(Socio).filter(Socio.id == socio_id).first()
+    if socio is None:
+        raise HTTPException(status_code=404, detail="Socio no encontrado.")
+    otros = sum(
+        (Decimal(s.porcentaje_participacion) for s in bd.query(Socio).filter(Socio.activo.is_(True), Socio.id != socio_id).all()),
+        Decimal("0.00"),
+    )
+    if datos.activo and (otros + datos.porcentaje_participacion) > Decimal("100.00"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"La suma de participación de socios activos excedería el 100% (otros: {float(otros):.2f}%).",
+        )
+    socio.nombre = datos.nombre.strip()
+    socio.porcentaje_participacion = _q2(datos.porcentaje_participacion)
+    socio.activo = datos.activo
+    registrar_auditoria(bd, usuario_actual, "UTILIDADES", "ACTUALIZAR_SOCIO", socio.id, datos_nuevos={"nombre": socio.nombre, "porcentaje": float(socio.porcentaje_participacion), "activo": socio.activo})
+    bd.commit()
+    return {
+        "id": socio.id,
+        "nombre": socio.nombre,
+        "porcentaje_participacion": float(socio.porcentaje_participacion),
+        "activo": socio.activo,
+    }
+
+
+@enrutador.get("/utilidades/simular")
+def simular_reparto_utilidades(
+    periodo_mes: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    monto_distribuir_usd: Decimal | None = Query(default=None, ge=0),
+    usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    import calendar
+    from app.modelos_contabilidad import Socio
+
+    hoy = obtener_fecha_hoy()
+    mes_str = periodo_mes or f"{hoy.year:04d}-{hoy.month:02d}"
+    anio_n, mes_n = int(mes_str.split("-")[0]), int(mes_str.split("-")[1])
+    ultimo_dia = calendar.monthrange(anio_n, mes_n)[1]
+    er = obtener_estado_resultados_contable(date(anio_n, mes_n, 1), date(anio_n, mes_n, ultimo_dia), usuario, bd)
+    utilidad_disp = max(Decimal("0.00"), Decimal(str(er.get("utilidad_neta_usd", 0))))
+    base_reparto = _q2(monto_distribuir_usd) if monto_distribuir_usd is not None else utilidad_disp
+    socios = bd.query(Socio).filter(Socio.activo.is_(True)).order_by(Socio.id.asc()).all()
+    distribucion = [
+        {
+            "socio_id": s.id,
+            "socio_nombre": s.nombre,
+            "porcentaje_participacion": float(s.porcentaje_participacion),
+            "monto_usd": _r2(_q2(base_reparto * Decimal(s.porcentaje_participacion) / Decimal("100"))),
+        }
+        for s in socios
+    ]
+    return {
+        "periodo_mes": mes_str,
+        "utilidad_neta_mes_usd": _r2(utilidad_disp),
+        "monto_a_distribuir_usd": _r2(base_reparto),
+        "porcentaje_total_socios": float(sum((Decimal(s.porcentaje_participacion) for s in socios), Decimal("0"))),
+        "distribucion": distribucion,
+    }
+
+
+@enrutador.get("/utilidades/repartos")
+def listar_repartos_utilidades(
+    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> list[dict[str, Any]]:
+    from app.modelos_contabilidad import RepartoUtilidad, RepartoUtilidadDetalle
+
+    repartos = (
+        bd.query(RepartoUtilidad)
+        .options(
+            joinedload(RepartoUtilidad.instrumento),
+            joinedload(RepartoUtilidad.creado_por),
+            joinedload(RepartoUtilidad.detalles).joinedload(RepartoUtilidadDetalle.socio),
+        )
+        .order_by(RepartoUtilidad.id.desc())
+        .all()
+    )
+    return [_serializar_reparto(r) for r in repartos]
+
+
+@enrutador.post("/utilidades/repartos", status_code=status.HTTP_201_CREATED)
+def registrar_reparto_utilidades(
+    datos: RepartoUtilidadEntrada,
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    import calendar
+    from app.modelos_contabilidad import RepartoUtilidad, RepartoUtilidadDetalle, Socio
+
+    socios = bd.query(Socio).filter(Socio.activo.is_(True)).order_by(Socio.id.asc()).all()
+    if not socios:
+        raise HTTPException(status_code=400, detail="Debes registrar al menos un socio activo antes de distribuir utilidades.")
+    inst = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == datos.instrumento_id).first()
+    if inst is None:
+        raise HTTPException(status_code=404, detail="Instrumento/banco no encontrado.")
+
+    fecha_op = datos.fecha_pago or obtener_fecha_hoy()
+    anio_n, mes_n = int(datos.periodo_mes.split("-")[0]), int(datos.periodo_mes.split("-")[1])
+    ultimo_dia = calendar.monthrange(anio_n, mes_n)[1]
+    er = obtener_estado_resultados_contable(date(anio_n, mes_n, 1), date(anio_n, mes_n, ultimo_dia), usuario_actual, bd)
+    utilidad_base = (
+        _q2(datos.utilidad_neta_base_usd)
+        if datos.utilidad_neta_base_usd is not None
+        else max(Decimal("0.00"), Decimal(str(er.get("utilidad_neta_usd", 0))))
+    )
+
+    detalles_calc: list[tuple[Socio, Decimal]] = []
+    total_repartido = Decimal("0.00")
+    for s in socios:
+        monto_s = _q2(datos.monto_distribuido_usd * Decimal(s.porcentaje_participacion) / Decimal("100"))
+        if monto_s > Decimal("0.00"):
+            detalles_calc.append((s, monto_s))
+            total_repartido += monto_s
+    if total_repartido <= Decimal("0.00"):
+        raise HTTPException(status_code=400, detail="El monto calculado a distribuir entre los socios debe ser mayor que 0.")
+
+    tasa = _tasa_bcv_hoy(bd)
+    monto_orig = _q2(total_repartido * tasa) if inst.moneda == MonedaInstrumento.BS.value else total_repartido
+    ref_base = datos.referencia_base.strip() or f"DIV-{datos.periodo_mes}"
+    pago = Pago(
+        instrumento_id=inst.id,
+        fecha=fecha_op,
+        tipo_movimiento=TipoMovimientoPago.EGRESO.value,
+        tipo_documento=TipoDocumentoPago.TESORERIA.value,
+        monto_moneda_origen=monto_orig,
+        moneda=inst.moneda,
+        tasa_bcv_dia=tasa,
+        tasa_usdt_dia=tasa,
+        usd_nominal=total_repartido,
+        usd_real=total_repartido,
+        cubre_promo_usd=Decimal("0"),
+        referencia=ref_base,
+        estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
+        verificado_por_id=usuario_actual.id,
+        anulado=False,
+        categoria="Reparto de Utilidades",
+        origen_tipo="REPARTO_UTILIDADES",
+        nota=f"Reparto de utilidades {datos.periodo_mes}. {datos.notas.strip()}".strip(),
+    )
+    bd.add(pago)
+    bd.flush()
+
+    reparto = RepartoUtilidad(
+        periodo_mes=datos.periodo_mes,
+        utilidad_neta_base_usd=utilidad_base,
+        monto_distribuido_usd=total_repartido,
+        fecha_pago=fecha_op,
+        instrumento_id=inst.id,
+        pago_egreso_id=pago.id,
+        notas=datos.notas.strip(),
+        creado_por_id=usuario_actual.id,
+    )
+    bd.add(reparto)
+    bd.flush()
+    pago.origen_id = reparto.id
+
+    for idx, (s, monto_s) in enumerate(detalles_calc, start=1):
+        bd.add(
+            RepartoUtilidadDetalle(
+                reparto_id=reparto.id,
+                socio_id=s.id,
+                porcentaje_aplicado=s.porcentaje_participacion,
+                monto_usd=monto_s,
+                referencia=f"{ref_base}-S{idx}",
+            )
+        )
+
+    crear_asiento_contable(
+        bd=bd,
+        usuario=usuario_actual,
+        fecha_op=fecha_op,
+        descripcion=f"Distribución de utilidades a socios ({datos.periodo_mes})",
+        origen_tipo="REPARTO_UTILIDADES",
+        origen_id=reparto.id,
+        lineas=[
+            {"cuenta_codigo": "3.2.01", "debe_usd": total_repartido, "haber_usd": Decimal("0"), "nota": f"Reparto utilidades {datos.periodo_mes}"},
+            {"cuenta_codigo": "1.1.01", "debe_usd": Decimal("0"), "haber_usd": total_repartido, "nota": f"Egreso {inst.nombre} ({ref_base})"},
+        ],
+    )
+    registrar_auditoria(bd, usuario_actual, "UTILIDADES", "REGISTRAR_REPARTO", reparto.id, datos_nuevos={"periodo_mes": datos.periodo_mes, "monto_usd": _r2(total_repartido)})
+    bd.commit()
+
+    rep_full = (
+        bd.query(RepartoUtilidad)
+        .options(
+            joinedload(RepartoUtilidad.instrumento),
+            joinedload(RepartoUtilidad.creado_por),
+            joinedload(RepartoUtilidad.detalles).joinedload(RepartoUtilidadDetalle.socio),
+        )
+        .filter(RepartoUtilidad.id == reparto.id)
+        .first()
+    )
+    return _serializar_reparto(rep_full)
+
+
+@enrutador.get("/utilidades/repartos/{reparto_id}/pdf")
+def descargar_pdf_reparto_utilidades(
+    reparto_id: int,
+    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> Any:
+    import io
+    from fastapi.responses import Response
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import cm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from app.modelos_contabilidad import RepartoUtilidad, RepartoUtilidadDetalle
+
+    rep = (
+        bd.query(RepartoUtilidad)
+        .options(
+            joinedload(RepartoUtilidad.instrumento),
+            joinedload(RepartoUtilidad.creado_por),
+            joinedload(RepartoUtilidad.detalles).joinedload(RepartoUtilidadDetalle.socio),
+        )
+        .filter(RepartoUtilidad.id == reparto_id)
+        .first()
+    )
+    if rep is None:
+        raise HTTPException(status_code=404, detail="Reparto de utilidades no encontrado.")
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=letter, leftMargin=1.8 * cm, rightMargin=1.8 * cm, topMargin=1.8 * cm, bottomMargin=1.8 * cm)
+    base = getSampleStyleSheet()
+    st_sub = ParagraphStyle("MLRepSub", parent=base["Normal"], fontSize=9, textColor=colors.HexColor("#475569"), spaceAfter=4)
+    st_tit = ParagraphStyle("MLRepTit", parent=base["Heading1"], fontName="Helvetica-Bold", fontSize=14, textColor=colors.HexColor("#152652"), spaceAfter=8)
+
+    elementos: list[Any] = [
+        Paragraph("MEGALAPTOP C.A. · Comprobante Oficial de Reparto de Utilidades", st_sub),
+        Paragraph(f"Acta de Reparto de Utilidades #{rep.id}", st_tit),
+        Paragraph(
+            f"Período: {rep.periodo_mes} · Fecha de pago: {rep.fecha_pago.isoformat()} · "
+            f"Instrumento: {rep.instrumento.nombre if rep.instrumento else 'N/D'}",
+            st_sub,
+        ),
+        Paragraph(
+            f"Utilidad Neta Base: ${float(rep.utilidad_neta_base_usd):,.2f} USD · "
+            f"Total Distribuido: ${float(rep.monto_distribuido_usd):,.2f} USD",
+            st_sub,
+        ),
+        Spacer(1, 0.3 * cm),
+    ]
+    filas = [["Socio / Accionista", "% Participación", "Referencia", "Monto (USD)"]]
+    for d in rep.detalles:
+        filas.append([
+            d.socio.nombre if d.socio else f"Socio #{d.socio_id}",
+            f"{float(d.porcentaje_aplicado):.2f}%",
+            d.referencia,
+            f"${float(d.monto_usd):,.2f}",
+        ])
+    filas.append(["TOTAL DISTRIBUIDO", "", "", f"${float(rep.monto_distribuido_usd):,.2f}"])
+
+    tabla = Table(filas, colWidths=[6.8 * cm, 3.2 * cm, 4.2 * cm, 3.6 * cm])
+    tabla.setStyle(
+        TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#152652")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#1F3673")),
+            ("TEXTCOLOR", (0, -1), (-1, -1), colors.white),
+            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+            ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+            ("ALIGN", (3, 0), (3, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ])
+    )
+    elementos.append(tabla)
+    doc.build(elementos)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="reparto_utilidades_megalaptop_{rep.periodo_mes}_{rep.id}.pdf"'},
+    )

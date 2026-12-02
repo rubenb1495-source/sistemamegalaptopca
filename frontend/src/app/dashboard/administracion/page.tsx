@@ -23,6 +23,7 @@ import ModalCargaMasiva, {
   descargarPlantillaLogistica,
   type TipoCargaMasiva,
 } from "@/components/ModalCargaMasiva";
+import ModalResumenEjecutivoPL from "@/components/ModalResumenEjecutivoPL";
 import PanelNominaPagoRapido from "@/components/PanelNominaPagoRapido";
 import PanelVueltosBs from "@/components/PanelVueltosBs";
 import TarjetaRespaldoBD from "@/components/TarjetaRespaldoBD";
@@ -192,6 +193,18 @@ export default function PaginaAdministracionFinanzas() {
   const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
 
   const [tab, setTab] = useState<TabAdmin>("pnl");
+  const [modalResumenPlAbierto, setModalResumenPlAbierto] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const t = new URLSearchParams(window.location.search).get("tab") as TabAdmin | null;
+    if (
+      t &&
+      ["pnl", "vueltos", "fiscal", "gastos", "nomina", "conciliacion", "activos", "auditoria"].includes(t)
+    ) {
+      setTab(t);
+    }
+  }, []);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
@@ -417,7 +430,15 @@ export default function PaginaAdministracionFinanzas() {
                   Periodo: <strong>{pnl.periodo.fecha_inicio}</strong> al{" "}
                   <strong>{pnl.periodo.fecha_fin}</strong>
                 </p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalResumenPlAbierto(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <BarChart3 className="h-4 w-4" />
+                    Resumen WhatsApp
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -1029,6 +1050,10 @@ export default function PaginaAdministracionFinanzas() {
           }}
         />
       )}
+      <ModalResumenEjecutivoPL
+        abierto={modalResumenPlAbierto}
+        onCerrar={() => setModalResumenPlAbierto(false)}
+      />
     </div>
   );
 }
