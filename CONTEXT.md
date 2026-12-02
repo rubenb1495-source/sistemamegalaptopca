@@ -20,7 +20,7 @@
 - **Frontend:** Next.js + TypeScript (desplegado en Vercel).
 - **Backend:** Python + FastAPI + SQLAlchemy (desplegado en Vercel).
 - **Base de Datos:** Neon PostgreSQL (producción) con migraciones idempotentes.
-- **Flujo de trabajo:** `SPEC` → Implementación en Antigravity → Simulación `[SIM-MEGALAPTOP]` / Regresión → Reset a cero → Despliegue en Vercel.
+- **Flujo de trabajo obligatorio (Staging primero):** Todo cambio nuevo se desarrolla, prueba (`pytest` + `npm run build`) y sube primero a la rama **`staging`** (Preview de Vercel). Solo tras la aprobación explícita del usuario se hace `merge` de `staging` → `main` (Producción).
 
 ---
 
