@@ -13,6 +13,7 @@ import {
   Trophy,
   Users,
 } from "lucide-react";
+import { usarSesion } from "@/contexto/SesionContexto";
 import {
   ErrorApi,
   descargarPdfApi,
@@ -75,6 +76,7 @@ interface DashboardVivoResp {
 }
 
 export default function PaginaVentasEnVivo() {
+  const { usuario } = usarSesion();
   const [datos, setDatos] = useState<DashboardVivoResp | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -82,7 +84,14 @@ export default function PaginaVentasEnVivo() {
   const [descargandoExcel, setDescargandoExcel] = useState(false);
   const [ultimaActualizacion, setUltimaActualizacion] = useState<string>("");
 
+  const rolesPermitidosVivo = ["DIRECCION", "ADMINISTRACION", "DIRECTOR", "LIDER_VENTAS", "LIDER"];
+  const permitidoVivo = !usuario || rolesPermitidosVivo.includes(usuario.rol);
+
   const cargar = useCallback(async () => {
+    if (!permitidoVivo) {
+      setCargando(false);
+      return;
+    }
     try {
       const resp = await solicitarApi<DashboardVivoResp>(
         "/api/ventas/dashboard-vivo"
@@ -132,6 +141,16 @@ export default function PaginaVentasEnVivo() {
       setDescargandoExcel(false);
     }
   };
+
+  if (!permitidoVivo) {
+    return (
+      <div className="p-6 max-w-xl mx-auto">
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm font-semibold text-red-700">
+          No tienes permisos para acceder a Ventas en Vivo (solo Dirección, Administración y Líder de Ventas).
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

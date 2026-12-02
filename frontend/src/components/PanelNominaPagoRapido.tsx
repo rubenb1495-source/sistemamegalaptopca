@@ -6,6 +6,7 @@ import {
   Banknote,
   Calendar,
   CheckCircle2,
+  Eye,
   FileDown,
   HandCoins,
   Loader2,
@@ -14,6 +15,7 @@ import {
   UserCheck,
   Wallet,
 } from "lucide-react";
+import ModalFichaEmpleado from "@/components/ModalFichaEmpleado";
 import {
   ErrorApi,
   fechaHoyCaracas,
@@ -140,6 +142,7 @@ export default function PanelNominaPagoRapido({
   const [estadoQuincena, setEstadoQuincena] = useState<EstadoQuincenaResp | null>(null);
   const [deudasResumen, setDeudasResumen] = useState<DeudaEmpleadoResumen[]>([]);
   const [ultimoPdfUrl, setUltimoPdfUrl] = useState<string | null>(null);
+  const [fichaUsuarioId, setFichaUsuarioId] = useState<number | null>(null);
   const [montoUsd, setMontoUsd] = useState("");
   const [descuentoDeudaUsd, setDescuentoDeudaUsd] = useState("0");
   const [diasLaborados, setDiasLaborados] = useState("15");
@@ -521,7 +524,15 @@ export default function PanelNominaPagoRapido({
                     C.I.: {seleccionado.cedula || "No registrada"} · {seleccionado.cargo} · {seleccionado.sucursal}
                   </p>
                 </div>
-                <div className="text-right text-[11px] cifra-tabular">
+                <div className="text-right text-[11px] cifra-tabular flex flex-col items-end gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setFichaUsuarioId(seleccionado.usuario_id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#1F3673]/30 bg-white hover:bg-[#1F3673] hover:text-white text-[#1F3673] px-2.5 py-1 text-[10px] font-bold cursor-pointer transition-colors"
+                  >
+                    <Eye className="h-3 w-3" />
+                    Ver Ficha 360°
+                  </button>
                   <p className="font-bold text-[#1F3673]">
                     Quincena sugerida: {formatearUsd(seleccionado.quincena_sugerida_usd)}
                   </p>
@@ -908,6 +919,10 @@ export default function PanelNominaPagoRapido({
           </div>
         </div>
       )}
+      <ModalFichaEmpleado
+        usuarioId={fichaUsuarioId}
+        alCerrar={() => setFichaUsuarioId(null)}
+      />
     </div>
   );
 }
