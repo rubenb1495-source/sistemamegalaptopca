@@ -42,6 +42,11 @@ class EstadoVenta(str, Enum):
 class OrigenVenta(str, Enum):
     PASILLO = "PASILLO"
     LEAD = "LEAD"
+    REFERIDO = "REFERIDO"
+    INSTAGRAM = "INSTAGRAM"
+    WHATSAPP = "WHATSAPP"
+    RECOMPRA = "RECOMPRA"
+    OTRO = "OTRO"
 
 
 class EstadoComision(str, Enum):

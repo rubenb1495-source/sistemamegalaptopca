@@ -16,7 +16,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, logistica, logistica_avanzada, operaciones, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, lider_comercial, logistica, logistica_avanzada, operaciones, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -401,6 +401,26 @@ def asegurar_columnas_compatibles() -> None:
                 """
             )
         )
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS demanda_sin_stock (
+                    id {tipo_pk},
+                    fecha {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    sucursal_id INTEGER NULL REFERENCES sucursales(id),
+                    sucursal VARCHAR(120) NOT NULL DEFAULT 'General',
+                    usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
+                    categoria VARCHAR(30) NOT NULL DEFAULT 'LAPTOP',
+                    producto_solicitado VARCHAR(200) NOT NULL,
+                    producto_normalizado VARCHAR(200) NOT NULL,
+                    especificaciones_o_nota TEXT NOT NULL DEFAULT '',
+                    cantidad_solicitada INTEGER NOT NULL DEFAULT 1,
+                    medio_contacto VARCHAR(30) NOT NULL DEFAULT 'WHATSAPP',
+                    telefono_cliente VARCHAR(60) NOT NULL DEFAULT ''
+                )
+                """
+            )
+        )
 
 
 @asynccontextmanager
@@ -482,6 +502,7 @@ app.include_router(logistica_avanzada.enrutador)
 app.include_router(transito.enrutador)
 app.include_router(taller.enrutador)
 app.include_router(recepcion_tecnica.enrutador)
+app.include_router(lider_comercial.enrutador)
 app.include_router(ventas.enrutador)
 app.include_router(finanzas.enrutador)
 app.include_router(cashea_finanzas.enrutador)

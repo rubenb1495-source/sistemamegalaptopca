@@ -183,7 +183,24 @@ export default function DisenoDashboard({
           href: "/dashboard/ventas-en-vivo",
           etiqueta: "Ventas en Vivo (TV)",
           icono: <TrendingUp className="w-4 h-4 shrink-0" />,
-          visible: esAdmin || esDirector || usuario.rol === "LIDER_VENTAS",
+          visible: esAdmin || esDirector || usuario.rol === "LIDER_VENTAS" || usuario.rol === "LIDER",
+        },
+        {
+          href: "/dashboard/lider/cierre-diario",
+          etiqueta: "Panel Líder Comercial",
+          icono: <Award className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || esDirector || usuario.rol === "LIDER_VENTAS" || usuario.rol === "LIDER",
+        },
+        {
+          href: "/dashboard/lider/demanda",
+          etiqueta: "Demanda sin Stock",
+          icono: <ClipboardList className="w-4 h-4 shrink-0" />,
+          visible:
+            esAdmin ||
+            usuario.rol === "LIDER_VENTAS" ||
+            usuario.rol === "LIDER" ||
+            usuario.rol === "ENCARGADO_TIENDA" ||
+            usuario.rol === "ASESORA",
         },
         {
           href: "/dashboard/cotizaciones",

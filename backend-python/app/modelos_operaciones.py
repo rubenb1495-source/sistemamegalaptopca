@@ -109,3 +109,25 @@ class CotizacionDetalle(Base):
     cotizacion = relationship("Cotizacion", back_populates="detalles")
     equipo = relationship("Equipo")
     articulo = relationship("CatalogoArticulo")
+
+
+class DemandaSinStock(Base):
+    """Registro de productos más pedidos sin stock (demanda insatisfecha para compras futuras)."""
+
+    __tablename__ = "demanda_sin_stock"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True, nullable=False)
+    sucursal_id: Mapped[int | None] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=True)
+    sucursal: Mapped[str] = mapped_column(String(120), default="General", index=True, nullable=False)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), index=True, nullable=False)
+    categoria: Mapped[str] = mapped_column(String(30), default="LAPTOP", index=True, nullable=False)
+    producto_solicitado: Mapped[str] = mapped_column(String(200), index=True, nullable=False)
+    producto_normalizado: Mapped[str] = mapped_column(String(200), index=True, nullable=False)
+    especificaciones_o_nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    cantidad_solicitada: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    medio_contacto: Mapped[str] = mapped_column(String(30), default="WHATSAPP", index=True, nullable=False)
+    telefono_cliente: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+
+    usuario = relationship("Usuario")
+    sucursal_rel = relationship("Sucursal")

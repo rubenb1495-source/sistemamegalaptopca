@@ -95,6 +95,8 @@ def obtener_permisos_rol(rol: str) -> list[str]:
             "cierre:write",
             "ventas_vivo:read",
             "equipos_metas:read",
+            "lider:read",
+            "demanda:write",
         ]
     if rol == RolUsuario.LOGISTICA.value:
         return [
