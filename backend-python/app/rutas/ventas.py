@@ -1159,8 +1159,18 @@ def crear_venta(
         from app.servicios.tasas_externas import calcular_fecha_valor_bcv
 
         vpm_usd = Decimal(datos.vuelto_pago_movil.monto_usd).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        tasa_usdt_vpm = Decimal(calc["tasa_usdt"] or calc["tasa_bcv"] or Decimal("1"))
-        vpm_bs = (vpm_usd * tasa_usdt_vpm).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        tipo_tasa_vpm = (datos.vuelto_pago_movil.tipo_tasa or "USDT").upper()
+        tasa_usdt_ref = Decimal(calc["tasa_usdt"] or calc["tasa_bcv"] or Decimal("1"))
+        tasa_bcv_ref = Decimal(calc["tasa_bcv"] or calc["tasa_usdt"] or Decimal("1"))
+        if tipo_tasa_vpm == "BCV":
+            tasa_aplicada_vpm = tasa_bcv_ref
+            vpm_bs = (vpm_usd * tasa_aplicada_vpm).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        elif tipo_tasa_vpm == "BS_EXACTO" and datos.vuelto_pago_movil.monto_bs is not None:
+            vpm_bs = Decimal(datos.vuelto_pago_movil.monto_bs).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            tasa_aplicada_vpm = (vpm_bs / vpm_usd).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if vpm_usd > 0 else tasa_usdt_ref
+        else:
+            tasa_aplicada_vpm = tasa_usdt_ref
+            vpm_bs = (vpm_usd * tasa_aplicada_vpm).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         fecha_limite = calcular_fecha_valor_bcv(fecha_op + timedelta(days=1))
         vuelto_pm_creado = VueltoPagoMovil(
             venta_id=venta.id,
@@ -1169,12 +1179,12 @@ def crear_venta(
             fecha_venta=fecha_op,
             fecha_limite_pago=fecha_limite,
             monto_usd=vpm_usd,
-            tasa_usdt_aplicada=tasa_usdt_vpm,
+            tasa_usdt_aplicada=tasa_aplicada_vpm,
             monto_bs=vpm_bs,
             telefono_destino=datos.vuelto_pago_movil.telefono_destino.strip(),
             cedula_destino=datos.vuelto_pago_movil.cedula_destino.strip(),
             banco_destino=datos.vuelto_pago_movil.banco_destino.strip(),
-            nota=datos.vuelto_pago_movil.nota.strip() or f"Vuelto Pago Móvil nota {numero_venta}",
+            nota=datos.vuelto_pago_movil.nota.strip() or f"Vuelto Pago Móvil nota {numero_venta} ({tipo_tasa_vpm})",
             estado="PENDIENTE",
         )
         bd.add(vuelto_pm_creado)
@@ -1191,7 +1201,7 @@ def crear_venta(
                 "cuenta_codigo": "2.1.01",
                 "debe_usd": Decimal("0"),
                 "haber_usd": vpm_usd,
-                "nota": f"Vuelto por pagar Pago Móvil (Bs {vpm_bs:,.2f} a USDT {tasa_usdt_vpm}) {numero_venta}",
+                "nota": f"Vuelto por pagar Pago Móvil (Bs {vpm_bs:,.2f} a {tipo_tasa_vpm} {tasa_aplicada_vpm}) {numero_venta}",
             }
         )
 

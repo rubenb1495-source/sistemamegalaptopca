@@ -23,6 +23,7 @@ import ModalCargaMasiva, {
   descargarPlantillaLogistica,
   type TipoCargaMasiva,
 } from "@/components/ModalCargaMasiva";
+import PanelNominaPagoRapido from "@/components/PanelNominaPagoRapido";
 import PanelVueltosBs from "@/components/PanelVueltosBs";
 import TarjetaRespaldoBD from "@/components/TarjetaRespaldoBD";
 import { usarSesion } from "@/contexto/SesionContexto";
@@ -739,6 +740,12 @@ export default function PaginaAdministracionFinanzas() {
           {/* TAB 4: NÓMINA Y PARAFISCALES */}
           {tab === "nomina" && (
             <div className="space-y-4">
+              <PanelNominaPagoRapido
+                instrumentos={instrumentos}
+                esAdmin={esAdmin}
+                onPagoRegistrado={cargarTodo}
+              />
+
               {esAdmin && (
                 <div className="flex flex-wrap gap-2">
                   <button

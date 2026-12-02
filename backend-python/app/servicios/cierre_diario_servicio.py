@@ -68,8 +68,12 @@ def _es_liquidez(nombre_inst: str) -> bool:
 
 
 def _es_traspaso_o_cambio(p: Pago) -> bool:
-    """Identifica movimientos internos de tesorería (TRASLADO / CAMBIO_DIVISA) para no duplicar ingresos ni gastos."""
-    if (p.tipo_documento or "").upper() != TipoDocumentoPago.TESORERIA.value:
+    """Identifica movimientos internos (TRASLADO / CAMBIO_DIVISA / APERTURA / TRASLADO_CAJA_ADMIN) para no duplicar ingresos ni gastos."""
+    tipo_doc = (p.tipo_documento or "").upper()
+    origen = (p.origen_tipo or "").upper()
+    if tipo_doc in ("APERTURA", "TRASLADO_CAJA_ADMIN") or origen in ("APERTURA", "TRASLADO_CAJA_ADMIN"):
+        return True
+    if tipo_doc != TipoDocumentoPago.TESORERIA.value:
         return False
     cat = (p.categoria or "").upper()
     return "TRASLADO" in cat or "CAMBIO_DIVISA" in cat
@@ -613,6 +617,13 @@ def generar_mensaje_whatsapp_cierre(
         "",
         "🛒 *VENTAS DEL DÍA:*",
         f"• Total ventas: *{v['cantidad_total']}* ({_usd(v['total_promo_usd'])} Promo)",
+        *(
+            [
+                f"• 🏷️ Ventas a Precio Regular ({v.get('cantidad_ventas_regular', 0)}): *{_usd(v.get('total_ventas_regular_usd', 0))}*"
+            ]
+            if float(v.get("total_ventas_regular_usd", 0) or 0) > 0
+            else []
+        ),
         f"• Pasillo: {v['pasillo_cantidad']} ({_usd(v['pasillo_usd'])}) | Lead: {v['lead_cantidad']} ({_usd(v['lead_usd'])})",
     ]
     if v["cashea_cantidad"] > 0:

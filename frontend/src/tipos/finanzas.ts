@@ -436,6 +436,8 @@ export interface CierreDiarioSnapshot {
     cantidad_total: number;
     total_promo_usd: number;
     total_regular_usd: number;
+    cantidad_ventas_regular?: number;
+    total_ventas_regular_usd?: number;
     pasillo_cantidad: number;
     pasillo_usd: number;
     lead_cantidad: number;

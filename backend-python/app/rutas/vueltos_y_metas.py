@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
-from app.modelos import RolUsuario, Sucursal, Usuario
+from app.modelos import RolUsuario, Sucursal, TasaDiaria, Usuario
 from app.modelos_finanzas import (
     EquipoVentas,
     EstadoVenta,
@@ -126,6 +126,12 @@ def listar_vueltos_pago_movil(
         .order_by(InstrumentoFinanciero.nombre.asc())
         .all()
     )
+    tasa_reciente = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= hoy_v)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+    )
 
     return {
         "resumen": {
@@ -138,6 +144,8 @@ def listar_vueltos_pago_movil(
             "total_pagado_usd": _r2(sum((Decimal(f.monto_usd or 0) for f in pagados), Decimal("0"))),
             "total_pagado_bs": _r2(sum((Decimal(f.monto_bs or 0) for f in pagados), Decimal("0"))),
         },
+        "tasa_bcv_hoy": float(tasa_reciente.tasa_bcv) if tasa_reciente and tasa_reciente.tasa_bcv else 0.0,
+        "tasa_usdt_hoy": float(tasa_reciente.tasa_usdt) if tasa_reciente and tasa_reciente.tasa_usdt else 0.0,
         "items": [_serializar_vuelto(f) for f in filas],
         "cuentas_bs_disponibles": [
             {"id": c.id, "nombre": c.nombre, "moneda": c.moneda} for c in cuentas_bs
@@ -151,6 +159,8 @@ class PagarVueltoEntrada(BaseModel):
     referencia_pago: str = Field(default="", max_length=120)
     fecha_pago: date | None = None
     nota: str = Field(default="", max_length=300)
+    tipo_tasa: Literal["ORIGINAL", "USDT", "BCV", "BS_EXACTO"] = "ORIGINAL"
+    monto_bs_override: Decimal | None = Field(default=None, gt=0)
 
 
 @enrutador.post("/api/administracion/vueltos/{vuelto_id}/pagar")
@@ -190,6 +200,33 @@ def marcar_vuelto_pagado(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instrumento bancario no encontrado.")
 
     fecha_op = datos.fecha_pago or obtener_fecha_hoy()
+    tasa_reciente = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= fecha_op)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+    )
+    tasa_bcv_dia = Decimal(str(tasa_reciente.tasa_bcv)) if tasa_reciente and tasa_reciente.tasa_bcv else Decimal("0")
+    tasa_usdt_dia = Decimal(str(tasa_reciente.tasa_usdt)) if tasa_reciente and tasa_reciente.tasa_usdt else Decimal(str(vuelto.tasa_usdt_aplicada or 0))
+
+    tipo_tasa_op = (datos.tipo_tasa or "ORIGINAL").upper()
+    if tipo_tasa_op == "BCV":
+        if tasa_bcv_dia <= 0:
+            raise HTTPException(status_code=400, detail="No hay tasa BCV registrada para calcular el vuelto.")
+        vuelto.tasa_usdt_aplicada = tasa_bcv_dia
+        vuelto.monto_bs = _q2(Decimal(vuelto.monto_usd or 0) * tasa_bcv_dia)
+    elif tipo_tasa_op == "USDT":
+        if tasa_usdt_dia <= 0:
+            raise HTTPException(status_code=400, detail="No hay tasa USDT registrada para calcular el vuelto.")
+        vuelto.tasa_usdt_aplicada = tasa_usdt_dia
+        vuelto.monto_bs = _q2(Decimal(vuelto.monto_usd or 0) * tasa_usdt_dia)
+    elif tipo_tasa_op == "BS_EXACTO":
+        if datos.monto_bs_override is None or Decimal(datos.monto_bs_override) <= 0:
+            raise HTTPException(status_code=422, detail="Debes indicar un monto_bs_override mayor a 0 para BS_EXACTO.")
+        vuelto.monto_bs = _q2(datos.monto_bs_override)
+        if Decimal(vuelto.monto_usd or 0) > 0:
+            vuelto.tasa_usdt_aplicada = _q2(vuelto.monto_bs / Decimal(vuelto.monto_usd))
+
     es_bs = inst.moneda == MonedaInstrumento.BS.value
     monto_origen = _q2(vuelto.monto_bs) if es_bs else _q2(vuelto.monto_usd)
     numero_vta = vuelto.venta.numero_venta if vuelto.venta else f"#{vuelto.venta_id}"
@@ -202,7 +239,7 @@ def marcar_vuelto_pagado(
         tipo_documento=TipoDocumentoPago.GASTO.value,
         monto_moneda_origen=monto_origen,
         moneda=inst.moneda,
-        tasa_bcv_dia=Decimal("0"),
+        tasa_bcv_dia=tasa_bcv_dia,
         tasa_usdt_dia=Decimal(vuelto.tasa_usdt_aplicada or 0),
         usd_nominal=_q2(vuelto.monto_usd),
         usd_real=_q2(vuelto.monto_usd),
