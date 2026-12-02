@@ -642,6 +642,16 @@ export default function PaginaCierreDiario() {
                     </tbody>
                   </table>
                 )}
+                {cierre.ventas_dia.cashea_financiado_usd > 0 && (
+                  <div className="px-5 py-3 bg-[#EDF3FA]/80 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-[#1F3673]">
+                      Financiado Cashea (CxC) — Informativo (no suma al efectivo/bancos recibidos del día)
+                    </span>
+                    <span className="font-black text-[#152652] cifra-tabular">
+                      {formatearUsd(cierre.ventas_dia.cashea_financiado_usd)}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Bloque 2: Inventario del Día (Recepciones, Salidas, Disponible) */}
@@ -892,6 +902,16 @@ export default function PaginaCierreDiario() {
                       )}
                     </tbody>
                   </table>
+                )}
+                {cierre.ventas_dia.cashea_financiado_usd > 0 && (
+                  <div className="px-5 py-3 bg-[#EDF3FA]/80 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-[#1F3673]">
+                      Financiado Cashea (CxC) — Informativo (no suma al efectivo/bancos recibidos del día)
+                    </span>
+                    <span className="font-black text-[#152652] cifra-tabular">
+                      {formatearUsd(cierre.ventas_dia.cashea_financiado_usd)}
+                    </span>
+                  </div>
                 )}
               </div>
 

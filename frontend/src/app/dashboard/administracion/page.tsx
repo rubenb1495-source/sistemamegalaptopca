@@ -251,7 +251,7 @@ export default function PaginaAdministracionFinanzas() {
         solicitarApi<ActivoItem[]>("/api/admin/activos"),
         solicitarApi<ContratoItem[]>("/api/admin/contratos"),
         solicitarApi<AuditItem[]>("/api/admin/auditoria"),
-        solicitarApi<InstrumentoSimple[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoSimple[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
       ]);
       setPnl(rPnl);
       setLibros(rLib);

@@ -458,7 +458,10 @@ def obtener_balance_general(
     ejecutar_semilla_contabilidad(bd)
     tasa = _tasa_bcv_hoy(bd)
 
-    # 1.1.01 Cajas y Bancos
+    # 1.1.01 Cajas y Bancos (SOLO instrumentos líquidos; excluye Cashea / CxC / Parte de Pago)
+    from app.modelos_finanzas import TipoCuentaPorCobrar
+    from app.servicios.tesoreria_guard import es_instrumento_liquido
+
     insts = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.activo.is_(True)).all()
     pagos = bd.query(Pago).filter(Pago.anulado.is_(False)).all()
     neto_inst: dict[int, Decimal] = {}
@@ -467,14 +470,26 @@ def obtener_balance_general(
         neto_inst[p.instrumento_id] = neto_inst.get(p.instrumento_id, Decimal("0")) + (Decimal(p.monto_moneda_origen) * sig)
     cajas_usd = Decimal("0")
     for i in insts:
+        if not es_instrumento_liquido(i):
+            continue
         s = Decimal(i.saldo_inicial or 0) + neto_inst.get(i.id, Decimal("0"))
         cajas_usd += (s / tasa) if (i.moneda == MonedaInstrumento.BS.value and tasa > 0) else s
 
-    # 1.1.02 CxC
-    cxc_usd = sum(
-        (Decimal(c.saldo_pendiente_usd or 0) for c in bd.query(CuentaPorCobrar).filter(CuentaPorCobrar.estado == EstadoCuentaPorCobrar.PENDIENTE.value).all()),
+    # 1.1.02 CxC Clientes y 1.1.02.02 CxC Cashea (separadas estrictamente)
+    cxc_pendientes = (
+        bd.query(CuentaPorCobrar)
+        .filter(CuentaPorCobrar.estado == EstadoCuentaPorCobrar.PENDIENTE.value)
+        .all()
+    )
+    cxc_clientes_usd = sum(
+        (Decimal(c.saldo_pendiente_usd or 0) for c in cxc_pendientes if c.tipo != TipoCuentaPorCobrar.CASHEA.value),
         Decimal("0"),
     )
+    cxc_cashea_usd = sum(
+        (Decimal(c.saldo_pendiente_usd or 0) for c in cxc_pendientes if c.tipo == TipoCuentaPorCobrar.CASHEA.value),
+        Decimal("0"),
+    )
+    cxc_usd = cxc_clientes_usd + cxc_cashea_usd
 
     # 1.1.03 / 1.1.04 Inventario Equipos
     equipos = bd.query(Equipo).filter(Equipo.estado.notin_([EstadoEquipo.VENDIDO.value, EstadoEquipo.CEMENTERIO.value])).all()
@@ -587,7 +602,8 @@ def obtener_balance_general(
             "total_usd": _r2(total_activos),
             "detalle": [
                 {"codigo": "1.1.01", "nombre": "Cajas y Bancos", "saldo_usd": _r2(cajas_usd)},
-                {"codigo": "1.1.02", "nombre": "Cuentas por Cobrar (Clientes / Cashea)", "saldo_usd": _r2(cxc_usd)},
+                {"codigo": "1.1.02", "nombre": "Cuentas por Cobrar — Clientes", "saldo_usd": _r2(cxc_clientes_usd)},
+                {"codigo": "1.1.02.02", "nombre": "Cuentas por Cobrar — Cashea", "saldo_usd": _r2(cxc_cashea_usd)},
                 {"codigo": "1.1.03", "nombre": "Inventario de Equipos Disponibles", "saldo_usd": _r2(inv_disp_usd)},
                 {"codigo": "1.1.04", "nombre": "Inventario Equipos en Preparación / Tránsito", "saldo_usd": _r2(inv_prep_usd)},
                 {"codigo": "1.1.05", "nombre": "Inventario Componentes y Accesorios", "saldo_usd": _r2(inv_comp_usd)},
@@ -1173,9 +1189,10 @@ def registrar_reparto_utilidades(
     socios = bd.query(Socio).filter(Socio.activo.is_(True)).order_by(Socio.id.asc()).all()
     if not socios:
         raise HTTPException(status_code=400, detail="Debes registrar al menos un socio activo antes de distribuir utilidades.")
+    from app.servicios.tesoreria_guard import exigir_instrumento_liquido
+
     inst = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == datos.instrumento_id).first()
-    if inst is None:
-        raise HTTPException(status_code=404, detail="Instrumento/banco no encontrado.")
+    exigir_instrumento_liquido(inst, "reparto de utilidades")
 
     fecha_op = datos.fecha_pago or obtener_fecha_hoy()
     anio_n, mes_n = int(datos.periodo_mes.split("-")[0]), int(datos.periodo_mes.split("-")[1])

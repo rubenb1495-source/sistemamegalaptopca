@@ -132,13 +132,14 @@ def _descontar_en_tesoreria(
     referencia: str,
     nota: str,
 ) -> Pago:
+    from app.servicios.tesoreria_guard import exigir_instrumento_liquido
+
     inst = (
         bd.query(InstrumentoFinanciero)
         .filter(InstrumentoFinanciero.id == instrumento_id, InstrumentoFinanciero.activo.is_(True))
         .first()
     )
-    if inst is None:
-        raise HTTPException(status_code=404, detail="Instrumento financiero no encontrado.")
+    exigir_instrumento_liquido(inst, f"egreso de tesorería ({categoria})")
 
     tasa_bcv = _tasa_bcv_fecha(bd, fecha_op)
     monto_origen = _q2(monto_usd * tasa_bcv) if inst.moneda == MonedaInstrumento.BS.value else _q2(monto_usd)
@@ -1218,13 +1219,14 @@ def registrar_pago_rapido_nomina(
     if emp is None:
         raise HTTPException(status_code=404, detail="Colaborador no encontrado o inactivo.")
 
+    from app.servicios.tesoreria_guard import exigir_instrumento_liquido
+
     inst = (
         bd.query(InstrumentoFinanciero)
         .filter(InstrumentoFinanciero.id == datos.instrumento_id)
         .first()
     )
-    if inst is None:
-        raise HTTPException(status_code=404, detail="Instrumento bancario no encontrado.")
+    exigir_instrumento_liquido(inst, "pago rápido de nómina o préstamo al personal")
 
     if datos.monto_usd is not None:
         monto_bruto = _q2(datos.monto_usd)

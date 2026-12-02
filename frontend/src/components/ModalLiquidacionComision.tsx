@@ -72,7 +72,7 @@ export default function ModalLiquidacionComision({
 
   useEffect(() => {
     setCargandoInst(true);
-    solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos")
+    solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true")
       .then((lista) => {
         const filtrados = lista.filter((inst) => {
           const nom = inst.nombre.toLowerCase();

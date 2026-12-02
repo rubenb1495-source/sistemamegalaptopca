@@ -130,7 +130,7 @@ export default function PaginaFinanzasCashea() {
         ),
         solicitarApi<Sucursal[]>("/api/sucursales"),
         esAdmin
-          ? solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos")
+          ? solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true")
           : Promise.resolve([] as InstrumentoFinanciero[]),
       ]);
       setDatos(respCashea);

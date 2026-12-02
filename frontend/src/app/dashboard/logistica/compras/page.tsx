@@ -150,7 +150,7 @@ export default function PaginaComprasIngresos() {
         solicitarApi<Sucursal[]>("/api/sucursales"),
         solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=200"),
         solicitarApi<{ id: number; nombre: string; moneda: string; activo?: boolean }[]>(
-          "/api/finanzas/instrumentos"
+          "/api/finanzas/instrumentos?solo_liquidos=true"
         ).catch(() => []),
       ]);
       setIngresos(respIng);

@@ -281,11 +281,13 @@ def calcular_snapshot_cierre_diario(
     if sucursal_id is not None:
         pagos_dia = [p for p in pagos_dia if p.venta is not None and p.venta.sucursal_id == sucursal_id]
 
+    from app.servicios.tesoreria_guard import es_instrumento_liquido
+
     recibido_map: dict[int, dict[str, Any]] = {}
     total_recibido_usd = Decimal("0")
     for p in pagos_dia:
         inst = p.instrumento
-        if inst is None:
+        if inst is None or not es_instrumento_liquido(inst):
             continue
         if inst.id not in recibido_map:
             recibido_map[inst.id] = {
@@ -957,10 +959,14 @@ def recibir_caja_administracion(
     if datos.instrumento_origen_id == datos.instrumento_destino_id:
         raise HTTPException(status_code=400, detail="La caja origen y la caja destino deben ser distintas.")
 
+    from app.servicios.tesoreria_guard import exigir_instrumento_liquido
+
     origen = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == datos.instrumento_origen_id).first()
     destino = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == datos.instrumento_destino_id).first()
     if origen is None or destino is None:
         raise HTTPException(status_code=404, detail="Instrumento de caja origen o destino no encontrado.")
+    exigir_instrumento_liquido(origen, "traslado de caja (origen)")
+    exigir_instrumento_liquido(destino, "traslado de caja (destino)")
     if origen.moneda != destino.moneda:
         raise HTTPException(status_code=400, detail="Ambos instrumentos deben estar en la misma moneda para recibir caja.")
 

@@ -22,7 +22,7 @@ export default function PaginaConciliacion() {
   const [exito, setExito] = useState<string | null>(null);
 
   useEffect(() => {
-    void solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos")
+    void solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true")
       .then((lista) => {
         setInstrumentos(lista);
         if (lista[0]) setInstrumentoId(String(lista[0].id));

@@ -63,15 +63,20 @@ enrutador_comisiones = APIRouter(prefix="/api/comisiones", tags=["Reporte de Com
 
 @enrutador.get("/instrumentos")
 def listar_instrumentos(
+    solo_liquidos: bool = Query(default=False),
     usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
+    from app.servicios.tesoreria_guard import es_instrumento_liquido
+
     filas = (
         bd.query(InstrumentoFinanciero)
         .filter(InstrumentoFinanciero.activo.is_(True))
         .order_by(InstrumentoFinanciero.id.asc())
         .all()
     )
+    if solo_liquidos:
+        filas = [i for i in filas if es_instrumento_liquido(i)]
     incluir_saldos = es_administrador(usuario_actual.rol) or usuario_actual.rol == RolUsuario.DIRECTOR.value
     neto_por_inst: dict[int, Decimal] = {}
     if incluir_saldos:
@@ -93,6 +98,8 @@ def listar_instrumentos(
             "sucursal_id": i.sucursal_id,
             "requiere_verificacion": i.requiere_verificacion,
             "liquida_en_bs": i.liquida_en_bs,
+            "es_liquido": es_instrumento_liquido(i),
+            "activo_tesoreria": es_instrumento_liquido(i),
             **(
                 {
                     "saldo_inicial": redondear_usd(i.saldo_inicial or Decimal("0")),
@@ -1452,11 +1459,9 @@ def crear_liquidacion_comisiones(
             )
             .first()
         )
-        if instrumento is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="El instrumento financiero seleccionado no existe o está inactivo.",
-            )
+        from app.servicios.tesoreria_guard import exigir_instrumento_liquido
+
+        exigir_instrumento_liquido(instrumento, "liquidación de comisiones")
     else:
         # Compatibilidad si se envía solo metodo_pago (ej. PAGO_MOVIL / ZELLE / EFECTIVO_USD)
         metodo_up = (datos.metodo_pago or "").strip().upper()

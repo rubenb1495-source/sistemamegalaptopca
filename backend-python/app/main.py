@@ -24,6 +24,26 @@ from app.semilla_finanzas import ejecutar_semilla_finanzas
 def asegurar_columnas_compatibles() -> None:
     """Agrega columnas nuevas de forma idempotente en PostgreSQL y SQLite sin perder datos."""
     inspector = inspect(motor)
+    if inspector.has_table("instrumentos_financieros"):
+        cols_inst = {col["name"] for col in inspector.get_columns("instrumentos_financieros")}
+        for col_n, ddl_n in [
+            ("es_liquido", "BOOLEAN NOT NULL DEFAULT TRUE"),
+            ("activo_tesoreria", "BOOLEAN NOT NULL DEFAULT TRUE"),
+        ]:
+            if col_n not in cols_inst:
+                with motor.begin() as conexion:
+                    conexion.execute(text(f"ALTER TABLE instrumentos_financieros ADD COLUMN {col_n} {ddl_n}"))
+        with motor.begin() as conexion:
+            conexion.execute(
+                text(
+                    "UPDATE instrumentos_financieros "
+                    "SET es_liquido = FALSE, activo_tesoreria = FALSE "
+                    "WHERE LOWER(nombre) LIKE '%cashea%' "
+                    "OR LOWER(nombre) LIKE '%cuenta por cobrar%' "
+                    "OR LOWER(nombre) LIKE '%parte de pago%' "
+                    "OR LOWER(COALESCE(tipo_instrumento, '')) IN ('cashea', 'cxc', 'credito')"
+                )
+            )
     if inspector.has_table("ventas_detalle"):
         columnas = {col["name"] for col in inspector.get_columns("ventas_detalle")}
         if "descripcion_servicio" not in columnas:

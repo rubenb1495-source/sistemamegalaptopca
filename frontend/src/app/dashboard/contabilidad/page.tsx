@@ -177,7 +177,7 @@ export default function PaginaContabilidad() {
         solicitarApi<PrestamoItem[]>("/api/contabilidad/prestamos"),
         solicitarApi<PlanCuentaItem[]>("/api/contabilidad/plan-cuentas"),
         solicitarApi<AsientoItem[]>("/api/contabilidad/asientos"),
-        solicitarApi<InstrumentoSimple[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoSimple[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
       ]);
       setBalance(rBal);
       setPnl(rPnl);

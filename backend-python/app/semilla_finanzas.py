@@ -294,6 +294,11 @@ def ejecutar_semilla_finanzas(bd: Session) -> None:
             .filter(InstrumentoFinanciero.nombre == nombre)
             .first()
         )
+        es_no_liquido = any(
+            k in f"{nombre} {tipo_inst} {cuenta_contable}".lower()
+            for k in ("cashea", "cuenta por cobrar", "cxc", "parte de pago")
+        )
+        es_liq_val = not es_no_liquido
         if existente is None:
             bd.add(
                 InstrumentoFinanciero(
@@ -305,6 +310,8 @@ def ejecutar_semilla_finanzas(bd: Session) -> None:
                     sucursal_id=sucursal_id,
                     requiere_verificacion=req_verif,
                     liquida_en_bs=liq_bs,
+                    es_liquido=es_liq_val,
+                    activo_tesoreria=es_liq_val,
                     saldo_inicial=Decimal("0"),
                     activo=True,
                 )
@@ -317,6 +324,8 @@ def ejecutar_semilla_finanzas(bd: Session) -> None:
             existente.sucursal_id = sucursal_id
             existente.requiere_verificacion = req_verif
             existente.liquida_en_bs = liq_bs
+            existente.es_liquido = es_liq_val
+            existente.activo_tesoreria = es_liq_val
             existente.activo = True
 
     # Desactivar lógicamente cualquier instrumento fuera de los 17 oficiales (nunca DELETE)
