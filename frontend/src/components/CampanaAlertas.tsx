@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Bell, Boxes, CalendarClock, ExternalLink, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Bell, Boxes, CalendarClock, ExternalLink, ShieldAlert, Wrench } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { esRolAdministrativo, formatearUsd, solicitarApi } from "@/servicios/api";
 
@@ -41,6 +41,16 @@ export interface AlertaCxpItem {
   urgencia: "VENCIDA" | "VENCE_HOY" | "PROXIMA";
 }
 
+export interface AlertaRepuestoRecibidoItem {
+  id: number;
+  codigo: string;
+  serial_equipo: string;
+  marca_modelo: string;
+  repuesto_solicitado: string;
+  prioridad: string;
+  mensaje: string;
+}
+
 export interface ResumenAlertas {
   fecha_evaluacion: string;
   configuracion: {
@@ -48,10 +58,12 @@ export interface ResumenAlertas {
     dias_alerta_cxp: number;
     actualizado_por: string;
   };
+  alertas_repuestos_recibidos?: AlertaRepuestoRecibidoItem[];
   contadores: {
     total_criticas: number;
     total_preventivas: number;
     total_alertas: number;
+    total_repuestos_recibidos?: number;
     agotados: number;
     stock_bajo: number;
     cxp_criticas: number;
@@ -100,7 +112,9 @@ export default function CampanaAlertas() {
 
   const totalCriticas = resumen?.contadores.total_criticas ?? 0;
   const totalPreventivas = resumen?.contadores.total_preventivas ?? 0;
-  const totalAlertas = resumen?.contadores.total_alertas ?? 0;
+  const totalRepuestosRecibidos = resumen?.contadores.total_repuestos_recibidos ?? 0;
+  const totalAlertas =
+    (resumen?.contadores.total_alertas ?? 0) + totalRepuestosRecibidos;
 
   return (
     <div ref={contenedorRef} className="relative">
@@ -153,6 +167,24 @@ export default function CampanaAlertas() {
               </p>
             ) : (
               <>
+                {(resumen.alertas_repuestos_recibidos || []).slice(0, 4).map((rep) => (
+                  <Link
+                    key={`rep-${rep.id}`}
+                    href="/dashboard/logistica/compras"
+                    onClick={() => setAbierto(false)}
+                    className="flex items-start gap-2.5 bg-emerald-50/70 px-4 py-2.5 hover:bg-emerald-100/70"
+                  >
+                    <Wrench className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+                    <div className="min-w-0 flex-1 text-xs">
+                      <p className="font-bold text-emerald-900 truncate">
+                        Repuesto Recibido · {rep.serial_equipo}
+                      </p>
+                      <p className="text-[11px] text-emerald-800">
+                        {rep.repuesto_solicitado} ({rep.codigo}) listo en almacén
+                      </p>
+                    </div>
+                  </Link>
+                ))}
                 {(resumen.seguridad || []).map((seg) => (
                   <div
                     key={`seg-${seg.usuario_id}`}

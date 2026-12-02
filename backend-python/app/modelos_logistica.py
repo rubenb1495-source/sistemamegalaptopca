@@ -61,6 +61,7 @@ class EstadoEquipo(str, Enum):
     DEFECTUOSO = "DEFECTUOSO"
     RESERVADO = "RESERVADO"
     EN_GARANTIA = "EN_GARANTIA"
+    POR_INCIDENCIA = "POR_INCIDENCIA"
     HOSPITAL = "HOSPITAL"
     CEMENTERIO = "CEMENTERIO"
     VENDIDO = "VENDIDO"
@@ -224,6 +225,14 @@ class Equipo(Base):
     costo_final_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     grado_estetico: Mapped[str] = mapped_column(String(30), default="", nullable=False)
     proceso_inicial: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    windows_os: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    licencia_bios: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    gpu_video: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    ram_detectada: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    disco_detectado: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    bateria_salud_real: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    mac_address: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    observaciones_tecnico: Mapped[str] = mapped_column(Text, default="", nullable=False)
     precio_promo_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     es_consignacion: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     consignante_nombre: Mapped[str] = mapped_column(String(160), default="", nullable=False)

@@ -251,6 +251,17 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
         y,
         f"Asesor: {asesor_nombre}" + (f" · Técnico: {tecnico_nombre}" if tecnico_nombre else ""),
     )
+    if getattr(venta, "es_cashea", False):
+        orden_cashea_txt = ""
+        for p_item in getattr(venta, "pagos", None) or []:
+            inst_n = (p_item.instrumento.nombre if getattr(p_item, "instrumento", None) else "").lower()
+            if "cashea" in inst_n and getattr(p_item, "referencia", ""):
+                orden_cashea_txt = p_item.referencia.strip()
+                break
+        if orden_cashea_txt:
+            y -= 12.0
+            pdf.setFont("Helvetica-Bold", 8.2)
+            pdf.drawString(0.50 * inch, y, f"N° Orden Cashea: {orden_cashea_txt}")
 
     # Tabla de artículos con encabezado claro (#F3F4F6) + acento inferior #003566
     y -= 19

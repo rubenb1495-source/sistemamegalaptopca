@@ -15,6 +15,7 @@ import {
   Loader2,
   Receipt,
   ShieldCheck,
+  Smartphone,
   Users,
   Wallet,
 } from "lucide-react";
@@ -22,6 +23,9 @@ import ModalCargaMasiva, {
   descargarPlantillaLogistica,
   type TipoCargaMasiva,
 } from "@/components/ModalCargaMasiva";
+import ModalResumenEjecutivoPL from "@/components/ModalResumenEjecutivoPL";
+import PanelNominaPagoRapido from "@/components/PanelNominaPagoRapido";
+import PanelVueltosBs from "@/components/PanelVueltosBs";
 import TarjetaRespaldoBD from "@/components/TarjetaRespaldoBD";
 import { usarSesion } from "@/contexto/SesionContexto";
 import {
@@ -35,6 +39,7 @@ import {
 
 type TabAdmin =
   | "pnl"
+  | "vueltos"
   | "fiscal"
   | "gastos"
   | "nomina"
@@ -188,6 +193,18 @@ export default function PaginaAdministracionFinanzas() {
   const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
 
   const [tab, setTab] = useState<TabAdmin>("pnl");
+  const [modalResumenPlAbierto, setModalResumenPlAbierto] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const t = new URLSearchParams(window.location.search).get("tab") as TabAdmin | null;
+    if (
+      t &&
+      ["pnl", "vueltos", "fiscal", "gastos", "nomina", "conciliacion", "activos", "auditoria"].includes(t)
+    ) {
+      setTab(t);
+    }
+  }, []);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
@@ -234,7 +251,7 @@ export default function PaginaAdministracionFinanzas() {
         solicitarApi<ActivoItem[]>("/api/admin/activos"),
         solicitarApi<ContratoItem[]>("/api/admin/contratos"),
         solicitarApi<AuditItem[]>("/api/admin/auditoria"),
-        solicitarApi<InstrumentoSimple[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoSimple[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
       ]);
       setPnl(rPnl);
       setLibros(rLib);
@@ -331,6 +348,7 @@ export default function PaginaAdministracionFinanzas() {
 
   const tabs: { id: TabAdmin; label: string; icono: React.ReactNode }[] = [
     { id: "pnl", label: "Resumen Gerencial (P&L)", icono: <BarChart3 className="h-4 w-4" /> },
+    { id: "vueltos", label: "Vueltos en Bs (Pago Móvil)", icono: <Smartphone className="h-4 w-4" /> },
     { id: "fiscal", label: "Fiscal y Tributario", icono: <Landmark className="h-4 w-4" /> },
     { id: "gastos", label: "Gastos, Servicios y CxP", icono: <Receipt className="h-4 w-4" /> },
     { id: "nomina", label: "Nómina y Parafiscales", icono: <Users className="h-4 w-4" /> },
@@ -401,6 +419,9 @@ export default function PaginaAdministracionFinanzas() {
         </div>
       ) : (
         <>
+          {/* TAB VUELTOS EN BS (PAGO MÓVIL) */}
+          {tab === "vueltos" && <PanelVueltosBs esAdmin={esAdmin} />}
+
           {/* TAB 1: P&L */}
           {tab === "pnl" && pnl && (
             <div className="space-y-4">
@@ -409,7 +430,15 @@ export default function PaginaAdministracionFinanzas() {
                   Periodo: <strong>{pnl.periodo.fecha_inicio}</strong> al{" "}
                   <strong>{pnl.periodo.fecha_fin}</strong>
                 </p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalResumenPlAbierto(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <BarChart3 className="h-4 w-4" />
+                    Resumen WhatsApp
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -732,6 +761,12 @@ export default function PaginaAdministracionFinanzas() {
           {/* TAB 4: NÓMINA Y PARAFISCALES */}
           {tab === "nomina" && (
             <div className="space-y-4">
+              <PanelNominaPagoRapido
+                instrumentos={instrumentos}
+                esAdmin={esAdmin}
+                onPagoRegistrado={cargarTodo}
+              />
+
               {esAdmin && (
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -1015,6 +1050,10 @@ export default function PaginaAdministracionFinanzas() {
           }}
         />
       )}
+      <ModalResumenEjecutivoPL
+        abierto={modalResumenPlAbierto}
+        onCerrar={() => setModalResumenPlAbierto(false)}
+      />
     </div>
   );
 }

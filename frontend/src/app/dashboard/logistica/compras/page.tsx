@@ -12,17 +12,24 @@ import {
   Plus,
   ShoppingBag,
   Trash2,
+  Wrench,
 } from "lucide-react";
 import ModalCargaMasiva, {
   descargarPlantillaLogistica,
   type TipoCargaMasiva,
 } from "@/components/ModalCargaMasiva";
 import PanelImportacionInternacional from "@/components/PanelImportacionInternacional";
+import PanelRequisicionesRepuestos from "@/components/PanelRequisicionesRepuestos";
+import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
 import { generarSkuLocalDesdeDescripcion } from "@/utils/sku";
 import type { ArticuloCatalogo, CatalogoPaginado, Sucursal } from "@/tipos/dominio";
 
-type TipoIngresoTab = "COMPRA_NACIONAL" | "COMPRA_INTERNACIONAL" | "CONSIGNACION";
+type TipoIngresoTab =
+  | "COMPRA_NACIONAL"
+  | "COMPRA_INTERNACIONAL"
+  | "CONSIGNACION"
+  | "REQUISICIONES";
 
 interface IngresoResumen {
   id: number;
@@ -76,10 +83,20 @@ const ETIQUETAS_TAB: Record<
     badge: "Consignación",
     labelProveedor: "Nombre del Consignante *",
   },
+  REQUISICIONES: {
+    titulo: "Requisiciones de Repuestos",
+    subtitulo:
+      "Repuestos faltantes detectados en taller casados por Serial, con vista agrupada para compras.",
+    badge: "Requisiciones",
+    labelProveedor: "",
+  },
 };
 
 export default function PaginaComprasIngresos() {
-  const [tab, setTab] = useState<TipoIngresoTab>("COMPRA_NACIONAL");
+  const { usuario } = usarSesion();
+  const [tab, setTab] = useState<TipoIngresoTab>(
+    usuario?.rol === "TECNICO" ? "REQUISICIONES" : "COMPRA_NACIONAL"
+  );
   const [ingresos, setIngresos] = useState<IngresoResumen[]>([]);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [catalogo, setCatalogo] = useState<ArticuloCatalogo[]>([]);
@@ -99,6 +116,12 @@ export default function PaginaComprasIngresos() {
   const [costoFleteUsd, setCostoFleteUsd] = useState("0");
   const [costoAduanaUsd, setCostoAduanaUsd] = useState("0");
   const [trackingGuia, setTrackingGuia] = useState("");
+  const [compraRecibida, setCompraRecibida] = useState(true);
+  const [instrumentos, setInstrumentos] = useState<{ id: number; nombre: string; moneda: string; activo?: boolean }[]>([]);
+  const [pagosCompra, setPagosCompra] = useState<
+    { tipo: "CONTADO" | "CREDITO" | "PRESTAMO"; monto_usd: string; instrumento_id: string; referencia: string; descripcion: string }[]
+  >([]);
+  const [recibiendoId, setRecibiendoId] = useState<number | null>(null);
   const [items, setItems] = useState<FilaItemIngreso[]>([
     {
       sku: "",
@@ -115,17 +138,25 @@ export default function PaginaComprasIngresos() {
   const [guardando, setGuardando] = useState(false);
 
   const cargarDatos = useCallback(async () => {
+    if (tab === "REQUISICIONES") {
+      setCargando(false);
+      return;
+    }
     setCargando(true);
     setError(null);
     try {
-      const [respIng, respSuc, respCat] = await Promise.all([
+      const [respIng, respSuc, respCat, respInst] = await Promise.all([
         solicitarApi<IngresoResumen[]>(`/api/logistica/ingresos?tipo_ingreso=${tab}`),
         solicitarApi<Sucursal[]>("/api/sucursales"),
         solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=200"),
+        solicitarApi<{ id: number; nombre: string; moneda: string; activo?: boolean }[]>(
+          "/api/finanzas/instrumentos?solo_liquidos=true"
+        ).catch(() => []),
       ]);
       setIngresos(respIng);
       setSucursales(respSuc);
       setCatalogo(respCat.elementos);
+      setInstrumentos(respInst.filter((i) => i.activo !== false));
       if (!almacenDestinoId && respSuc.length > 0) {
         setAlmacenDestinoId(String(respSuc[0].id));
       }
@@ -277,12 +308,25 @@ export default function PaginaComprasIngresos() {
             costo_aduana_otros_usd:
               tab === "COMPRA_INTERNACIONAL" ? parseNumero(costoAduanaUsd) : 0,
             tracking_guia: tab === "COMPRA_INTERNACIONAL" ? trackingGuia.trim() : "",
+            recibida: compraRecibida,
+            pagos_compra: pagosCompra
+              .filter((p) => Number(p.monto_usd) > 0)
+              .map((p) => ({
+                tipo: p.tipo,
+                monto_usd: Number(p.monto_usd),
+                instrumento_id:
+                  p.tipo === "CONTADO" && p.instrumento_id ? Number(p.instrumento_id) : null,
+                referencia: p.referencia.trim(),
+                descripcion: p.descripcion.trim(),
+              })),
             items: itemsLimpios,
           }),
         }
       );
       setExito(
-        `Ingreso ${resp.codigo} registrado correctamente (${resp.total_unidades} unidades).`
+        compraRecibida
+          ? `Ingreso ${resp.codigo} registrado correctamente (${resp.total_unidades} unidades).`
+          : `Compra ${resp.codigo} registrada en Inventario en Tránsito (${resp.total_unidades} unidades).`
       );
       setProveedorNombre("");
       setReferenciaFactura("");
@@ -290,6 +334,8 @@ export default function PaginaComprasIngresos() {
       setCostoFleteUsd("0");
       setCostoAduanaUsd("0");
       setTrackingGuia("");
+      setCompraRecibida(true);
+      setPagosCompra([]);
       setItems([
         {
           sku: "",
@@ -326,32 +372,34 @@ export default function PaginaComprasIngresos() {
           </h1>
           <p className="text-sm text-slate-600">{infoTab.subtitulo}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void descargarPlantillaLogistica(tab as TipoCargaMasiva)}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Download className="h-4 w-4 text-[#003566]" />
-            Descargar Plantilla (.xlsx)
-          </button>
-          <button
-            type="button"
-            onClick={() => setModalMasivoAbierto(true)}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#003566]/30 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-[#003566] hover:bg-sky-100"
-          >
-            <FileSpreadsheet className="h-4 w-4" />
-            Carga Masiva
-          </button>
-          <button
-            type="button"
-            onClick={() => setMostrarForm((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#003566] px-4 py-2 text-xs font-semibold text-white hover:bg-[#001D3D]"
-          >
-            <Plus className="h-4 w-4" />
-            {mostrarForm ? "Ocultar Formulario" : `Nuevo ${infoTab.badge}`}
-          </button>
-        </div>
+        {tab !== "REQUISICIONES" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void descargarPlantillaLogistica(tab as TipoCargaMasiva)}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-4 w-4 text-[#003566]" />
+              Descargar Plantilla (.xlsx)
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalMasivoAbierto(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-[#003566]/30 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-[#003566] hover:bg-sky-100"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Carga Masiva
+            </button>
+            <button
+              type="button"
+              onClick={() => setMostrarForm((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#003566] px-4 py-2 text-xs font-semibold text-white hover:bg-[#001D3D]"
+            >
+              <Plus className="h-4 w-4" />
+              {mostrarForm ? "Ocultar Formulario" : `Nuevo ${infoTab.badge}`}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Pestañas de flujo */}
@@ -372,6 +420,11 @@ export default function PaginaComprasIngresos() {
               id: "CONSIGNACION",
               label: "Consignación",
               icono: <Handshake className="h-4 w-4" />,
+            },
+            {
+              id: "REQUISICIONES",
+              label: "Requisiciones de Repuestos",
+              icono: <Wrench className="h-4 w-4" />,
             },
           ] as const
         ).map((t) => (
@@ -408,6 +461,10 @@ export default function PaginaComprasIngresos() {
         </div>
       )}
 
+      {tab === "REQUISICIONES" ? (
+        <PanelRequisicionesRepuestos />
+      ) : (
+        <>
       {/* Formulario de Ingreso Manual */}
       {mostrarForm && (
         <form
@@ -674,6 +731,147 @@ export default function PaginaComprasIngresos() {
             </div>
           </div>
 
+          {/* Estado de recepción + Financiamiento mixto */}
+          {tab !== "CONSIGNACION" && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={compraRecibida}
+                    onChange={(e) => setCompraRecibida(e.target.checked)}
+                  />
+                  <span>
+                    {compraRecibida
+                      ? "Compra ya recibida físicamente (entra al almacén)"
+                      : "Aún no recibida (entra en Inventario en Tránsito)"}
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const suma = pagosCompra.reduce((a, p) => a + Number(p.monto_usd || 0), 0);
+                    const rest = Math.max(0, calculoProrrateo.totalGeneral - suma);
+                    setPagosCompra((prev) => [
+                      ...prev,
+                      {
+                        tipo: "CONTADO",
+                        monto_usd: rest > 0 ? rest.toFixed(2) : "",
+                        instrumento_id: "",
+                        referencia: "",
+                        descripcion: "",
+                      },
+                    ]);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#1F3673]/10 hover:bg-[#1F3673] text-[#1F3673] hover:text-white text-xs font-bold cursor-pointer transition-colors"
+                >
+                  + Agregar método de pago / crédito / préstamo
+                </button>
+              </div>
+
+              {pagosCompra.length > 0 && (
+                <div className="space-y-2">
+                  {pagosCompra.map((pago, idx) => (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-2.5 rounded-lg bg-white border border-slate-200 items-center"
+                    >
+                      <select
+                        value={pago.tipo}
+                        onChange={(e) => {
+                          const copia = [...pagosCompra];
+                          copia[idx] = {
+                            ...copia[idx],
+                            tipo: e.target.value as "CONTADO" | "CREDITO" | "PRESTAMO",
+                            instrumento_id: "",
+                          };
+                          setPagosCompra(copia);
+                        }}
+                        className="sm:col-span-3 px-2 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold bg-white"
+                      >
+                        <option value="CONTADO">Contado (Banco / Caja)</option>
+                        <option value="PRESTAMO">Pagado con Préstamo</option>
+                        <option value="CREDITO">A Crédito (CxP)</option>
+                      </select>
+
+                      {pago.tipo === "CONTADO" ? (
+                        <select
+                          value={pago.instrumento_id}
+                          onChange={(e) => {
+                            const copia = [...pagosCompra];
+                            copia[idx] = { ...copia[idx], instrumento_id: e.target.value };
+                            setPagosCompra(copia);
+                          }}
+                          className="sm:col-span-4 px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                        >
+                          <option value="">Cuenta / Caja general</option>
+                          {instrumentos.map((inst) => (
+                            <option key={inst.id} value={inst.id}>
+                              {inst.nombre} ({inst.moneda})
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          placeholder={
+                            pago.tipo === "PRESTAMO"
+                              ? "Acreedor / Préstamo (ej. Préstamo socio)"
+                              : "Concepto crédito (ej. Aduana / Proveedor)"
+                          }
+                          value={pago.descripcion}
+                          onChange={(e) => {
+                            const copia = [...pagosCompra];
+                            copia[idx] = { ...copia[idx], descripcion: e.target.value };
+                            setPagosCompra(copia);
+                          }}
+                          className="sm:col-span-4 px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                        />
+                      )}
+
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="Monto USD *"
+                        value={pago.monto_usd}
+                        onChange={(e) => {
+                          const copia = [...pagosCompra];
+                          copia[idx] = { ...copia[idx], monto_usd: e.target.value };
+                          setPagosCompra(copia);
+                        }}
+                        className="sm:col-span-2 px-2 py-1.5 rounded-lg border border-slate-300 text-xs font-bold bg-white"
+                      />
+
+                      <input
+                        type="text"
+                        placeholder="Referencia"
+                        value={pago.referencia}
+                        onChange={(e) => {
+                          const copia = [...pagosCompra];
+                          copia[idx] = { ...copia[idx], referencia: e.target.value };
+                          setPagosCompra(copia);
+                        }}
+                        className="sm:col-span-2 px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPagosCompra((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="sm:col-span-1 inline-flex items-center justify-center p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-4">
             <div className="text-sm text-slate-700">
               Total del Ingreso:{" "}
@@ -734,12 +932,19 @@ export default function PaginaComprasIngresos() {
                 {ingresos.map((ing) => (
                   <tr key={ing.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3 font-mono text-xs font-bold text-[#003566]">
-                      {ing.codigo}
-                      {ing.tipo_ingreso === "CONSIGNACION" && (
-                        <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                          Consignación
-                        </span>
-                      )}
+                      <div>{ing.codigo}</div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {ing.estado === "EN_TRANSITO" && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                            EN TRÁNSITO
+                          </span>
+                        )}
+                        {ing.tipo_ingreso === "CONSIGNACION" && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                            Consignación
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-slate-800">
                       <div className="font-medium">{ing.proveedor_nombre || "—"}</div>
@@ -763,7 +968,36 @@ export default function PaginaComprasIngresos() {
                       {formatearUsd(ing.total_compra_usd)}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">
-                      {ing.registrado_por || "—"}
+                      <div>{ing.registrado_por || "—"}</div>
+                      {ing.estado === "EN_TRANSITO" && (
+                        <button
+                          type="button"
+                          disabled={recibiendoId === ing.id}
+                          onClick={async () => {
+                            setRecibiendoId(ing.id);
+                            setError(null);
+                            try {
+                              await solicitarApi(`/api/logistica/ingresos/${ing.id}/recibir`, {
+                                method: "POST",
+                              });
+                              setExito(`Compra ${ing.codigo} marcada como RECIBIDA en almacén.`);
+                              void cargarDatos();
+                            } catch (err) {
+                              setError(
+                                err instanceof ErrorApi
+                                  ? err.message
+                                  : "No se pudo confirmar recepción."
+                              );
+                            } finally {
+                              setRecibiendoId(null);
+                            }
+                          }}
+                          className="mt-1 inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          <CheckCircle2 className="h-3 w-3" />
+                          {recibiendoId === ing.id ? "Recibiendo..." : "Marcar Recibida"}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -788,6 +1022,8 @@ export default function PaginaComprasIngresos() {
           void cargarDatos();
         }}
       />
+        </>
+      )}
     </div>
   );
 }

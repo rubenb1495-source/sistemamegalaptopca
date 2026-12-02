@@ -80,9 +80,13 @@ def obtener_resumen_direccion(
             Decimal(p.monto_moneda_origen or 0) * signo
         )
 
+    from app.servicios.tesoreria_guard import es_instrumento_liquido
+
     cuentas_lista: list[dict[str, Any]] = []
     total_disponible_usd = Decimal("0")
     for inst in instrumentos:
+        if not es_instrumento_liquido(inst):
+            continue
         saldo_nativo = Decimal(inst.saldo_inicial or 0) + neto_inst.get(inst.id, Decimal("0"))
         if inst.moneda == MonedaInstrumento.BS.value:
             saldo_usd = (saldo_nativo / tasa_bcv) if tasa_bcv > 0 else Decimal("0")

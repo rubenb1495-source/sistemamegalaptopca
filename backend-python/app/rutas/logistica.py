@@ -1637,3 +1637,50 @@ def revisar_ajuste_inventario(
         "estado": ajuste.estado,
         "revisado_por": usuario_actual.nombre,
     }
+
+
+from pydantic import BaseModel as _PydanticBaseModel, Field as _PydanticField
+
+
+class EstadoMasivoEquiposEntrada(_PydanticBaseModel):
+    equipo_ids: list[int] = _PydanticField(min_length=1)
+    nuevo_estado: str = _PydanticField(min_length=2, max_length=40)
+    nota: str = _PydanticField(default="", max_length=300)
+
+
+@enrutador.post("/equipos/estado-masivo")
+@enrutador.patch("/equipos/estado-masivo")
+def cambiar_estado_masivo_equipos(
+    datos: EstadoMasivoEquiposEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_LOGISTICA)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Cambia el estado de múltiples equipos seleccionados en lote (excepto equipos ya VENDIDO)."""
+    estados_validos = {e.value for e in EstadoEquipo} - {EstadoEquipo.VENDIDO.value}
+    est_norm = datos.nuevo_estado.strip().upper()
+    if est_norm == "DISPONIBLE":
+        est_norm = EstadoEquipo.LISTO.value
+    if est_norm not in estados_validos:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Estado destino inválido '{est_norm}'. Permitidos: {', '.join(sorted(estados_validos))}.",
+        )
+
+    equipos = bd.query(Equipo).filter(Equipo.id.in_(datos.equipo_ids)).all()
+    actualizados = 0
+    omitidos: list[str] = []
+    for eq in equipos:
+        if eq.estado == EstadoEquipo.VENDIDO.value:
+            omitidos.append(eq.serial)
+            continue
+        eq.estado = est_norm
+        if datos.nota.strip():
+            eq.nota = f"{eq.nota} | {datos.nota.strip()}".strip(" |")
+        actualizados += 1
+
+    bd.commit()
+    return {
+        "actualizados": actualizados,
+        "omitidos_vendidos": omitidos,
+        "nuevo_estado": est_norm,
+    }

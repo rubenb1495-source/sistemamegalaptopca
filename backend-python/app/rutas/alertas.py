@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
 from app.esquemas import normalizar_sku
-from app.modelos import CatalogoArticulo, EstadoSucursal, Sucursal, TipoArticulo, Usuario
+from app.modelos import CatalogoArticulo, EstadoSucursal, RolUsuario, Sucursal, TipoArticulo, Usuario
 from app.modelos_finanzas import ConfiguracionAlertas, CuentaPorPagar
 from app.modelos_logistica import (
     Compra,
@@ -24,7 +24,7 @@ from app.modelos_logistica import (
     TrasladoDetalle,
 )
 from app.rutas.tasas import obtener_fecha_hoy
-from app.seguridad import requerir_admin, requerir_direccion_lectura
+from app.seguridad import requerir_admin, requerir_direccion_lectura, requerir_roles
 
 
 enrutador = APIRouter(prefix="/api/alertas", tags=["Alertas Inteligentes"])
@@ -67,12 +67,71 @@ class CuentaPorPagarCrearEntrada(BaseModel):
 @enrutador.get("/resumen")
 def obtener_resumen_alertas(
     sucursal_id: int | None = Query(default=None),
-    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    usuario_actual: Usuario = Depends(
+        requerir_roles(
+            RolUsuario.DIRECCION,
+            RolUsuario.ADMINISTRACION,
+            RolUsuario.DIRECTOR,
+            RolUsuario.LOGISTICA,
+            RolUsuario.TECNICO,
+        )
+    ),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
-    """Resumen de Alertas Inteligentes (Stock Bajo/Agotado + CxP Vencidas/Próximas). Solo ADMIN y DIRECTOR."""
+    """Resumen de Alertas Inteligentes (Stock, CxP, Seguridad y Repuestos Recibidos para Taller)."""
     cfg = _obtener_o_crear_config(bd)
     hoy = obtener_fecha_hoy()
+    es_solo_tecnico = usuario_actual.rol == RolUsuario.TECNICO.value
+
+    if es_solo_tecnico:
+        from app.modelos_taller import RequisicionRepuesto
+
+        reqs_recibidas = (
+            bd.query(RequisicionRepuesto)
+            .filter(RequisicionRepuesto.estado == "RECIBIDO")
+            .order_by(RequisicionRepuesto.fecha_actualizacion.desc())
+            .limit(30)
+            .all()
+        )
+        alertas_repuestos_recibidos = [
+            {
+                "id": r.id,
+                "codigo": r.codigo,
+                "serial_equipo": r.serial_equipo,
+                "marca_modelo": r.marca_modelo,
+                "repuesto_solicitado": r.repuesto_solicitado,
+                "prioridad": r.prioridad,
+                "mensaje": f"Repuesto '{r.repuesto_solicitado}' disponible en almacén para el Serial {r.serial_equipo}.",
+            }
+            for r in reqs_recibidas
+        ]
+        return {
+            "fecha_evaluacion": hoy.isoformat(),
+            "configuracion": {
+                "stock_minimo_global": cfg.stock_minimo_global,
+                "dias_alerta_cxp": cfg.dias_alerta_cxp,
+                "actualizado_por": cfg.actualizado_por,
+            },
+            "alertas_vueltos": [],
+            "alertas_repuestos_recibidos": alertas_repuestos_recibidos,
+            "contadores": {
+                "total_vueltos_pendientes": 0,
+                "total_vueltos_vencidos": 0,
+                "total_repuestos_recibidos": len(alertas_repuestos_recibidos),
+                "total_criticas": 0,
+                "total_preventivas": 0,
+                "total_alertas": 0,
+                "agotados": 0,
+                "stock_bajo": 0,
+                "cxp_criticas": 0,
+                "cxp_proximas": 0,
+                "seguridad_bloqueos": 0,
+                "monto_total_cxp_alerta_usd": 0.0,
+            },
+            "inventario": [],
+            "cuentas_por_pagar": [],
+            "seguridad": [],
+        }
 
     sucursales_q = bd.query(Sucursal).filter(Sucursal.estado == EstadoSucursal.ACTIVA.value)
     if sucursal_id is not None:
@@ -329,6 +388,55 @@ def obtener_resumen_alertas(
             }
         )
 
+    from app.modelos_finanzas import VueltoPagoMovil
+
+    vueltos_pend = (
+        bd.query(VueltoPagoMovil)
+        .options(joinedload(VueltoPagoMovil.venta), joinedload(VueltoPagoMovil.cliente))
+        .filter(VueltoPagoMovil.estado == "PENDIENTE")
+        .order_by(VueltoPagoMovil.fecha_limite_pago.asc())
+        .limit(30)
+        .all()
+    )
+    alertas_vueltos = [
+        {
+            "id": v.id,
+            "venta_id": v.venta_id,
+            "numero_venta": v.venta.numero_venta if v.venta else f"#{v.venta_id}",
+            "cliente": v.cliente.nombre if v.cliente else "Cliente general",
+            "monto_usd": _r2(Decimal(v.monto_usd or 0)),
+            "monto_bs": _r2(Decimal(v.monto_bs or 0)),
+            "fecha_limite_pago": v.fecha_limite_pago.isoformat(),
+            "vencido": v.fecha_limite_pago < hoy,
+            "telefono_destino": v.telefono_destino or "",
+            "banco_destino": v.banco_destino or "",
+        }
+        for v in vueltos_pend
+    ]
+    vueltos_vencidos = sum(1 for v in alertas_vueltos if v["vencido"])
+
+    from app.modelos_taller import RequisicionRepuesto
+
+    reqs_recibidas = (
+        bd.query(RequisicionRepuesto)
+        .filter(RequisicionRepuesto.estado == "RECIBIDO")
+        .order_by(RequisicionRepuesto.fecha_actualizacion.desc())
+        .limit(30)
+        .all()
+    )
+    alertas_repuestos_recibidos = [
+        {
+            "id": r.id,
+            "codigo": r.codigo,
+            "serial_equipo": r.serial_equipo,
+            "marca_modelo": r.marca_modelo,
+            "repuesto_solicitado": r.repuesto_solicitado,
+            "prioridad": r.prioridad,
+            "mensaje": f"Repuesto '{r.repuesto_solicitado}' disponible en almacén para el Serial {r.serial_equipo}.",
+        }
+        for r in reqs_recibidas
+    ]
+
     return {
         "fecha_evaluacion": hoy.isoformat(),
         "configuracion": {
@@ -336,8 +444,13 @@ def obtener_resumen_alertas(
             "dias_alerta_cxp": cfg.dias_alerta_cxp,
             "actualizado_por": cfg.actualizado_por,
         },
+        "alertas_vueltos": alertas_vueltos,
+        "alertas_repuestos_recibidos": alertas_repuestos_recibidos,
         "contadores": {
-            "total_criticas": criticas_inv + criticas_cxp + len(alertas_seguridad),
+            "total_vueltos_pendientes": len(alertas_vueltos),
+            "total_vueltos_vencidos": vueltos_vencidos,
+            "total_repuestos_recibidos": len(alertas_repuestos_recibidos),
+            "total_criticas": criticas_inv + criticas_cxp + len(alertas_seguridad) + vueltos_vencidos,
             "total_preventivas": preventivas_inv + preventivas_cxp,
             "total_alertas": len(alertas_inventario) + len(alertas_cxp) + len(alertas_seguridad),
             "agotados": criticas_inv,

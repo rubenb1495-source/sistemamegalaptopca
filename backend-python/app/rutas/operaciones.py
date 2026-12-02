@@ -2,13 +2,18 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
+import io
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
+from app.core.brand import MARCA_MEGALAPTOP
 from app.esquemas_operaciones import (
     CotizacionCrearEntrada,
     CotizacionEstadoEntrada,
@@ -718,11 +723,156 @@ def descargar_pdf_devolucion_garantia(
 # =====================================================================
 
 
+ROLES_ASESORA_LISTA = {
+    RolUsuario.ASESORA.value,
+    RolUsuario.LIDER_VENTAS.value,
+    RolUsuario.LIDER.value,
+    RolUsuario.ENCARGADO_TIENDA.value,
+    "LIDER_COMERCIAL",
+}
+
+
+def _telefono_comercial_sucursal(nombre_sucursal: str | None) -> str:
+    """Devuelve únicamente un teléfono comercial de tienda (nunca Administración ni Depósito/Taller)."""
+    nom = (nombre_sucursal or "").strip().lower()
+    if "gran bazar" in nom:
+        return MARCA_MEGALAPTOP["telefono_gran_bazar"]
+    return MARCA_MEGALAPTOP["telefono_free_market"]
+
+
+def _resolver_contacto_lista_precios(
+    bd: Session,
+    usuario_actual: Usuario | None,
+    sucursal_id: int | None,
+    sucursal_nombre: str,
+    asesora_id: int | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Resuelve el teléfono comercial de contacto (Asesora / Líder o asesoras de sede) sin exponer Administración."""
+    asesoras_q = (
+        bd.query(Usuario)
+        .options(joinedload(Usuario.sucursal))
+        .filter(
+            Usuario.activo.is_(True),
+            Usuario.rol.in_(list(ROLES_ASESORA_LISTA)),
+        )
+        .order_by(Usuario.nombre.asc())
+        .all()
+    )
+    asesoras_disponibles = [
+        {
+            "id": a.id,
+            "nombre": a.nombre,
+            "rol": a.rol,
+            "telefono": (a.telefono or "").strip(),
+            "sucursal_id": a.sucursal_id,
+            "sucursal": a.sucursal.nombre if a.sucursal else "",
+        }
+        for a in asesoras_q
+    ]
+
+    def _pack_asesora(u: Usuario) -> dict[str, Any]:
+        suc_nom = u.sucursal.nombre if getattr(u, "sucursal", None) else sucursal_nombre
+        tel = (u.telefono or "").strip() or _telefono_comercial_sucursal(suc_nom)
+        return {
+            "modo": "ASESORA",
+            "asesora_id": u.id,
+            "nombre": u.nombre,
+            "telefono": tel,
+            "texto_pdf": f"Asesora: {u.nombre} · Tel: {tel}",
+            "texto_whatsapp": f"{u.nombre} · {tel}",
+            "contactos": [{"nombre": u.nombre, "telefono": tel, "sucursal": suc_nom}],
+        }
+
+    # 1. Asesora seleccionada explícitamente (?asesora_id=...)
+    if asesora_id is not None:
+        elegida = (
+            bd.query(Usuario)
+            .options(joinedload(Usuario.sucursal))
+            .filter(Usuario.id == asesora_id, Usuario.activo.is_(True))
+            .first()
+        )
+        if elegida is not None:
+            return _pack_asesora(elegida), asesoras_disponibles
+
+    # 2. Usuario autenticado con rol comercial (ASESORA / LIDER_VENTAS / LIDER_COMERCIAL / LIDER)
+    if usuario_actual is not None and usuario_actual.rol in ROLES_ASESORA_LISTA:
+        u_db = (
+            bd.query(Usuario)
+            .options(joinedload(Usuario.sucursal))
+            .filter(Usuario.id == usuario_actual.id)
+            .first()
+        ) or usuario_actual
+        return _pack_asesora(u_db), asesoras_disponibles
+
+    # 3. DIRECCION / ADMINISTRACION sin asesora_id -> asesoras de la sucursal filtrada (o tiendas comerciales)
+    asesoras_filtradas = [
+        a
+        for a in asesoras_disponibles
+        if a["telefono"] and (sucursal_id is None or a["sucursal_id"] == sucursal_id)
+    ]
+    if asesoras_filtradas:
+        resumen = " · ".join(f"{a['nombre']}: {a['telefono']}" for a in asesoras_filtradas[:4])
+        return (
+            {
+                "modo": "SEDE_ASESORAS",
+                "asesora_id": None,
+                "nombre": sucursal_nombre,
+                "telefono": asesoras_filtradas[0]["telefono"],
+                "texto_pdf": resumen,
+                "texto_whatsapp": resumen,
+                "contactos": [
+                    {"nombre": a["nombre"], "telefono": a["telefono"], "sucursal": a["sucursal"]}
+                    for a in asesoras_filtradas
+                ],
+            },
+            asesoras_disponibles,
+        )
+
+    # Respaldo solo con teléfonos comerciales de tienda (nunca Administración ni Depósito/Taller)
+    if sucursal_id is not None:
+        tel_sede = _telefono_comercial_sucursal(sucursal_nombre)
+        txt = f"{sucursal_nombre}: {tel_sede}"
+        return (
+            {
+                "modo": "SEDE",
+                "asesora_id": None,
+                "nombre": sucursal_nombre,
+                "telefono": tel_sede,
+                "texto_pdf": txt,
+                "texto_whatsapp": txt,
+                "contactos": [{"nombre": sucursal_nombre, "telefono": tel_sede, "sucursal": sucursal_nombre}],
+            },
+            asesoras_disponibles,
+        )
+
+    txt_tiendas = (
+        f"Free Market: {MARCA_MEGALAPTOP['telefono_free_market']} · "
+        f"Gran Bazar: {MARCA_MEGALAPTOP['telefono_gran_bazar']}"
+    )
+    return (
+        {
+            "modo": "SEDE",
+            "asesora_id": None,
+            "nombre": "Tiendas MegaLaptop",
+            "telefono": MARCA_MEGALAPTOP["telefono_free_market"],
+            "texto_pdf": txt_tiendas,
+            "texto_whatsapp": txt_tiendas,
+            "contactos": [
+                {"nombre": "MegaLaptop Free Market", "telefono": MARCA_MEGALAPTOP["telefono_free_market"], "sucursal": "MegaLaptop Free Market"},
+                {"nombre": "MegaLaptop Gran Bazar", "telefono": MARCA_MEGALAPTOP["telefono_gran_bazar"], "sucursal": "MegaLaptop Gran Bazar"},
+            ],
+        },
+        asesoras_disponibles,
+    )
+
+
 def _construir_lista_precios(
     bd: Session,
     sucursal_id: int | None = None,
     categoria: str | None = None,
     tipo_precio: str = "PROMO",
+    usuario_actual: Usuario | None = None,
+    asesora_id: int | None = None,
 ) -> dict[str, Any]:
     hoy = obtener_fecha_hoy()
     tasa_bcv, _, recargo_pct = _obtener_tasa_actual(bd, hoy)
@@ -793,12 +943,26 @@ def _construir_lista_precios(
         agrupado[clave]["disponibles"] += 1
 
     items = sorted(agrupado.values(), key=lambda x: (x["categoria"], x["modelo"], x["caracteristicas"]))
+    contacto_asesora, asesoras_disponibles = _resolver_contacto_lista_precios(
+        bd=bd,
+        usuario_actual=usuario_actual,
+        sucursal_id=sucursal_id,
+        sucursal_nombre=sucursal_nombre,
+        asesora_id=asesora_id,
+    )
     respuesta: dict[str, Any] = {
         "fecha_emision": hoy.isoformat(),
         "sucursal": sucursal_nombre,
         "tipo_precio": modo,
         "total_modelos": len(items),
         "total_unidades": sum(i["disponibles"] for i in items),
+        "condiciones_comerciales": {
+            "condicion": "Equipos Refurbished (usados certificados) en excelente estado.",
+            "garantia": "6 meses de garantía.",
+            "bateria": "Batería con aval mínimo de duración de 2 horas.",
+        },
+        "contacto_asesora": contacto_asesora,
+        "asesoras_disponibles": asesoras_disponibles,
         "items": items,
     }
     if modo == "REGULAR":
@@ -811,7 +975,8 @@ def obtener_lista_precios(
     sucursal_id: int | None = Query(default=None),
     categoria: str | None = Query(default=None),
     tipo_precio: str = Query(default="PROMO"),
-    _usuario: Usuario = Depends(obtener_usuario_actual),
+    asesora_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     return _construir_lista_precios(
@@ -819,15 +984,19 @@ def obtener_lista_precios(
         sucursal_id=sucursal_id,
         categoria=categoria,
         tipo_precio=tipo_precio,
+        usuario_actual=usuario_actual,
+        asesora_id=asesora_id,
     )
 
 
 @enrutador.get("/catalogo/lista-precios-pdf")
+@enrutador.get("/inventario/lista-precios/pdf")
 def descargar_lista_precios_pdf(
     sucursal_id: int | None = Query(default=None),
     categoria: str | None = Query(default=None),
     tipo_precio: str = Query(default="PROMO"),
-    _usuario: Usuario = Depends(obtener_usuario_actual),
+    asesora_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> Response:
     datos = _construir_lista_precios(
@@ -835,6 +1004,8 @@ def descargar_lista_precios_pdf(
         sucursal_id=sucursal_id,
         categoria=categoria,
         tipo_precio=tipo_precio,
+        usuario_actual=usuario_actual,
+        asesora_id=asesora_id,
     )
     pdf_bytes = generar_pdf_lista_precios(
         items=datos["items"],
@@ -842,6 +1013,7 @@ def descargar_lista_precios_pdf(
         fecha_emision=date.fromisoformat(datos["fecha_emision"]),
         tasa_bcv=Decimal(str(datos.get("tasa_bcv", 0))),
         tipo_precio=datos["tipo_precio"],
+        contacto_asesora=datos["contacto_asesora"],
     )
     sufijo = datos["tipo_precio"].lower()
     return Response(
@@ -849,6 +1021,91 @@ def descargar_lista_precios_pdf(
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'inline; filename="lista-precios-megalaptop-{sufijo}-{datos["fecha_emision"]}.pdf"'
+        },
+    )
+
+
+@enrutador.get("/catalogo/lista-precios-excel")
+@enrutador.get("/inventario/lista-precios/excel")
+def descargar_lista_precios_excel(
+    sucursal_id: int | None = Query(default=None),
+    categoria: str | None = Query(default=None),
+    tipo_precio: str = Query(default="PROMO"),
+    asesora_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> StreamingResponse:
+    """Exporta la Lista de Precios en Excel (.xlsx) con condiciones comerciales y contacto de la Asesora."""
+    datos = _construir_lista_precios(
+        bd,
+        sucursal_id=sucursal_id,
+        categoria=categoria,
+        tipo_precio=tipo_precio,
+        usuario_actual=usuario_actual,
+        asesora_id=asesora_id,
+    )
+    es_regular = datos["tipo_precio"] == "REGULAR"
+    contacto = datos["contacto_asesora"]
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Lista de Precios"
+
+    fill_brand = PatternFill(start_color="1F3673", end_color="1F3673", fill_type="solid")
+    fill_info = PatternFill(start_color="EDF3FA", end_color="EDF3FA", fill_type="solid")
+    font_white_bold = Font(bold=True, color="FFFFFF", size=11)
+    font_brand_bold = Font(bold=True, color="1F3673", size=10)
+
+    max_col = 5 if es_regular else 4
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=max_col)
+    ws["A1"] = f"MEGALAPTOP C.A. — LISTA DE PRECIOS DISPONIBLES ({datos['sucursal']} · {datos['fecha_emision']})"
+    ws["A1"].fill = fill_brand
+    ws["A1"].font = font_white_bold
+    ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
+
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=max_col)
+    ws["A2"] = (
+        "CONDICIONES: Equipos Refurbished (usados certificados) en excelente estado · "
+        "6 meses de garantía · Batería con aval mínimo de duración de 2 horas."
+    )
+    ws["A2"].fill = fill_info
+    ws["A2"].font = font_brand_bold
+
+    ws.merge_cells(start_row=3, start_column=1, end_row=3, end_column=max_col)
+    ws["A3"] = f"Asesoría y Pedidos: {contacto['texto_pdf']}"
+    ws["A3"].fill = fill_info
+    ws["A3"].font = font_brand_bold
+
+    headers = (
+        ["Modelo", "Características", "Disponibles", "Precio Regular (USD)", "Precio Ref. (Bs)"]
+        if es_regular
+        else ["Modelo", "Características", "Disponibles", "Precio Promo (USD)"]
+    )
+    ws.append([])
+    ws.append(headers)
+    for cell in ws[5]:
+        cell.fill = fill_brand
+        cell.font = Font(bold=True, color="FFFFFF")
+
+    for it in datos["items"]:
+        if es_regular:
+            ws.append([it["modelo"], it["caracteristicas"], it["disponibles"], it["precio_usd"], it.get("precio_bs") or ""])
+        else:
+            ws.append([it["modelo"], it["caracteristicas"], it["disponibles"], it["precio_usd"]])
+
+    for col_idx, col in enumerate(ws.columns, start=1):
+        max_len = max(len(str(c.value or "")) for c in col[4:]) if len(col) > 4 else 18
+        ws.column_dimensions[get_column_letter(col_idx)].width = min(max(max_len + 4, 16), 56)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    sufijo = datos["tipo_precio"].lower()
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="lista-precios-megalaptop-{sufijo}-{datos["fecha_emision"]}.xlsx"'
         },
     )
 

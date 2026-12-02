@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import calendar
 import io
 import json
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
@@ -28,6 +29,7 @@ from app.modelos_admin import (
     Nomina,
     NominaDetalle,
     ObligacionLegal,
+    PrestamoPersonal,
     RetencionFiscal,
 )
 from app.modelos_finanzas import (
@@ -130,13 +132,14 @@ def _descontar_en_tesoreria(
     referencia: str,
     nota: str,
 ) -> Pago:
+    from app.servicios.tesoreria_guard import exigir_instrumento_liquido
+
     inst = (
         bd.query(InstrumentoFinanciero)
         .filter(InstrumentoFinanciero.id == instrumento_id, InstrumentoFinanciero.activo.is_(True))
         .first()
     )
-    if inst is None:
-        raise HTTPException(status_code=404, detail="Instrumento financiero no encontrado.")
+    exigir_instrumento_liquido(inst, f"egreso de tesorería ({categoria})")
 
     tasa_bcv = _tasa_bcv_fecha(bd, fecha_op)
     monto_origen = _q2(monto_usd * tasa_bcv) if inst.moneda == MonedaInstrumento.BS.value else _q2(monto_usd)
@@ -1123,6 +1126,339 @@ def pagar_nomina(
     return {"id": nom.id, "codigo": nom.codigo, "estado": nom.estado, "pago_id": pago.id}
 
 
+class NominaPagoRapidoEntrada(BaseModel):
+    usuario_id: int
+    tipo_pago: Literal["QUINCENA", "ADELANTO", "PRESTAMO"] = "QUINCENA"
+    monto_usd: Decimal | None = Field(default=None, gt=Decimal("0"))
+    descuento_deuda_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
+    instrumento_id: int
+    referencia_pago: str = Field(default="", max_length=120)
+    fecha_pago: date | None = None
+    notas: str = Field(default="", max_length=500)
+
+
+@enrutador.get("/nominas/personal-rapido")
+def listar_personal_pago_rapido(
+    q: str | None = Query(default=None),
+    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> list[dict[str, Any]]:
+    """Lista colaboradores activos (buscable por nombre o cédula) con quincena sugerida y deudas abiertas."""
+    usuarios = (
+        bd.query(Usuario)
+        .options(joinedload(Usuario.sucursal))
+        .filter(Usuario.activo.is_(True))
+        .order_by(Usuario.nombre.asc())
+        .all()
+    )
+    deudas_abiertas = (
+        bd.query(PrestamoPersonal)
+        .filter(
+            PrestamoPersonal.estado == "PENDIENTE",
+            PrestamoPersonal.saldo_pendiente_usd > Decimal("0"),
+        )
+        .order_by(PrestamoPersonal.id.asc())
+        .all()
+    )
+    deudas_por_uid: dict[int, list[PrestamoPersonal]] = {}
+    for d in deudas_abiertas:
+        deudas_por_uid.setdefault(d.usuario_id, []).append(d)
+
+    filtro = (q or "").strip().lower()
+    salida: list[dict[str, Any]] = []
+    for u in usuarios:
+        ced = (u.cedula or "").strip()
+        if filtro and filtro not in (u.nombre or "").lower() and filtro not in ced.lower():
+            continue
+        sal = Decimal(u.salario_base_usd or 0)
+        alim = Decimal(u.bono_alimentacion_usd or 0)
+        fijos = Decimal(u.bonos_fijos_usd or 0)
+        quincena_sug = _q2((sal + alim + fijos) / Decimal("2"))
+        deudas_u = deudas_por_uid.get(u.id, [])
+        saldo_deudas = _q2(sum((Decimal(d.saldo_pendiente_usd or 0) for d in deudas_u), Decimal("0")))
+        salida.append(
+            {
+                "usuario_id": u.id,
+                "nombre": u.nombre,
+                "cedula": ced,
+                "rol": u.rol,
+                "cargo": u.cargo or u.rol,
+                "sucursal": u.sucursal.nombre if u.sucursal else "General",
+                "salario_base_usd": _r2(sal),
+                "bonos_mensuales_usd": _r2(alim + fijos),
+                "quincena_sugerida_usd": _r2(quincena_sug),
+                "saldo_prestamos_adelantos_usd": _r2(saldo_deudas),
+                "deudas_pendientes": [
+                    {
+                        "id": d.id,
+                        "tipo": d.tipo,
+                        "fecha": d.fecha.isoformat(),
+                        "monto_original_usd": _r2(d.monto_original_usd),
+                        "saldo_pendiente_usd": _r2(d.saldo_pendiente_usd),
+                        "nota": d.nota,
+                    }
+                    for d in deudas_u
+                ],
+            }
+        )
+    return salida
+
+
+@enrutador.post("/nominas/pago-rapido", status_code=status.HTTP_201_CREATED)
+def registrar_pago_rapido_nomina(
+    datos: NominaPagoRapidoEntrada,
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Pago rápido de Nómina Quincenal (con descuento total/parcial FIFO), Adelanto o Préstamo al Personal."""
+    emp = (
+        bd.query(Usuario)
+        .filter(Usuario.id == datos.usuario_id, Usuario.activo.is_(True))
+        .first()
+    )
+    if emp is None:
+        raise HTTPException(status_code=404, detail="Colaborador no encontrado o inactivo.")
+
+    from app.servicios.tesoreria_guard import exigir_instrumento_liquido
+
+    inst = (
+        bd.query(InstrumentoFinanciero)
+        .filter(InstrumentoFinanciero.id == datos.instrumento_id)
+        .first()
+    )
+    exigir_instrumento_liquido(inst, "pago rápido de nómina o préstamo al personal")
+
+    if datos.monto_usd is not None:
+        monto_bruto = _q2(datos.monto_usd)
+    elif datos.tipo_pago == "QUINCENA":
+        quincena_calc = _q2(
+            (
+                Decimal(emp.salario_base_usd or 0)
+                + Decimal(emp.bono_alimentacion_usd or 0)
+                + Decimal(emp.bonos_fijos_usd or 0)
+            )
+            / Decimal("2")
+        )
+        if quincena_calc <= Decimal("0"):
+            raise HTTPException(
+                status_code=400,
+                detail="El colaborador tiene sueldo/bonos en $0.00; indica el monto a pagar.",
+            )
+        monto_bruto = quincena_calc
+    else:
+        et_req = "préstamo al personal" if datos.tipo_pago == "PRESTAMO" else "adelanto de sueldo"
+        raise HTTPException(status_code=400, detail=f"Indica el monto en USD del {et_req}.")
+
+    descuento_usd = Decimal("0.00")
+    deudas_emp: list[PrestamoPersonal] = []
+    if datos.tipo_pago == "QUINCENA" and datos.descuento_deuda_usd > Decimal("0"):
+        descuento_usd = _q2(datos.descuento_deuda_usd)
+        if descuento_usd > monto_bruto:
+            raise HTTPException(
+                status_code=400,
+                detail=f"El descuento (${descuento_usd:.2f}) no puede superar el monto de la quincena (${monto_bruto:.2f}).",
+            )
+        deudas_emp = (
+            bd.query(PrestamoPersonal)
+            .filter(
+                PrestamoPersonal.usuario_id == emp.id,
+                PrestamoPersonal.estado == "PENDIENTE",
+                PrestamoPersonal.saldo_pendiente_usd > Decimal("0"),
+            )
+            .order_by(PrestamoPersonal.id.asc())
+            .all()
+        )
+        saldo_deuda_total = _q2(sum((Decimal(d.saldo_pendiente_usd or 0) for d in deudas_emp), Decimal("0")))
+        if descuento_usd > saldo_deuda_total:
+            raise HTTPException(
+                status_code=400,
+                detail=f"El descuento (${descuento_usd:.2f}) excede la deuda pendiente del colaborador (${saldo_deuda_total:.2f}).",
+            )
+
+    neto_desembolsar = _q2(monto_bruto - descuento_usd)
+    fecha_op = datos.fecha_pago or obtener_fecha_hoy()
+    tasa_row = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= fecha_op)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+    )
+    tasa = Decimal(tasa_row.tasa_bcv) if tasa_row and tasa_row.tasa_bcv else Decimal("1")
+    monto_orig = _q2(neto_desembolsar * tasa) if inst.moneda == MonedaInstrumento.BS.value else neto_desembolsar
+
+    prefijo = "PRE" if datos.tipo_pago == "PRESTAMO" else ("ADL" if datos.tipo_pago == "ADELANTO" else "QNC")
+    etiqueta = (
+        "Préstamo al personal"
+        if datos.tipo_pago == "PRESTAMO"
+        else ("Adelanto de sueldo" if datos.tipo_pago == "ADELANTO" else "Pago quincenal")
+    )
+    ref = datos.referencia_pago.strip() or f"{prefijo}-{fecha_op.strftime('%Y%m%d')}-{emp.id}"
+
+    pago_id: int | None = None
+    if neto_desembolsar > Decimal("0"):
+        pago = Pago(
+            instrumento_id=inst.id,
+            fecha=fecha_op,
+            tipo_movimiento=TipoMovimientoPago.EGRESO.value,
+            tipo_documento=TipoDocumentoPago.GASTO.value,
+            monto_moneda_origen=monto_orig,
+            moneda=inst.moneda,
+            tasa_bcv_dia=tasa,
+            tasa_usdt_dia=tasa,
+            usd_nominal=neto_desembolsar,
+            usd_real=neto_desembolsar,
+            cubre_promo_usd=neto_desembolsar,
+            referencia=ref,
+            estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
+            verificado_por_id=usuario_actual.id,
+            anulado=False,
+            categoria=etiqueta,
+            origen_tipo="NOMINA",
+            nota=f"{etiqueta} · {emp.nombre} ({emp.cedula or 'S/C'}) · {datos.notas.strip()}".strip(" ·"),
+        )
+        bd.add(pago)
+        bd.flush()
+        pago_id = pago.id
+
+    nomina_id: int | None = None
+    detalle_id: int | None = None
+    prestamo_personal_id: int | None = None
+    nuevo_saldo_deuda = Decimal("0.00")
+
+    if datos.tipo_pago == "QUINCENA":
+        if descuento_usd > Decimal("0"):
+            restante = descuento_usd
+            for d in deudas_emp:
+                if restante <= Decimal("0"):
+                    break
+                saldo_d = Decimal(d.saldo_pendiente_usd or 0)
+                aplicar = min(saldo_d, restante)
+                nuevo_s = _q2(saldo_d - aplicar)
+                d.saldo_pendiente_usd = nuevo_s
+                if nuevo_s <= Decimal("0"):
+                    d.estado = "PAGADO"
+                restante = _q2(restante - aplicar)
+            nuevo_saldo_deuda = _q2(sum((Decimal(d.saldo_pendiente_usd or 0) for d in deudas_emp), Decimal("0")))
+
+        if fecha_op.day <= 15:
+            f_ini = fecha_op.replace(day=1)
+            f_fin = fecha_op.replace(day=15)
+        else:
+            ultimo = calendar.monthrange(fecha_op.year, fecha_op.month)[1]
+            f_ini = fecha_op.replace(day=16)
+            f_fin = fecha_op.replace(day=ultimo)
+
+        codigo_nom = generar_correlativo(bd, Nomina, Nomina.codigo, "NOM")
+        nom = Nomina(
+            codigo=codigo_nom,
+            tipo_periodo="QUINCENAL",
+            fecha_inicio=f_ini,
+            fecha_fin=f_fin,
+            tasa_bcv_aplicada=tasa,
+            estado="PAGADA",
+            total_asignaciones_usd=monto_bruto,
+            total_deducciones_usd=descuento_usd,
+            total_neto_usd=neto_desembolsar,
+            instrumento_pago_id=inst.id,
+            pago_id=pago_id,
+            referencia_pago=ref,
+            observaciones=f"Pago rápido quincenal · {emp.nombre}" + (f" · {datos.notas.strip()}" if datos.notas.strip() else ""),
+            creado_por_id=usuario_actual.id,
+        )
+        bd.add(nom)
+        bd.flush()
+        det = NominaDetalle(
+            nomina_id=nom.id,
+            personal_id=emp.id,
+            nombre_trabajador=emp.nombre,
+            cargo=emp.cargo or emp.rol,
+            salario_periodo_usd=monto_bruto,
+            cestaticket_usd=Decimal("0"),
+            bonos_extras_usd=Decimal("0"),
+            ivss_usd=Decimal("0"),
+            rpe_usd=Decimal("0"),
+            faov_usd=Decimal("0"),
+            otras_deducciones_usd=descuento_usd,
+            neto_pagar_usd=neto_desembolsar,
+            neto_pagar_bs=_q2(neto_desembolsar * tasa),
+            observacion=datos.notas.strip()[:255],
+        )
+        bd.add(det)
+        bd.flush()
+        nomina_id = nom.id
+        detalle_id = det.id
+
+        rol_u = (emp.rol or "").upper()
+        cta_nom = (
+            "7.1.01"
+            if rol_u in ("ENCARGADO_TIENDA", "LIDER")
+            else ("7.1.02" if rol_u == "ADMINISTRACION" else ("7.1.03" if rol_u in ("DIRECCION", "DIRECTOR") else "7.1.04"))
+        )
+        lineas_asiento: list[dict[str, Any]] = [
+            {"cuenta_codigo": cta_nom, "debe_usd": monto_bruto, "haber_usd": Decimal("0"), "nota": f"Quincena {emp.nombre}"}
+        ]
+        if neto_desembolsar > Decimal("0"):
+            lineas_asiento.append(
+                {"cuenta_codigo": "1.1.01", "debe_usd": Decimal("0"), "haber_usd": neto_desembolsar, "nota": f"Pago quincena {emp.nombre}"}
+            )
+        if descuento_usd > Decimal("0"):
+            lineas_asiento.append(
+                {"cuenta_codigo": "1.1.02", "debe_usd": Decimal("0"), "haber_usd": descuento_usd, "nota": f"Descuento préstamo/adelanto {emp.nombre}"}
+            )
+        crear_asiento_contable(
+            bd=bd,
+            usuario=usuario_actual,
+            fecha_op=fecha_op,
+            descripcion=f"Pago rápido quincenal {codigo_nom} ({emp.nombre})",
+            origen_tipo="NOMINA",
+            origen_id=nom.id,
+            lineas=lineas_asiento,
+        )
+    else:
+        pp = PrestamoPersonal(
+            usuario_id=emp.id,
+            tipo=datos.tipo_pago,
+            fecha=fecha_op,
+            monto_original_usd=monto_bruto,
+            saldo_pendiente_usd=monto_bruto,
+            estado="PENDIENTE",
+            pago_id=pago_id,
+            referencia=ref,
+            nota=datos.notas.strip() or etiqueta,
+            creado_por_id=usuario_actual.id,
+        )
+        bd.add(pp)
+        bd.flush()
+        prestamo_personal_id = pp.id
+        nuevo_saldo_deuda = monto_bruto
+        crear_asiento_contable(
+            bd=bd,
+            usuario=usuario_actual,
+            fecha_op=fecha_op,
+            descripcion=f"{etiqueta} {emp.nombre}",
+            origen_tipo="PRESTAMO_PERSONAL",
+            origen_id=pp.id,
+            lineas=[
+                {"cuenta_codigo": "1.1.02", "debe_usd": monto_bruto, "haber_usd": Decimal("0"), "nota": f"CxC {etiqueta} {emp.nombre}"},
+                {"cuenta_codigo": "1.1.01", "debe_usd": Decimal("0"), "haber_usd": monto_bruto, "nota": f"Desembolso {etiqueta} {emp.nombre}"},
+            ],
+        )
+
+    bd.commit()
+    return {
+        "mensaje": f"{etiqueta} registrado para {emp.nombre}.",
+        "tipo_pago": datos.tipo_pago,
+        "monto_bruto_usd": _r2(monto_bruto),
+        "descuento_deuda_usd": _r2(descuento_usd),
+        "neto_desembolsado_usd": _r2(neto_desembolsar),
+        "nuevo_saldo_deuda_usd": _r2(nuevo_saldo_deuda),
+        "pago_id": pago_id,
+        "nomina_id": nomina_id,
+        "detalle_id": detalle_id,
+        "prestamo_personal_id": prestamo_personal_id,
+    }
+
+
 @enrutador.get("/nominas/{nomina_id}/recibo/{detalle_id}/pdf")
 def descargar_recibo_nomina_pdf(
     nomina_id: int,
@@ -1689,6 +2025,149 @@ def exportar_pnl_pdf(
         content=buf.getvalue(),
         media_type="application/pdf",
         headers={"Content-Disposition": 'inline; filename="estado_resultados_megalaptop.pdf"'},
+    )
+
+
+@enrutador.get("/estado-resultados/resumen-ejecutivo")
+def obtener_resumen_ejecutivo_pnl(
+    fecha_inicio: date | None = Query(default=None),
+    fecha_fin: date | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Genera resumen ejecutivo P&L listo para copiar/compartir por WhatsApp."""
+    pnl = obtener_estado_resultados(fecha_inicio, fecha_fin, sucursal_id, usuario, bd)
+    ing = float(pnl["ingresos_ventas_usd"])
+    bruta = float(pnl["utilidad_bruta_usd"])
+    neta = float(pnl["utilidad_neta_operativa_usd"])
+    margen_bruto = round((bruta / ing) * 100, 2) if ing > 0 else 0.0
+    margen_neto = round((neta / ing) * 100, 2) if ing > 0 else 0.0
+    texto_wa = (
+        f"📊 *RESUMEN EJECUTIVO P&L — MEGALAPTOP C.A.*\n"
+        f"📅 Período: {pnl['periodo']['fecha_inicio']} al {pnl['periodo']['fecha_fin']}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"💵 *Ingresos por Ventas:* ${ing:,.2f}\n"
+        f"📦 *(-) Costo de Ventas (COGS):* ${float(pnl['costo_ventas_usd']):,.2f}\n"
+        f"✅ *Utilidad Bruta:* ${bruta:,.2f} ({margen_bruto:.1f}%)\n"
+        f"🏢 *(-) Gastos Operativos:* ${float(pnl['gastos_operativos_usd']):,.2f}\n"
+        f"👥 *(-) Nómina Pagada:* ${float(pnl['nomina_usd']):,.2f}\n"
+        f"🤝 *(-) Comisiones Pagadas:* ${float(pnl['comisiones_pagadas_usd']):,.2f}\n"
+        f"🏛️ *(-) Impuestos y Parafiscales:* ${float(pnl['impuestos_parafiscales_usd']):,.2f}\n"
+        f"💱 *(+/-) Resultado Cambiario:* ${float(pnl['resultado_cambiario_usd']):,.2f}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🏆 *UTILIDAD NETA OPERATIVA:* ${neta:,.2f} ({margen_neto:.1f}%)"
+    )
+    return {
+        **pnl,
+        "margen_bruto_pct": margen_bruto,
+        "margen_neto_pct": margen_neto,
+        "texto_whatsapp": texto_wa,
+    }
+
+
+@enrutador.get("/auditoria/exportar/{formato}")
+def exportar_auditoria(
+    formato: str,
+    modulo: str | None = Query(default=None),
+    usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> Any:
+    import csv
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    fmt = formato.lower().strip()
+    if fmt not in ("xlsx", "csv"):
+        raise HTTPException(status_code=400, detail="Formato inválido. Usa xlsx o csv.")
+    filas = listar_auditoria(modulo=modulo, accion=None, usuario_id=None, _usuario=usuario, bd=bd)
+    encabezados = ["ID", "Fecha/Hora", "Usuario", "Rol", "Módulo", "Acción", "Entidad ID"]
+    if fmt == "csv":
+        sio = io.StringIO()
+        w = csv.writer(sio)
+        w.writerow(encabezados)
+        for r in filas:
+            w.writerow([r["id"], r.get("fecha_hora") or "", r["usuario_nombre"], r["rol"], r["modulo"], r["accion"], r["entidad_id"]])
+        return Response(
+            content=sio.getvalue().encode("utf-8-sig"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="auditoria_megalaptop.csv"'},
+        )
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Auditoria"
+    ws.append(encabezados)
+    fill_h = PatternFill(start_color="1F3673", end_color="1F3673", fill_type="solid")
+    for cell in ws[1]:
+        cell.fill = fill_h
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.alignment = Alignment(horizontal="center")
+    for r in filas:
+        ws.append([r["id"], r.get("fecha_hora") or "", r["usuario_nombre"], r["rol"], r["modulo"], r["accion"], r["entidad_id"]])
+    for col in ws.columns:
+        max_len = max(len(str(c.value or "")) for c in col)
+        ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 42)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="auditoria_megalaptop.xlsx"'},
+    )
+
+
+@enrutador.get("/conciliacion/pdf")
+def exportar_conciliacion_pdf(
+    instrumento_id: int | None = Query(default=None),
+    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    q_inst = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.activo.is_(True))
+    if instrumento_id is not None:
+        q_inst = q_inst.filter(InstrumentoFinanciero.id == instrumento_id)
+    instrumentos = q_inst.order_by(InstrumentoFinanciero.nombre.asc()).all()
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    y = dibujar_encabezado_y_marca_agua(
+        c,
+        "REPORTE DE CONCILIACIÓN BANCARIA",
+        f"Corte: {obtener_fecha_hoy().isoformat()}",
+    )
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(45, y, "Instrumento")
+    c.drawString(260, y, "Moneda")
+    c.drawRightString(420, y, "Saldo Sistema")
+    c.drawRightString(555, y, "Pendientes")
+    y -= 18
+    c.setFont("Helvetica", 9.5)
+    for inst in instrumentos:
+        if y < 70:
+            c.showPage()
+            y = 740
+            c.setFont("Helvetica", 9.5)
+        pagos_inst = bd.query(Pago).filter(Pago.instrumento_id == inst.id, Pago.anulado.is_(False)).all()
+        saldo = sum(
+            (
+                Decimal(p.monto_moneda_origen or 0)
+                if p.tipo_movimiento == TipoMovimientoPago.INGRESO.value
+                else -Decimal(p.monto_moneda_origen or 0)
+                for p in pagos_inst
+            ),
+            Decimal("0.00"),
+        )
+        pend = sum(1 for p in pagos_inst if not getattr(p, "conciliado", False))
+        c.drawString(45, y, inst.nombre[:36])
+        c.drawString(260, y, inst.moneda)
+        c.drawRightString(420, y, f"{float(saldo):,.2f}")
+        c.drawRightString(555, y, str(pend))
+        y -= 16
+    c.showPage()
+    c.save()
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="conciliacion_bancaria_megalaptop.pdf"'},
     )
 
 

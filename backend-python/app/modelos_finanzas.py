@@ -108,6 +108,8 @@ class InstrumentoFinanciero(Base):
     sucursal_id: Mapped[int | None] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=True)
     requiere_verificacion: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     liquida_en_bs: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    es_liquido: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    activo_tesoreria: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     saldo_inicial: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
     activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 

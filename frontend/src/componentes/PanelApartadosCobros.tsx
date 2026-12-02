@@ -86,7 +86,7 @@ export default function PanelApartadosCobros({
         solicitarApi<CuentaPorCobrarResumen[]>(
           "/api/finanzas/cuentas-por-cobrar?tipo=CLIENTE&estado=PENDIENTE"
         ),
-        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
         solicitarApi<TasaHoyResp | null>("/api/tasas/hoy").catch(() => null),
       ]);
       setCuentas(respCxc);

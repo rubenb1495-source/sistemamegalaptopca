@@ -13,9 +13,9 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import ModalCargaMasiva, {
-  descargarPlantillaLogistica,
-} from "@/components/ModalCargaMasiva";
+import ModalCargaMasivaPreparacion, {
+  descargarPlantillaPreparacion28,
+} from "@/components/ModalCargaMasivaPreparacion";
 import ModalFichaPreparacion from "@/components/ModalFichaPreparacion";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
@@ -36,6 +36,7 @@ const OPCIONES_ESTADO: { valor: string; etiqueta: string; color: string }[] = [
   { valor: "PENDIENTE_REVISION", etiqueta: "Revisión", color: "bg-amber-100 text-amber-800" },
   { valor: "POR_PREPARAR", etiqueta: "Preparación", color: "bg-orange-100 text-orange-800" },
   { valor: "EN_PREPARACION", etiqueta: "En Preparación", color: "bg-sky-100 text-sky-800" },
+  { valor: "POR_INCIDENCIA", etiqueta: "Por Incidencia", color: "bg-red-100 text-red-800" },
   { valor: "HOSPITAL", etiqueta: "Hospital", color: "bg-rose-100 text-rose-800" },
   { valor: "CEMENTERIO", etiqueta: "Cementerio", color: "bg-slate-200 text-slate-800" },
   { valor: "DISPONIBLE", etiqueta: "Disponible (POS)", color: "bg-emerald-100 text-emerald-800" },
@@ -205,19 +206,19 @@ export default function PaginaPreparaciones() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void descargarPlantillaLogistica("PREPARACION_ESTADOS")}
+            onClick={() => void descargarPlantillaPreparacion28("xlsx")}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <Download className="h-4 w-4 text-[#003566]" />
-            Descargar Plantilla (.xlsx)
+            <Download className="h-4 w-4 text-[#1F3673]" />
+            Descargar Plantilla (28 columnas)
           </button>
           <button
             type="button"
             onClick={() => setModalMasivo(true)}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#003566]/30 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-[#003566] hover:bg-sky-100"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#1F3673] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#152652]"
           >
-            <FileSpreadsheet className="h-4 w-4" />
-            Carga Masiva
+            <FileSpreadsheet className="h-4 w-4 text-[#0FA8E0]" />
+            Carga Masiva (CSV / Excel)
           </button>
         </div>
       </div>
@@ -510,14 +511,12 @@ export default function PaginaPreparaciones() {
         }}
       />
 
-      {/* Modal Carga Masiva */}
-      <ModalCargaMasiva
+      {/* Modal Carga Masiva de Preparación (28 Columnas) */}
+      <ModalCargaMasivaPreparacion
         abierto={modalMasivo}
         alCerrar={() => setModalMasivo(false)}
-        tipo="PREPARACION_ESTADOS"
-        titulo="Carga Masiva — Cambio de Estado de Equipos"
-        sucursales={sucursales}
-        alCompletar={() => {
+        alCompletar={(msg) => {
+          setExito(msg);
           void cargarDatos();
         }}
       />

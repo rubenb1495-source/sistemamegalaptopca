@@ -72,6 +72,7 @@ def _dibujar_encabezado_corporativo(
     subtitulo_der: str = "",
     pagina: int = 1,
     sucursal_nombre: str | None = None,
+    telefono_encabezado: str | None = None,
 ) -> float:
     dibujar_marca_de_agua(pdf)
 
@@ -130,10 +131,18 @@ def _dibujar_encabezado_corporativo(
     pdf.setLineWidth(0.8)
     pdf.line(0.50 * inch, alto - 0.98 * inch, ancho - 0.50 * inch, alto - 0.98 * inch)
 
-    tel_txt = linea_telefonos_venta(sucursal_nombre)
+    tel_txt = (
+        telefono_encabezado.strip()
+        if telefono_encabezado and telefono_encabezado.strip()
+        else linea_telefonos_venta(sucursal_nombre)
+    )
     pdf.setFillColor(HexColor(MARCA_MEGALAPTOP["colores"]["primario"]))
     pdf.setFont("Helvetica-Bold", 7.4)
-    pdf.drawString(0.50 * inch, alto - 0.93 * inch, f"Telf: {tel_txt}")
+    pdf.drawString(
+        0.50 * inch,
+        alto - 0.93 * inch,
+        tel_txt if telefono_encabezado else f"Telf: {tel_txt}",
+    )
 
     pdf.setFillColorRGB(0.0, 0.031, 0.078)
     return alto - 1.18 * inch
@@ -312,12 +321,18 @@ def generar_pdf_lista_precios(
     fecha_emision: date,
     tasa_bcv: Decimal = Decimal("0"),
     tipo_precio: str = "PROMO",
+    contacto_asesora: dict[str, Any] | None = None,
 ) -> bytes:
     buffer = io.BytesIO()
     pdf = canvas.Canvas(buffer, pagesize=letter)
     ancho, alto = letter
     pagina = 1
     es_regular = (tipo_precio or "PROMO").upper() == "REGULAR"
+
+    linea_contacto_asesora = (
+        str((contacto_asesora or {}).get("texto_pdf") or "").strip()
+        or f"MegaLaptop Free Market: {MARCA_MEGALAPTOP['telefono_free_market']} · Gran Bazar: {MARCA_MEGALAPTOP['telefono_gran_bazar']}"
+    )
 
     def iniciar_pagina(num_pag: int) -> float:
         sub_der = (
@@ -334,24 +349,47 @@ def generar_pdf_lista_precios(
             fecha_texto=f"Emisión: {fecha_emision.isoformat()}",
             subtitulo_der=sub_der,
             pagina=num_pag,
+            telefono_encabezado=linea_contacto_asesora,
         )
+        # Franja informativa fija: Refurbished, 6 meses de garantía, batería mínima 2h y contacto de la Asesora
+        alto_nota = 0.60 * inch
+        y_nota = y_inicio - alto_nota + 0.04 * inch
+        pdf.setFillColorRGB(0.929, 0.953, 0.980)  # #EDF3FA
+        pdf.setStrokeColorRGB(0.059, 0.659, 0.878)  # #0FA8E0
+        pdf.setLineWidth(0.8)
+        pdf.roundRect(0.50 * inch, y_nota, ancho - 1.0 * inch, alto_nota, 4, fill=1, stroke=1)
+        pdf.setFillColorRGB(0.122, 0.212, 0.451)  # #1F3673
+        pdf.setFont("Helvetica-Bold", 7.8)
+        pdf.drawString(0.62 * inch, y_nota + 0.43 * inch, "CONDICIONES DE NUESTROS EQUIPOS:")
+        pdf.setFillColorRGB(0.12, 0.16, 0.22)
+        pdf.setFont("Helvetica", 7.6)
+        pdf.drawString(
+            0.62 * inch,
+            y_nota + 0.27 * inch,
+            "• Equipos Refurbished (usados certificados) en excelente estado   • 6 meses de garantía   • Batería con aval mínimo de duración de 2 horas.",
+        )
+        pdf.setFillColorRGB(0.122, 0.212, 0.451)
+        pdf.setFont("Helvetica-Bold", 7.8)
+        pdf.drawString(0.62 * inch, y_nota + 0.10 * inch, f"Contacto / Pedidos: {linea_contacto_asesora}")
+
+        y_tabla = y_nota - 0.12 * inch
         # Encabezado de tabla claro (#F3F4F6)
         pdf.setFillColorRGB(0.953, 0.957, 0.965)
-        pdf.rect(0.50 * inch, y_inicio - 0.24 * inch, ancho - 1.0 * inch, 0.28 * inch, fill=1, stroke=0)
-        pdf.setStrokeColorRGB(0.0, 0.208, 0.40)
+        pdf.rect(0.50 * inch, y_tabla - 0.24 * inch, ancho - 1.0 * inch, 0.28 * inch, fill=1, stroke=0)
+        pdf.setStrokeColorRGB(0.122, 0.212, 0.451)
         pdf.setLineWidth(1.0)
-        pdf.line(0.50 * inch, y_inicio - 0.24 * inch, ancho - 0.50 * inch, y_inicio - 0.24 * inch)
+        pdf.line(0.50 * inch, y_tabla - 0.24 * inch, ancho - 0.50 * inch, y_tabla - 0.24 * inch)
 
         pdf.setFillColorRGB(0.0, 0.031, 0.078)
         pdf.setFont("Helvetica-Bold", 8.4)
-        pdf.drawString(0.58 * inch, y_inicio - 0.14 * inch, "Modelo y Características")
-        pdf.drawCentredString(5.55 * inch, y_inicio - 0.14 * inch, "Disponibles")
+        pdf.drawString(0.58 * inch, y_tabla - 0.14 * inch, "Modelo y Características")
+        pdf.drawCentredString(5.55 * inch, y_tabla - 0.14 * inch, "Disponibles")
         pdf.drawRightString(
             ancho - 0.56 * inch,
-            y_inicio - 0.14 * inch,
+            y_tabla - 0.14 * inch,
             "Precio (USD / Bs)" if es_regular else "Precio (USD)",
         )
-        return y_inicio - 0.44 * inch
+        return y_tabla - 0.44 * inch
 
     y = iniciar_pagina(pagina)
 
@@ -375,7 +413,7 @@ def generar_pdf_lista_precios(
                 pdf.drawString(
                     0.50 * inch,
                     0.48 * inch,
-                    "Disponibilidad sujeta a inventario al momento de la compra · Garantía MegaLaptop C.A.",
+                    "Equipos Refurbished (usados certificados) · 6 meses de garantía MegaLaptop C.A. · Batería con aval mínimo de 2 horas.",
                 )
                 pdf.showPage()
                 pagina += 1
@@ -425,22 +463,27 @@ def generar_pdf_lista_precios(
             y -= alto_fila
 
     # Pie corporativo final
+    pdf.setFillColorRGB(0.122, 0.212, 0.451)
+    pdf.setFont("Helvetica-Bold", 7.6)
+    pdf.drawString(
+        0.50 * inch,
+        0.69 * inch,
+        "Equipos Refurbished (usados certificados) · 6 meses de garantía · Batería con aval mínimo de duración de 2 horas.",
+    )
     pdf.setFillColorRGB(0.45, 0.45, 0.45)
-    pdf.setFont("Helvetica-Oblique", 7.6)
+    pdf.setFont("Helvetica-Oblique", 7.5)
     texto_pie = (
         "Precios expresados en USD y Bolívares referenciales a tasa BCV del día. Disponibilidad sujeta a inventario al momento de la compra."
         if es_regular
         else "Precios expresados en USD Divisas. Disponibilidad sujeta a inventario al momento de la compra."
     )
     pdf.drawString(0.50 * inch, 0.55 * inch, texto_pie)
+    pdf.setFillColorRGB(0.122, 0.212, 0.451)
+    pdf.setFont("Helvetica-Bold", 7.6)
     pdf.drawString(
         0.50 * inch,
         0.41 * inch,
-        (
-            f"MegaLaptop Free Market: {MARCA_MEGALAPTOP['telefono_free_market']} · "
-            f"Gran Bazar: {MARCA_MEGALAPTOP['telefono_gran_bazar']} · "
-            f"Administración: {MARCA_MEGALAPTOP['telefono_administracion']}"
-        ),
+        f"Asesoría y Pedidos: {linea_contacto_asesora}",
     )
 
     pdf.save()

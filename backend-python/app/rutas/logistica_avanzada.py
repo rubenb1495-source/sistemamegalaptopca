@@ -81,6 +81,7 @@ MAPA_ESTADOS_EQUIPO: dict[str, str] = {
     "DEFECTUOSO": EstadoEquipo.DEFECTUOSO.value,
     "RESERVADO": EstadoEquipo.RESERVADO.value,
     "EN_GARANTIA": EstadoEquipo.EN_GARANTIA.value,
+    "POR_INCIDENCIA": EstadoEquipo.POR_INCIDENCIA.value,
     "HOSPITAL": EstadoEquipo.HOSPITAL.value,
     "CEMENTERIO": EstadoEquipo.CEMENTERIO.value,
 }
@@ -93,6 +94,7 @@ ESTADOS_ETIQUETA_UI: dict[str, str] = {
     EstadoEquipo.DEFECTUOSO.value: "Defectuoso",
     EstadoEquipo.RESERVADO.value: "Reservado",
     EstadoEquipo.EN_GARANTIA.value: "En Garantía",
+    EstadoEquipo.POR_INCIDENCIA.value: "Por Incidencia",
     EstadoEquipo.EN_TRANSITO.value: "En Tránsito",
     EstadoEquipo.HOSPITAL.value: "Hospital",
     EstadoEquipo.CEMENTERIO.value: "Cementerio",
@@ -279,6 +281,14 @@ class ItemIngresoEntrada(BaseModel):
         return v
 
 
+class PagoCompraIngresoEntrada(BaseModel):
+    tipo: str = Field(default="CONTADO", max_length=20)  # CONTADO | CREDITO | PRESTAMO
+    monto_usd: Decimal = Field(gt=Decimal("0"))
+    instrumento_id: int | None = None
+    referencia: str = Field(default="", max_length=100)
+    descripcion: str = Field(default="", max_length=255)
+
+
 class IngresoInventarioCrearEntrada(BaseModel):
     tipo_ingreso: str = Field(pattern="^(COMPRA_NACIONAL|COMPRA_INTERNACIONAL|CONSIGNACION)$")
     proveedor_nombre: str = Field(min_length=2, max_length=160)
@@ -288,6 +298,8 @@ class IngresoInventarioCrearEntrada(BaseModel):
     costo_flete_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     costo_aduana_otros_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     tracking_guia: str = Field(default="", max_length=120)
+    recibida: bool = True
+    pagos_compra: list[PagoCompraIngresoEntrada] = Field(default_factory=list)
     items: list[ItemIngresoEntrada] = Field(min_length=1)
 
     @field_validator("referencia_factura", "observaciones", "tracking_guia", mode="before")
@@ -333,6 +345,8 @@ def _ejecutar_ingreso_inventario(
     costo_aduana_otros_usd: Decimal,
     tracking_guia: str,
     items_normalizados: list[dict[str, Any]],
+    recibida: bool = True,
+    pagos_compra: list[PagoCompraIngresoEntrada] | None = None,
 ) -> dict[str, Any]:
     prefijo_mapa = {
         "COMPRA_NACIONAL": "CN",
@@ -378,7 +392,7 @@ def _ejecutar_ingreso_inventario(
         origen=tipo_ingreso,
         fecha=obtener_fecha_hoy(),
         factura_orden=referencia_factura.strip(),
-        estado=EstadoCompra.RECIBIDA.value,
+        estado=EstadoCompra.RECIBIDA.value if recibida else "EN_TRANSITO",
         proveedor_nombre=proveedor_nombre.strip(),
         tracking_guia=tracking_guia.strip(),
         monto_mercancia_usd=subtotal_items,
@@ -410,7 +424,11 @@ def _ejecutar_ingreso_inventario(
             if item.get("precio_venta_usd") is not None
             else precio_catalogo
         )
-        estado_inicial: str = item.get("estado_inicial") or EstadoEquipo.PENDIENTE_REVISION.value
+        estado_inicial: str = (
+            EstadoEquipo.EN_TRANSITO.value
+            if not recibida
+            else (item.get("estado_inicial") or EstadoEquipo.PENDIENTE_REVISION.value)
+        )
         nota_item: str = item.get("nota") or ""
 
         if serial:
@@ -430,8 +448,8 @@ def _ejecutar_ingreso_inventario(
                 es_consignacion=es_consignacion,
                 consignante_nombre=proveedor_nombre.strip() if es_consignacion else "",
                 costo_acordado_usd=costo_unit if es_consignacion else None,
-                recibido_por_id=usuario.id,
-                fecha_recepcion=ahora,
+                recibido_por_id=usuario.id if recibida else None,
+                fecha_recepcion=ahora if recibida else None,
                 nota=nota_item,
             )
             bd.add(equipo)
@@ -442,22 +460,23 @@ def _ejecutar_ingreso_inventario(
                     estado_anterior="",
                     estado_nuevo=estado_inicial,
                     usuario_id=usuario.id,
-                    nota_tecnica=f"Ingreso {numero_compra} ({tipo_ingreso})",
+                    nota_tecnica=f"Ingreso {numero_compra} ({tipo_ingreso}{' · EN TRÁNSITO' if not recibida else ''})",
                 )
             )
-            bd.add(
-                MovimientoInventario(
-                    tipo=TipoMovimientoInventario.COMPRA.value,
-                    articulo_id=articulo.id,
-                    equipo_id=equipo.id,
-                    sucursal_id=almacen_destino.id,
-                    cantidad=1,
-                    costo_unitario_usd=costo_unit + prorrateo_unitario,
-                    documento_ref=numero_compra,
-                    motivo=f"Ingreso {tipo_ingreso} - {proveedor_nombre.strip()}",
-                    usuario_id=usuario.id,
+            if recibida:
+                bd.add(
+                    MovimientoInventario(
+                        tipo=TipoMovimientoInventario.COMPRA.value,
+                        articulo_id=articulo.id,
+                        equipo_id=equipo.id,
+                        sucursal_id=almacen_destino.id,
+                        cantidad=1,
+                        costo_unitario_usd=costo_unit + prorrateo_unitario,
+                        documento_ref=numero_compra,
+                        motivo=f"Ingreso {tipo_ingreso} - {proveedor_nombre.strip()}",
+                        usuario_id=usuario.id,
+                    )
                 )
-            )
             equipos_creados += 1
         else:
             bd.add(
@@ -465,31 +484,149 @@ def _ejecutar_ingreso_inventario(
                     compra_id=compra.id,
                     articulo_id=articulo.id,
                     cantidad=cantidad,
-                    cantidad_recibida=cantidad,
+                    cantidad_recibida=cantidad if recibida else 0,
                     costo_unitario_usd=costo_unit,
                     costo_flete_unitario_usd=prorrateo_unitario,
                 )
             )
-            bd.add(
-                MovimientoInventario(
-                    tipo=TipoMovimientoInventario.COMPRA.value,
-                    articulo_id=articulo.id,
-                    equipo_id=None,
-                    sucursal_id=almacen_destino.id,
-                    cantidad=cantidad,
-                    costo_unitario_usd=costo_unit + prorrateo_unitario,
-                    documento_ref=numero_compra,
-                    motivo=f"Ingreso {tipo_ingreso} - {proveedor_nombre.strip()}",
-                    usuario_id=usuario.id,
+            if recibida:
+                bd.add(
+                    MovimientoInventario(
+                        tipo=TipoMovimientoInventario.COMPRA.value,
+                        articulo_id=articulo.id,
+                        equipo_id=None,
+                        sucursal_id=almacen_destino.id,
+                        cantidad=cantidad,
+                        costo_unitario_usd=costo_unit + prorrateo_unitario,
+                        documento_ref=numero_compra,
+                        motivo=f"Ingreso {tipo_ingreso} - {proveedor_nombre.strip()}",
+                        usuario_id=usuario.id,
+                    )
                 )
-            )
             productos_creados += cantidad
+
+    # Financiamiento mixto (Contado / Crédito / Préstamo) + Asiento contable
+    if pagos_compra and not es_consignacion and total_compra > Decimal("0"):
+        from app.modelos_finanzas import (
+            EstadoVerificacionPago,
+            InstrumentoFinanciero,
+            Pago,
+            TipoMovimientoPago,
+        )
+
+        total_compra_q = total_compra.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        suma_pagos = sum(
+            (p.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) for p in pagos_compra),
+            Decimal("0.00"),
+        )
+        if suma_pagos > total_compra_q + Decimal("0.01"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"La suma de los pagos (${suma_pagos:,.2f}) supera el total de la compra (${total_compra_q:,.2f}).",
+            )
+
+        cuenta_inv = "1.1.04" if (not recibida or equipos_creados > 0) else "1.1.05"
+        lineas_asiento: list[dict[str, Any]] = [
+            {
+                "cuenta_codigo": cuenta_inv,
+                "debe_usd": total_compra_q,
+                "nota": f"{'Inventario en tránsito' if not recibida else 'Ingreso inventario'} {numero_compra}",
+            }
+        ]
+        resumen_fin: list[str] = []
+        for p_item in pagos_compra:
+            tipo_p = (p_item.tipo or "CONTADO").strip().upper()
+            monto_p = p_item.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if tipo_p == "CREDITO":
+                lineas_asiento.append(
+                    {
+                        "cuenta_codigo": "2.1.01",
+                        "haber_usd": monto_p,
+                        "nota": (p_item.descripcion or f"Crédito compra {numero_compra}")[:200],
+                    }
+                )
+                resumen_fin.append(f"Crédito (${monto_p:,.2f})")
+            elif tipo_p == "PRESTAMO":
+                desc_p = (p_item.descripcion or f"Pagado con préstamo {numero_compra}").strip()
+                lineas_asiento.append(
+                    {
+                        "cuenta_codigo": "1.1.01",
+                        "haber_usd": monto_p,
+                        "nota": desc_p[:200],
+                    }
+                )
+                resumen_fin.append(f"Préstamo ({desc_p}: ${monto_p:,.2f})")
+            else:
+                etiqueta_inst = "Caja/Banco"
+                if p_item.instrumento_id is not None:
+                    inst = (
+                        bd.query(InstrumentoFinanciero)
+                        .filter(InstrumentoFinanciero.id == p_item.instrumento_id)
+                        .first()
+                    )
+                    if inst is None:
+                        raise HTTPException(
+                            status_code=status.HTTP_404_NOT_FOUND,
+                            detail=f"Instrumento ID {p_item.instrumento_id} no encontrado.",
+                        )
+                    etiqueta_inst = inst.nombre
+                    bd.add(
+                        Pago(
+                            venta_id=None,
+                            instrumento_id=inst.id,
+                            fecha=compra.fecha,
+                            tipo_movimiento=TipoMovimientoPago.EGRESO.value,
+                            tipo_documento="COMPRA",
+                            monto_moneda_origen=monto_p,
+                            moneda=inst.moneda,
+                            usd_nominal=monto_p,
+                            usd_real=monto_p,
+                            cubre_promo_usd=monto_p,
+                            referencia=(p_item.referencia or numero_compra).strip()[:120],
+                            estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
+                            nota=(p_item.descripcion or f"Pago compra {numero_compra}").strip()[:400],
+                        )
+                    )
+                lineas_asiento.append(
+                    {
+                        "cuenta_codigo": "1.1.01",
+                        "haber_usd": monto_p,
+                        "nota": f"Desembolso {etiqueta_inst} {numero_compra}"[:200],
+                    }
+                )
+                resumen_fin.append(f"{etiqueta_inst} (${monto_p:,.2f})")
+
+        diferencia = (total_compra_q - suma_pagos).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if diferencia > Decimal("0.00"):
+            lineas_asiento.append(
+                {
+                    "cuenta_codigo": "2.1.01",
+                    "haber_usd": diferencia,
+                    "nota": f"Saldo pendiente CxP {numero_compra}",
+                }
+            )
+            resumen_fin.append(f"Pendiente CxP (${diferencia:,.2f})")
+
+        if resumen_fin:
+            txt_fin = "Financiamiento: " + " + ".join(resumen_fin)
+            compra.nota = f"{compra.nota} | {txt_fin}".strip(" |") if compra.nota else txt_fin
+
+        crear_asiento_contable(
+            bd=bd,
+            usuario=usuario,
+            fecha_op=compra.fecha,
+            descripcion=f"Compra {numero_compra} ({tipo_ingreso}{' · EN TRÁNSITO' if not recibida else ''})",
+            origen_tipo="COMPRA",
+            origen_id=compra.id,
+            lineas=lineas_asiento,
+        )
 
     bd.commit()
     return {
         "id": compra.id,
         "codigo": numero_compra,
         "tipo_ingreso": tipo_ingreso,
+        "estado": compra.estado,
         "proveedor_nombre": compra.proveedor_nombre,
         "almacen_destino": almacen_destino.nombre,
         "tracking_guia": compra.tracking_guia,
@@ -654,7 +791,76 @@ def crear_ingreso_inventario(
         costo_aduana_otros_usd=datos.costo_aduana_otros_usd,
         tracking_guia=datos.tracking_guia,
         items_normalizados=items_norm,
+        recibida=datos.recibida,
+        pagos_compra=datos.pagos_compra,
     )
+
+
+@enrutador.post("/api/logistica/ingresos/{compra_id}/recibir")
+def confirmar_recepcion_ingreso(
+    compra_id: int,
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Confirma la recepción física de una compra EN_TRANSITO en MegaLaptop."""
+    compra = (
+        bd.query(Compra)
+        .options(joinedload(Compra.equipos), joinedload(Compra.componentes))
+        .filter(Compra.id == compra_id)
+        .first()
+    )
+    if compra is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Compra no encontrada.")
+    if compra.estado == EstadoCompra.RECIBIDA.value:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Esta compra ya fue recibida.")
+
+    ahora = datetime.now(timezone.utc)
+    recibidos_eq = 0
+    for eq in compra.equipos:
+        if eq.estado == EstadoEquipo.EN_TRANSITO.value:
+            eq.estado = EstadoEquipo.PENDIENTE_REVISION.value
+            eq.recibido_por_id = usuario_actual.id
+            eq.fecha_recepcion = ahora
+            bd.add(
+                HistorialEstadoEquipo(
+                    equipo_id=eq.id,
+                    estado_anterior=EstadoEquipo.EN_TRANSITO.value,
+                    estado_nuevo=EstadoEquipo.PENDIENTE_REVISION.value,
+                    usuario_id=usuario_actual.id,
+                    nota_tecnica=f"Recepción física de compra en tránsito {compra.numero_compra}",
+                )
+            )
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.COMPRA.value,
+                    articulo_id=eq.articulo_id,
+                    equipo_id=eq.id,
+                    sucursal_id=eq.ubicacion_id,
+                    cantidad=1,
+                    costo_unitario_usd=eq.costo_compra_usd + eq.costo_flete_usd,
+                    documento_ref=compra.numero_compra,
+                    motivo=f"Recepción física {compra.numero_compra}",
+                    usuario_id=usuario_actual.id,
+                )
+            )
+            recibidos_eq += 1
+
+    recibidos_comp = 0
+    for cc in compra.componentes:
+        falt = max(0, int(cc.cantidad) - int(cc.cantidad_recibida or 0))
+        if falt > 0:
+            cc.cantidad_recibida = cc.cantidad
+            recibidos_comp += falt
+
+    compra.estado = EstadoCompra.RECIBIDA.value
+    bd.commit()
+    return {
+        "compra_id": compra.id,
+        "codigo": compra.numero_compra,
+        "estado": compra.estado,
+        "equipos_recibidos": recibidos_eq,
+        "componentes_recibidos": recibidos_comp,
+    }
 
 
 @enrutador.get("/api/logistica/ingresos")

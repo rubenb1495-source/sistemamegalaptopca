@@ -8,7 +8,8 @@ from app.modelos_contabilidad import PlanCuenta
 CUENTAS_BASE_MEGALAPTOP: list[tuple[str, str, str, str]] = [
     # 1. ACTIVO
     ("1.1.01", "Cajas y Bancos", "ACTIVO", "DEUDORA"),
-    ("1.1.02", "Cuentas por Cobrar (Clientes / Cashea)", "ACTIVO", "DEUDORA"),
+    ("1.1.02", "Cuentas por Cobrar — Clientes", "ACTIVO", "DEUDORA"),
+    ("1.1.02.02", "Cuentas por Cobrar — Cashea", "ACTIVO", "DEUDORA"),
     ("1.1.03", "Inventario de Equipos Disponibles", "ACTIVO", "DEUDORA"),
     ("1.1.04", "Inventario de Equipos en Preparación / En Tránsito", "ACTIVO", "DEUDORA"),
     ("1.1.05", "Inventario de Componentes, Repuestos y Accesorios", "ACTIVO", "DEUDORA"),
@@ -56,8 +57,8 @@ CUENTAS_BASE_MEGALAPTOP: list[tuple[str, str, str, str]] = [
 
 def ejecutar_semilla_contabilidad(bd: Session) -> None:
     """Crea de forma idempotente el Plan de Cuentas oficial de MegaLaptop C.A."""
-    existentes = {c.codigo for c in bd.query(PlanCuenta.codigo).all()}
-    creadas = 0
+    existentes = {c.codigo: c for c in bd.query(PlanCuenta).all()}
+    cambios = 0
     for codigo, nombre, tipo, naturaleza in CUENTAS_BASE_MEGALAPTOP:
         if codigo not in existentes:
             bd.add(
@@ -69,6 +70,9 @@ def ejecutar_semilla_contabilidad(bd: Session) -> None:
                     activa=True,
                 )
             )
-            creadas += 1
-    if creadas > 0:
+            cambios += 1
+        elif codigo == "1.1.02" and existentes[codigo].nombre != nombre:
+            existentes[codigo].nombre = nombre
+            cambios += 1
+    if cambios > 0:
         bd.commit()

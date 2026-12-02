@@ -27,24 +27,14 @@ from app.rutas.tasas import obtener_fecha_hoy
 from app.seguridad import requerir_admin, requerir_direccion_lectura
 
 
-enrutador = APIRouter(prefix="/api/tesoreria", tags=["Tesorería y Diferencial Cambiario"])
+from app.servicios.tesoreria_guard import es_instrumento_liquido, exigir_instrumento_liquido
 
-INSTRUMENTOS_NO_LIQUIDOS = {
-    "cashea · financiado",
-    "equipo como parte de pago",
-    "cuenta por cobrar",
-}
+
+enrutador = APIRouter(prefix="/api/tesoreria", tags=["Tesorería y Diferencial Cambiario"])
 
 
 def _validar_instrumento_liquido(inst: InstrumentoFinanciero, etiqueta: str) -> None:
-    if inst.nombre.strip().lower() in INSTRUMENTOS_NO_LIQUIDOS:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=(
-                f"El instrumento de {etiqueta} '{inst.nombre}' no es un instrumento líquido "
-                "y no puede usarse en traslados ni cambios de divisas."
-            ),
-        )
+    exigir_instrumento_liquido(inst, f"tesorería ({etiqueta})")
 
 
 def _q2(valor: Decimal) -> Decimal:

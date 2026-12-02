@@ -68,8 +68,12 @@ def _es_liquidez(nombre_inst: str) -> bool:
 
 
 def _es_traspaso_o_cambio(p: Pago) -> bool:
-    """Identifica movimientos internos de tesorería (TRASLADO / CAMBIO_DIVISA) para no duplicar ingresos ni gastos."""
-    if (p.tipo_documento or "").upper() != TipoDocumentoPago.TESORERIA.value:
+    """Identifica movimientos internos (TRASLADO / CAMBIO_DIVISA / APERTURA / TRASLADO_CAJA_ADMIN) para no duplicar ingresos ni gastos."""
+    tipo_doc = (p.tipo_documento or "").upper()
+    origen = (p.origen_tipo or "").upper()
+    if tipo_doc in ("APERTURA", "TRASLADO_CAJA_ADMIN") or origen in ("APERTURA", "TRASLADO_CAJA_ADMIN"):
+        return True
+    if tipo_doc != TipoDocumentoPago.TESORERIA.value:
         return False
     cat = (p.categoria or "").upper()
     return "TRASLADO" in cat or "CAMBIO_DIVISA" in cat
@@ -298,7 +302,8 @@ def calcular_saldos_cajas_y_movimientos(
                 }
             )
         elif p.tipo_movimiento == TipoMovimientoPago.INGRESO.value:
-            ingresos_totales_usd += monto_usd
+            if _es_liquidez(inst_nom):
+                ingresos_totales_usd += monto_usd
         elif p.tipo_movimiento == TipoMovimientoPago.EGRESO.value:
             egresos_totales_usd += monto_usd
             cat_key = _clasificar_egreso(p)
@@ -386,6 +391,8 @@ def calcular_saldos_cajas_y_movimientos(
 
         for p in pagos_hoy:
             if _es_traspaso_o_cambio(p):
+                continue
+            if p.instrumento is not None and not _es_liquidez(p.instrumento.nombre):
                 continue
             clave_sede = (
                 p.venta.sucursal_id
@@ -575,8 +582,8 @@ def generar_mensaje_whatsapp_cierre(
         if cashea.get("cantidad", 0) > 0:
             lineas.append("")
             lineas.append(
-                f"🟣 *CASHEA DEL DÍA:* {cashea['cantidad']} ventas · Inicial {_usd(cashea.get('inicial_usd', 0))} · "
-                f"Financiado {_usd(cashea.get('financiado_usd', 0))} · Neto CxC {_usd(cashea.get('neto_por_cobrar_usd', 0))}"
+                f"🟣 *FINANCIADO CASHEA (CxC):* {cashea['cantidad']} ventas · Inicial líquida {_usd(cashea.get('inicial_usd', 0))} · "
+                f"Financiado Cashea (CxC) {_usd(cashea.get('financiado_usd', 0))}"
             )
 
         lineas.extend(
@@ -613,6 +620,13 @@ def generar_mensaje_whatsapp_cierre(
         "",
         "🛒 *VENTAS DEL DÍA:*",
         f"• Total ventas: *{v['cantidad_total']}* ({_usd(v['total_promo_usd'])} Promo)",
+        *(
+            [
+                f"• 🏷️ Ventas a Precio Regular ({v.get('cantidad_ventas_regular', 0)}): *{_usd(v.get('total_ventas_regular_usd', 0))}*"
+            ]
+            if float(v.get("total_ventas_regular_usd", 0) or 0) > 0
+            else []
+        ),
         f"• Pasillo: {v['pasillo_cantidad']} ({_usd(v['pasillo_usd'])}) | Lead: {v['lead_cantidad']} ({_usd(v['lead_usd'])})",
     ]
     if v["cashea_cantidad"] > 0:

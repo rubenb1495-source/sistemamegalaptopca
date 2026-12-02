@@ -1015,17 +1015,15 @@ def crear_venta(
     if calc["total_cashea_usd"] > 0:
         from app.modelos_finanzas import VentaCasheaFinanzas
 
-        saldo_neto_cashea = (
-            cashea_calc["cashea_neto_por_cobrar_usd"]
-            if cashea_calc is not None
-            else calc["total_cashea_usd"]
-        )
+        # Momento 1 Contable: CxC Cashea se registra por el 100% del monto financiado
+        # (las comisiones/descuentos de Cashea se contabilizan en Momento 2 al liquidar/conciliar).
+        monto_financiado_100 = Decimal(calc["total_cashea_usd"]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         cxc_cashea = CuentaPorCobrar(
             venta_id=venta.id,
             tipo=TipoCuentaPorCobrar.CASHEA.value,
             cliente_id=datos.cliente_id,
-            monto_original_usd=calc["total_cashea_usd"],
-            saldo_pendiente_usd=saldo_neto_cashea,
+            monto_original_usd=monto_financiado_100,
+            saldo_pendiente_usd=monto_financiado_100,
             estado=EstadoCuentaPorCobrar.PENDIENTE.value,
         )
         bd.add(cxc_cashea)
@@ -1086,14 +1084,37 @@ def crear_venta(
 
     total_vta_usd = Decimal(calc["total_promo_usd"] or 0)
     saldo_cxc_usd = Decimal(calc["falta_usd_promo"] or 0) if calc["estado"] == EstadoVenta.CON_SALDO.value else Decimal("0")
-    cobrado_usd = max(Decimal("0"), total_vta_usd - saldo_cxc_usd)
+    total_cashea_fin_usd = Decimal(calc["total_cashea_usd"] or 0).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     lineas_vta: list[dict[str, Any]] = []
-    if cobrado_usd > 0:
-        lineas_vta.append({"cuenta_codigo": "1.1.01", "debe_usd": cobrado_usd, "haber_usd": Decimal("0"), "nota": f"Cobro {numero_venta}"})
-    if saldo_cxc_usd > 0:
-        lineas_vta.append({"cuenta_codigo": "1.1.02", "debe_usd": saldo_cxc_usd, "haber_usd": Decimal("0"), "nota": f"CxC {numero_venta}"})
-    if total_vta_usd > 0:
-        lineas_vta.append({"cuenta_codigo": "4.1.01", "debe_usd": Decimal("0"), "haber_usd": total_vta_usd, "nota": f"Ingreso {numero_venta}"})
+    if total_cashea_fin_usd > 0:
+        # Momento 1 Cashea:
+        # Debe 1.1.01 (solo inicial líquida recibida en tienda)
+        # Debe 1.1.02.02 (100% del monto financiado por Cashea)
+        # Haber 4.1.01 (Ingresos por Ventas)
+        # (NO se registran gastos de comisiones Cashea todavía; eso ocurre en Momento 2 al liquidar).
+        inicial_liq_usd = (
+            Decimal(cashea_calc["inicial_cobrada_usd"] or 0).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if cashea_calc is not None
+            else max(Decimal("0"), total_vta_usd - total_cashea_fin_usd - saldo_cxc_usd)
+        )
+        ingreso_cashea_total = (inicial_liq_usd + total_cashea_fin_usd + saldo_cxc_usd).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if inicial_liq_usd > 0:
+            lineas_vta.append({"cuenta_codigo": "1.1.01", "debe_usd": inicial_liq_usd, "haber_usd": Decimal("0"), "nota": f"Inicial líquida Cashea {numero_venta}"})
+        lineas_vta.append({"cuenta_codigo": "1.1.02.02", "debe_usd": total_cashea_fin_usd, "haber_usd": Decimal("0"), "nota": f"CxC Cashea 100% financiado {numero_venta}"})
+        if saldo_cxc_usd > 0:
+            lineas_vta.append({"cuenta_codigo": "1.1.02", "debe_usd": saldo_cxc_usd, "haber_usd": Decimal("0"), "nota": f"CxC Cliente {numero_venta}"})
+        if ingreso_cashea_total > 0:
+            lineas_vta.append({"cuenta_codigo": "4.1.01", "debe_usd": Decimal("0"), "haber_usd": ingreso_cashea_total, "nota": f"Ingreso venta Cashea {numero_venta}"})
+    else:
+        cobrado_usd = max(Decimal("0"), total_vta_usd - saldo_cxc_usd)
+        if cobrado_usd > 0:
+            lineas_vta.append({"cuenta_codigo": "1.1.01", "debe_usd": cobrado_usd, "haber_usd": Decimal("0"), "nota": f"Cobro {numero_venta}"})
+        if saldo_cxc_usd > 0:
+            lineas_vta.append({"cuenta_codigo": "1.1.02", "debe_usd": saldo_cxc_usd, "haber_usd": Decimal("0"), "nota": f"CxC {numero_venta}"})
+        if total_vta_usd > 0:
+            lineas_vta.append({"cuenta_codigo": "4.1.01", "debe_usd": Decimal("0"), "haber_usd": total_vta_usd, "nota": f"Ingreso {numero_venta}"})
 
     costo_eq_vta = sum((Decimal(d["costo_total_snapshot_usd"] or 0) for d in calc["detalles"] if d["equipo"] is not None), Decimal("0"))
     costo_comp_vta = sum((Decimal(d["costo_total_snapshot_usd"] or 0) for d in calc["detalles"] if d["equipo"] is None), Decimal("0"))
@@ -1120,36 +1141,9 @@ def crear_venta(
                 lineas_vta.append({"cuenta_codigo": "6.1.01", "debe_usd": com_usd, "haber_usd": Decimal("0"), "nota": f"Comisión {asesor_v.nombre}"})
                 lineas_vta.append({"cuenta_codigo": "2.1.02", "debe_usd": Decimal("0"), "haber_usd": com_usd, "nota": f"Comisión por pagar {numero_venta}"})
 
-    # Comisiones e Impuestos de Cashea (8.1.01 Comisiones + 9.1.01 Impuestos vs 1.1.02 CxC Cashea)
-    if cashea_calc is not None and cashea_calc["cashea_total_cargos_usd"] > 0:
-        com_cashea = cashea_calc["cashea_comision_venta_usd"] + cashea_calc["cashea_comision_financiado_usd"]
-        imp_cashea = cashea_calc["cashea_iva_usd"] + cashea_calc["cashea_islr_usd"]
-        if com_cashea > 0:
-            lineas_vta.append(
-                {
-                    "cuenta_codigo": "8.1.01",
-                    "debe_usd": com_cashea,
-                    "haber_usd": Decimal("0"),
-                    "nota": f"Comisiones Cashea (4%+4%) {numero_venta}",
-                }
-            )
-        if imp_cashea > 0:
-            lineas_vta.append(
-                {
-                    "cuenta_codigo": "9.1.01",
-                    "debe_usd": imp_cashea,
-                    "haber_usd": Decimal("0"),
-                    "nota": f"IVA 16% + ISLR 2% Cashea {numero_venta}",
-                }
-            )
-        lineas_vta.append(
-            {
-                "cuenta_codigo": "1.1.02",
-                "debe_usd": Decimal("0"),
-                "haber_usd": cashea_calc["cashea_total_cargos_usd"],
-                "nota": f"Descuento cargos Cashea sobre CxC {numero_venta}",
-            }
-        )
+    # Momento 1 Cashea: NO registrar gastos de comisiones Cashea al emitir la venta.
+    # Las comisiones reales / impuestos / factoring de Cashea se contabilizan en Momento 2
+    # cuando Cashea deposita y se liquida/concilia la orden en /api/finanzas/cashea.
 
     # Vuelto en Bs por Pago Móvil (calculado a tasa USDT, plazo próximo día hábil en la mañana)
     vuelto_pm_creado = None
@@ -1159,8 +1153,18 @@ def crear_venta(
         from app.servicios.tasas_externas import calcular_fecha_valor_bcv
 
         vpm_usd = Decimal(datos.vuelto_pago_movil.monto_usd).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        tasa_usdt_vpm = Decimal(calc["tasa_usdt"] or calc["tasa_bcv"] or Decimal("1"))
-        vpm_bs = (vpm_usd * tasa_usdt_vpm).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        tipo_tasa_vpm = (datos.vuelto_pago_movil.tipo_tasa or "USDT").upper()
+        tasa_usdt_ref = Decimal(calc["tasa_usdt"] or calc["tasa_bcv"] or Decimal("1"))
+        tasa_bcv_ref = Decimal(calc["tasa_bcv"] or calc["tasa_usdt"] or Decimal("1"))
+        if tipo_tasa_vpm == "BCV":
+            tasa_aplicada_vpm = tasa_bcv_ref
+            vpm_bs = (vpm_usd * tasa_aplicada_vpm).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        elif tipo_tasa_vpm == "BS_EXACTO" and datos.vuelto_pago_movil.monto_bs is not None:
+            vpm_bs = Decimal(datos.vuelto_pago_movil.monto_bs).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            tasa_aplicada_vpm = (vpm_bs / vpm_usd).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if vpm_usd > 0 else tasa_usdt_ref
+        else:
+            tasa_aplicada_vpm = tasa_usdt_ref
+            vpm_bs = (vpm_usd * tasa_aplicada_vpm).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         fecha_limite = calcular_fecha_valor_bcv(fecha_op + timedelta(days=1))
         vuelto_pm_creado = VueltoPagoMovil(
             venta_id=venta.id,
@@ -1169,12 +1173,12 @@ def crear_venta(
             fecha_venta=fecha_op,
             fecha_limite_pago=fecha_limite,
             monto_usd=vpm_usd,
-            tasa_usdt_aplicada=tasa_usdt_vpm,
+            tasa_usdt_aplicada=tasa_aplicada_vpm,
             monto_bs=vpm_bs,
             telefono_destino=datos.vuelto_pago_movil.telefono_destino.strip(),
             cedula_destino=datos.vuelto_pago_movil.cedula_destino.strip(),
             banco_destino=datos.vuelto_pago_movil.banco_destino.strip(),
-            nota=datos.vuelto_pago_movil.nota.strip() or f"Vuelto Pago Móvil nota {numero_venta}",
+            nota=datos.vuelto_pago_movil.nota.strip() or f"Vuelto Pago Móvil nota {numero_venta} ({tipo_tasa_vpm})",
             estado="PENDIENTE",
         )
         bd.add(vuelto_pm_creado)
@@ -1191,7 +1195,7 @@ def crear_venta(
                 "cuenta_codigo": "2.1.01",
                 "debe_usd": Decimal("0"),
                 "haber_usd": vpm_usd,
-                "nota": f"Vuelto por pagar Pago Móvil (Bs {vpm_bs:,.2f} a USDT {tasa_usdt_vpm}) {numero_venta}",
+                "nota": f"Vuelto por pagar Pago Móvil (Bs {vpm_bs:,.2f} a {tipo_tasa_vpm} {tasa_aplicada_vpm}) {numero_venta}",
             }
         )
 
@@ -1464,6 +1468,7 @@ def registrar_devolucion(
 
 
 @enrutador.get("/ventas/{venta_id}/etiqueta-envio")
+@enrutador.get("/ventas/{venta_id}/etiqueta-envio-pdf")
 def descargar_etiqueta_envio_pdf(
     venta_id: int,
     bultos: int | None = Query(default=None, ge=1, le=99),

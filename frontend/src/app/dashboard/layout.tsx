@@ -21,15 +21,18 @@ import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
+  PieChart,
   Plane,
   Receipt,
   RefreshCw,
   RotateCcw,
   ScanBarcode,
   Shield,
+  ShieldCheck,
   ShoppingBag,
   ShoppingCart,
   SlidersHorizontal,
+  Smartphone,
   TrendingUp,
   Truck,
   Users,
@@ -108,7 +111,10 @@ export default function DisenoDashboard({
       (rutaActual.startsWith("/dashboard/direccion") && !esDir) ||
       (rutaActual.startsWith("/dashboard/administracion") && !esDir) ||
       (rutaActual.startsWith("/dashboard/contabilidad") && !esDir);
-    if (rutaRestringidaAdmin && !esAdm) {
+    const rutaRestringidaVentasVivo =
+      rutaActual.startsWith("/dashboard/ventas-en-vivo") &&
+      !(esAdm || esDir || usuario.rol === "LIDER_VENTAS");
+    if ((rutaRestringidaAdmin && !esAdm) || rutaRestringidaVentasVivo) {
       setAvisoPermiso("No tienes permisos para acceder a esta sección.");
       router.replace(esDir ? "/dashboard/direccion" : "/dashboard/ventas/nueva");
     }
@@ -177,12 +183,7 @@ export default function DisenoDashboard({
           href: "/dashboard/ventas-en-vivo",
           etiqueta: "Ventas en Vivo (TV)",
           icono: <TrendingUp className="w-4 h-4 shrink-0" />,
-          visible:
-            esAdmin ||
-            esDirector ||
-            usuario.rol === "LIDER_VENTAS" ||
-            usuario.rol === "LIDER" ||
-            usuario.rol === "ENCARGADO_TIENDA",
+          visible: esAdmin || esDirector || usuario.rol === "LIDER_VENTAS",
         },
         {
           href: "/dashboard/cotizaciones",
@@ -278,6 +279,8 @@ export default function DisenoDashboard({
             esDirector ||
             usuario.rol === "ENCARGADO_TIENDA" ||
             usuario.rol === "LIDER" ||
+            usuario.rol === "LIDER_VENTAS" ||
+            usuario.rol === "ASESORA" ||
             usuario.rol === "TECNICO",
         },
         {
@@ -319,6 +322,42 @@ export default function DisenoDashboard({
           href: "/dashboard/contabilidad",
           etiqueta: "Contabilidad y Balance",
           icono: <BarChart3 className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || esDirector,
+        },
+        {
+          href: "/dashboard/finanzas/utilidades",
+          etiqueta: "Reparto Utilidades",
+          icono: <PieChart className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || esDirector,
+        },
+        {
+          href: "/dashboard/finanzas/vueltos",
+          etiqueta: "Vueltos Pago Móvil",
+          icono: <Smartphone className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || esDirector,
+        },
+        {
+          href: "/dashboard/administracion?tab=fiscal",
+          etiqueta: "Fiscal · SENIAT",
+          icono: <Receipt className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || esDirector,
+        },
+        {
+          href: "/dashboard/administracion?tab=nomina",
+          etiqueta: "Nómina y Laboral",
+          icono: <Users className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || esDirector,
+        },
+        {
+          href: "/dashboard/contabilidad?tab=prestamos",
+          etiqueta: "Préstamos",
+          icono: <Wallet className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || esDirector,
+        },
+        {
+          href: "/dashboard/finanzas/auditoria",
+          etiqueta: "Auditoría Interna",
+          icono: <ShieldCheck className="w-4 h-4 shrink-0" />,
           visible: esAdmin || esDirector,
         },
         {
@@ -383,7 +422,7 @@ export default function DisenoDashboard({
   };
 
   return (
-    <div className="min-h-screen flex text-[#000814] relative">
+    <div className="min-h-screen flex text-[#000814] relative isolate">
       {/* Sidebar escritorio claro translúcido (glassmorphism) */}
       <aside
         className={`hidden lg:flex lg:flex-col bg-white/80 backdrop-blur-lg border-r border-gray-200/70 shadow-[0_8px_30px_rgb(0,0,0,0.04)] shrink-0 z-20 transition-all duration-200 ${
@@ -564,7 +603,7 @@ export default function DisenoDashboard({
         {MARCA_MEGALAPTOP.usarImagenLogo && (
           <div
             aria-hidden="true"
-            className="marca-agua-sistema pointer-events-none select-none fixed inset-0 lg:left-64 z-0 flex items-center justify-center opacity-[0.04]"
+            className="marca-agua-sistema pointer-events-none select-none fixed inset-0 lg:left-64 -z-10 flex items-center justify-center opacity-[0.04]"
           >
             <img
               src={MARCA_MEGALAPTOP.rutasBrand.isotipo}
@@ -705,7 +744,7 @@ export default function DisenoDashboard({
           alCerrar={() => setModalClaveAbierto(false)}
         />
 
-        <main className="relative z-10 flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto min-w-0">
+        <main className="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto min-w-0">
           {avisoPermiso && (
             <div className="mb-4 flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
               <span className="flex items-center gap-2">

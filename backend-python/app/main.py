@@ -16,7 +16,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import admin_importacion, administracion, alertas, apertura, autenticacion, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, logistica, logistica_avanzada, operaciones, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import admin_importacion, administracion, alertas, apertura, autenticacion, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, logistica, logistica_avanzada, operaciones, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -25,6 +25,26 @@ from app.semilla_finanzas import ejecutar_semilla_finanzas
 def asegurar_columnas_compatibles() -> None:
     """Agrega columnas nuevas de forma idempotente en PostgreSQL y SQLite sin perder datos."""
     inspector = inspect(motor)
+    if inspector.has_table("instrumentos_financieros"):
+        cols_inst = {col["name"] for col in inspector.get_columns("instrumentos_financieros")}
+        for col_n, ddl_n in [
+            ("es_liquido", "BOOLEAN NOT NULL DEFAULT TRUE"),
+            ("activo_tesoreria", "BOOLEAN NOT NULL DEFAULT TRUE"),
+        ]:
+            if col_n not in cols_inst:
+                with motor.begin() as conexion:
+                    conexion.execute(text(f"ALTER TABLE instrumentos_financieros ADD COLUMN {col_n} {ddl_n}"))
+        with motor.begin() as conexion:
+            conexion.execute(
+                text(
+                    "UPDATE instrumentos_financieros "
+                    "SET es_liquido = FALSE, activo_tesoreria = FALSE "
+                    "WHERE LOWER(nombre) LIKE '%cashea%' "
+                    "OR LOWER(nombre) LIKE '%cuenta por cobrar%' "
+                    "OR LOWER(nombre) LIKE '%parte de pago%' "
+                    "OR LOWER(COALESCE(tipo_instrumento, '')) IN ('cashea', 'cxc', 'credito')"
+                )
+            )
     if inspector.has_table("ventas_detalle"):
         columnas = {col["name"] for col in inspector.get_columns("ventas_detalle")}
         if "descripcion_servicio" not in columnas:
@@ -140,6 +160,8 @@ def asegurar_columnas_compatibles() -> None:
             ("intentos_fallidos", "INTEGER NOT NULL DEFAULT 0"),
             ("cuenta_bloqueada", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("fecha_bloqueo", "TIMESTAMP NULL"),
+            ("google_sub", "VARCHAR(255) NULL"),
+            ("ultimo_acceso_en", "TIMESTAMP NULL"),
             ("fecha_ingreso", "DATE NULL"),
             ("cargo", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("salario_base_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
@@ -290,6 +312,14 @@ def asegurar_columnas_compatibles() -> None:
             ("costo_final_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
             ("grado_estetico", "VARCHAR(30) NOT NULL DEFAULT ''"),
             ("proceso_inicial", "VARCHAR(30) NOT NULL DEFAULT ''"),
+            ("windows_os", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("licencia_bios", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("gpu_video", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("ram_detectada", "VARCHAR(200) NOT NULL DEFAULT ''"),
+            ("disco_detectado", "VARCHAR(255) NOT NULL DEFAULT ''"),
+            ("bateria_salud_real", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("mac_address", "VARCHAR(80) NOT NULL DEFAULT ''"),
+            ("observaciones_tecnico", "TEXT NOT NULL DEFAULT ''"),
         ]
         for nombre_col, ddl_col in nuevas_eq:
             if nombre_col not in columnas_eq:
@@ -402,3 +432,5 @@ app.include_router(operaciones.enrutador)
 app.include_router(apertura.enrutador)
 app.include_router(flujo_importacion.enrutador)
 app.include_router(vueltos_y_metas.enrutador)
+app.include_router(preparacion_masiva.enrutador)
+app.include_router(recepcion_compras.enrutador)

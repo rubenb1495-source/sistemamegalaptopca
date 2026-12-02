@@ -154,8 +154,10 @@ def listar_ventas_cashea_finanzas(
     pend_usd = Decimal("0")
     pend_usdt = Decimal("0")
     pend_bs = Decimal("0")
+    financiado_pend_usd = Decimal("0")
     for r in filas:
         if r.estado != "COBRADO":
+            financiado_pend_usd += Decimal(r.monto_financiado_usd or 0)
             saldo_r = max(Decimal("0"), Decimal(r.cashea_neto_por_cobrar_usd or 0) - Decimal(r.monto_cobrado_usd or 0))
             pend_usd += saldo_r
             bcv = Decimal(r.tasa_bcv_aplicada or 0)
@@ -171,6 +173,7 @@ def listar_ventas_cashea_finanzas(
             "total_precio_regular_usdt": _r2(tot_reg_usdt),
             "total_precio_regular_bs": _r2(tot_reg_bs),
             "total_financiado_usd": _r2(tot_fin),
+            "total_financiado_pendiente_usd": _r2(financiado_pend_usd),
             "total_comision_venta_usd": _r2(tot_com_vta),
             "total_comision_financiado_usd": _r2(tot_com_fin),
             "total_iva_usd": _r2(tot_iva),
@@ -274,13 +277,14 @@ def registrar_cobro_cashea(
                 detail=f"La referencia/orden Cashea '{ref_limpia}' ya fue liquidada anteriormente (Pago #{duplicado.id}).",
             )
 
+    from app.servicios.tesoreria_guard import exigir_instrumento_liquido
+
     inst = (
         bd.query(InstrumentoFinanciero)
         .filter(InstrumentoFinanciero.id == datos.instrumento_destino_id, InstrumentoFinanciero.activo.is_(True))
         .first()
     )
-    if inst is None:
-        raise HTTPException(status_code=404, detail="Cuenta bancaria / instrumento de destino no encontrado.")
+    exigir_instrumento_liquido(inst, "cobro / liquidación Cashea")
 
     pendiente = max(Decimal("0"), _q2(Decimal(reg.cashea_neto_por_cobrar_usd or 0) - Decimal(reg.monto_cobrado_usd or 0)))
     monto_cobro = _q2(datos.monto_cobrado_usd) if datos.monto_cobrado_usd is not None else pendiente
@@ -325,23 +329,50 @@ def registrar_cobro_cashea(
     bd.flush()
 
     reg.monto_cobrado_usd = _q2(Decimal(reg.monto_cobrado_usd or 0) + monto_cobro)
-    reg.estado = (
-        "COBRADO"
-        if reg.monto_cobrado_usd >= Decimal(reg.cashea_neto_por_cobrar_usd or 0) - Decimal("0.01")
-        else "PARCIAL"
-    )
+    es_cobro_total = reg.monto_cobrado_usd >= Decimal(reg.cashea_neto_por_cobrar_usd or 0) - Decimal("0.01")
+    reg.estado = "COBRADO" if es_cobro_total else "PARCIAL"
     reg.fecha_cobro = fecha_op
     reg.instrumento_cobro_id = inst.id
     reg.pago_cobro_id = pago.id
     reg.referencia_cobro = datos.referencia.strip() or pago.referencia
 
+    # Momento 2 Contable Cashea:
+    # Debe 1.1.01 (neto real depositado en banco) + Debe 8.1.01 (comisiones/descuento real)
+    # Haber 1.1.02.02 (cancela 100% del monto financiado en CxC — Cashea)
+    cxc_cancelado = monto_cobro
+    descuento_cashea = Decimal("0.00")
     if reg.cxc_id is not None:
         cxc = bd.query(CuentaPorCobrar).filter(CuentaPorCobrar.id == reg.cxc_id).first()
         if cxc is not None:
-            cxc.saldo_pendiente_usd = max(Decimal("0"), _q2(Decimal(cxc.saldo_pendiente_usd or 0) - monto_cobro))
-            if cxc.saldo_pendiente_usd <= Decimal("0.01"):
+            if es_cobro_total:
+                cxc_cancelado = _q2(Decimal(cxc.saldo_pendiente_usd or 0))
+                descuento_cashea = max(Decimal("0.00"), _q2(cxc_cancelado - monto_cobro))
                 cxc.saldo_pendiente_usd = Decimal("0")
                 cxc.estado = EstadoCuentaPorCobrar.PAGADA.value
+            else:
+                cxc.saldo_pendiente_usd = max(Decimal("0"), _q2(Decimal(cxc.saldo_pendiente_usd or 0) - monto_cobro))
+                if cxc.saldo_pendiente_usd <= Decimal("0.01"):
+                    cxc.saldo_pendiente_usd = Decimal("0")
+                    cxc.estado = EstadoCuentaPorCobrar.PAGADA.value
+    elif es_cobro_total:
+        cxc_cancelado = _q2(Decimal(reg.monto_financiado_usd or monto_cobro))
+        descuento_cashea = max(Decimal("0.00"), _q2(cxc_cancelado - monto_cobro))
+
+    lineas_cobro: list[dict[str, Any]] = [
+        {"cuenta_codigo": "1.1.01", "debe_usd": monto_cobro, "haber_usd": 0, "nota": f"Depósito neto Cashea en {inst.nombre}"},
+    ]
+    if descuento_cashea > Decimal("0.00"):
+        lineas_cobro.append(
+            {"cuenta_codigo": "8.1.01", "debe_usd": descuento_cashea, "haber_usd": 0, "nota": f"Comisiones y cargos reales Cashea {reg.numero_nota}"}
+        )
+    excedente_cashea = max(Decimal("0.00"), _q2(monto_cobro - cxc_cancelado))
+    if excedente_cashea > Decimal("0.00"):
+        lineas_cobro.append(
+            {"cuenta_codigo": "4.2.01", "debe_usd": 0, "haber_usd": excedente_cashea, "nota": f"Excedente liquidación Cashea {reg.numero_nota}"}
+        )
+    lineas_cobro.append(
+        {"cuenta_codigo": "1.1.02.02", "debe_usd": 0, "haber_usd": cxc_cancelado, "nota": f"Cancelación 100% CxC Cashea {reg.numero_nota}"}
+    )
 
     asiento = crear_asiento_contable(
         bd=bd,
@@ -350,10 +381,7 @@ def registrar_cobro_cashea(
         descripcion=f"Cobro Depósito Cashea · Nota {reg.numero_nota} ({inst.nombre})",
         origen_tipo="COBRO_CASHEA",
         origen_id=reg.id,
-        lineas=[
-            {"cuenta_codigo": "1.1.01", "debe_usd": monto_cobro, "haber_usd": 0, "nota": f"Depósito en {inst.nombre}"},
-            {"cuenta_codigo": "1.1.02", "debe_usd": 0, "haber_usd": monto_cobro, "nota": f"Cancelación CxC Cashea {reg.numero_nota}"},
-        ],
+        lineas=lineas_cobro,
     )
     bd.commit()
 
@@ -621,13 +649,14 @@ def confirmar_liquidacion_cashea_lote(
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     """Liquida en lote las órdenes Cashea seleccionadas, ingresa 1 depósito en banco y genera asiento contable."""
+    from app.servicios.tesoreria_guard import exigir_instrumento_liquido
+
     inst = (
         bd.query(InstrumentoFinanciero)
         .filter(InstrumentoFinanciero.id == datos.instrumento_destino_id, InstrumentoFinanciero.activo.is_(True))
         .first()
     )
-    if inst is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instrumento destino no encontrado.")
+    exigir_instrumento_liquido(inst, "liquidación en lote Cashea")
 
     fecha_op = datos.fecha_deposito or obtener_fecha_hoy()
     tasa = bd.query(TasaDiaria).filter(TasaDiaria.fecha == fecha_op).first() or bd.query(TasaDiaria).order_by(TasaDiaria.fecha.desc()).first()
@@ -643,7 +672,6 @@ def confirmar_liquidacion_cashea_lote(
         reg = bd.query(VentaCasheaFinanzas).filter(VentaCasheaFinanzas.id == ord_item.cashea_id).first()
         if reg is None or reg.estado == "COBRADO":
             continue
-        pendiente = max(Decimal("0"), _q2(Decimal(reg.cashea_neto_por_cobrar_usd or 0) - Decimal(reg.monto_cobrado_usd or 0)))
         pagado = _q2(ord_item.monto_pagado_real_usd)
         reg.monto_cobrado_usd = _q2(Decimal(reg.monto_cobrado_usd or 0) + pagado)
         reg.estado = "COBRADO"
@@ -651,14 +679,16 @@ def confirmar_liquidacion_cashea_lote(
         reg.instrumento_cobro_id = inst.id
         reg.referencia_cobro = datos.referencia_bancaria.strip() or f"LOTE-CASHEA-{fecha_op.isoformat()}"
 
+        cxc_ord_cancelado = _q2(Decimal(reg.monto_financiado_usd or 0))
         if reg.cxc_id is not None:
             cxc = bd.query(CuentaPorCobrar).filter(CuentaPorCobrar.id == reg.cxc_id).first()
             if cxc is not None:
+                cxc_ord_cancelado = _q2(Decimal(cxc.saldo_pendiente_usd or reg.monto_financiado_usd or 0))
                 cxc.saldo_pendiente_usd = Decimal("0")
                 cxc.estado = EstadoCuentaPorCobrar.PAGADA.value
 
         total_pagado += pagado
-        total_cxc_cancelado += pendiente
+        total_cxc_cancelado += cxc_ord_cancelado
         notas_conciliadas += 1
         notas_lista.append(reg.numero_nota)
 
@@ -691,11 +721,11 @@ def confirmar_liquidacion_cashea_lote(
 
     lineas_asiento: list[dict[str, Any]] = [
         {"cuenta_codigo": "1.1.01", "debe_usd": total_pagado, "haber_usd": 0, "nota": f"Depósito lote Cashea en {inst.nombre}"},
-        {"cuenta_codigo": "1.1.02", "debe_usd": 0, "haber_usd": total_cxc_cancelado, "nota": f"Cancelación CxC Cashea ({notas_conciliadas} notas)"},
+        {"cuenta_codigo": "1.1.02.02", "debe_usd": 0, "haber_usd": total_cxc_cancelado, "nota": f"Cancelación 100% CxC Cashea ({notas_conciliadas} notas)"},
     ]
     diff = _q2(total_cxc_cancelado - total_pagado)
     if diff > Decimal("0"):
-        lineas_asiento.append({"cuenta_codigo": "8.1.01", "debe_usd": diff, "haber_usd": 0, "nota": "Ajuste diferencial liquidación Cashea"})
+        lineas_asiento.append({"cuenta_codigo": "8.1.01", "debe_usd": diff, "haber_usd": 0, "nota": "Comisiones y cargos reales liquidación Cashea"})
     elif diff < Decimal("0"):
         lineas_asiento.append({"cuenta_codigo": "4.2.01", "debe_usd": 0, "haber_usd": abs(diff), "nota": "Excedente liquidación Cashea"})
 

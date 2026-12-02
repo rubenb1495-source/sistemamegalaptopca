@@ -191,13 +191,13 @@ def test_venta_cashea_impacta_cxc_rentabilidad_y_contabilidad_cuadrada(entorno):
     assert dc["cashea_total_cargos_usd"] == 21.36
     assert dc["cashea_neto_por_cobrar_usd"] == 158.64
 
-    # Verificar CxC Cashea refleja bruto $180 y neto $158.64
+    # Verificar CxC Cashea refleja 100% financiado ($180) en Momento 1 (comisiones se descuentan al liquidar)
     cxc = client.get("/api/finanzas/cuentas-por-cobrar?tipo=CASHEA", headers=headers).json()
     assert len(cxc) == 1
     assert cxc[0]["monto_original_usd"] == 180.0
     assert cxc[0]["cashea_total_cargos_usd"] == 21.36
     assert cxc[0]["cashea_neto_por_cobrar_usd"] == 158.64
-    assert cxc[0]["saldo_pendiente_usd"] == 158.64
+    assert cxc[0]["saldo_pendiente_usd"] == 180.0
 
     # Verificar Rentabilidad Real descuenta los $21.36 de Cashea ($250 - $150 - $21.36 = $78.64)
     rent = client.get(f"/api/contabilidad/rentabilidad-ventas?fecha_inicio={hoy_str}&fecha_fin={hoy_str}", headers=headers).json()
@@ -205,14 +205,17 @@ def test_venta_cashea_impacta_cxc_rentabilidad_y_contabilidad_cuadrada(entorno):
     assert fila["cashea_total_cargos_usd"] == 21.36
     assert fila["utilidad_neta_usd"] == 78.64
 
-    # Verificar asiento contable cuadrado (Debe == Haber) con 8.1.01 ($19.20) y 9.1.01 ($2.16)
+    # Verificar asiento contable cuadrado (Debe == Haber) en Momento 1:
+    # 1.1.01 = $120.00 (inicial líquida), 1.1.02.02 = $180.00 (100% financiado CxC Cashea), sin 8.1.01 ni 9.1.01 aún
     asientos = client.get("/api/contabilidad/asientos?origen_tipo=VENTA", headers=headers).json()
     assert len(asientos) >= 1
     as_v = asientos[0]
     assert as_v["total_debe_usd"] == as_v["total_haber_usd"]
     cods = {d["cuenta_codigo"]: d["debe_usd"] for d in as_v["detalles"]}
-    assert cods.get("8.1.01") == 19.2
-    assert cods.get("9.1.01") == 2.16
+    assert cods.get("1.1.01") == 120.0
+    assert cods.get("1.1.02.02") == 180.0
+    assert "8.1.01" not in cods
+    assert "9.1.01" not in cods
 
     # Verificar que aparezca automáticamente en Administración / Finanzas -> /api/finanzas/cashea
     fin_c = client.get("/api/finanzas/cashea", headers=headers)
@@ -255,7 +258,8 @@ def test_venta_cashea_impacta_cxc_rentabilidad_y_contabilidad_cuadrada(entorno):
 
     as_cob = client.get("/api/contabilidad/asientos?origen_tipo=COBRO_CASHEA", headers=headers).json()
     assert len(as_cob) == 1
-    assert as_cob[0]["total_debe_usd"] == as_cob[0]["total_haber_usd"] == 158.64
+    # Momento 2: Debe 1.1.01 ($158.64) + Debe 8.1.01 ($21.36) = Haber 1.1.02.02 ($180.00)
+    assert as_cob[0]["total_debe_usd"] == as_cob[0]["total_haber_usd"] == 180.0
 
     # Verificar RBAC: ENCARGADO recibe 403 Forbidden en /api/finanzas/cashea
     from app.modelos import RolUsuario, Usuario

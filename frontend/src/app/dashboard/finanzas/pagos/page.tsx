@@ -45,7 +45,7 @@ export default function PaginaFinanzasPagos() {
         solicitarApi<CuentaPorCobrarResumen[]>(
           "/api/finanzas/cuentas-por-cobrar?tipo=CLIENTE&estado=PENDIENTE"
         ),
-        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
         solicitarApi<TasaHoy>("/api/tasas/hoy").catch(() => null),
       ]);
       setPagos(respPagos);

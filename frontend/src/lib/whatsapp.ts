@@ -433,10 +433,21 @@ export function formatearWhatsAppListaPrecios(
     }
   }
 
+  const contactoTxt =
+    lista.contacto_asesora?.texto_whatsapp?.trim() ||
+    (lista.contacto_asesora?.nombre && lista.contacto_asesora?.telefono
+      ? `${lista.contacto_asesora.nombre} · ${lista.contacto_asesora.telefono}`
+      : "CC Free Market / CC Gran Bazar · Valencia");
+
   lineas.push(
     "",
-    "🛡️ _Todos nuestros equipos incluyen 180 días de garantía MEGALAPTOP C.A.._",
-    "📲 WhatsApp: CC Free Market / CC Gran Bazar · Valencia"
+    "────────────────────",
+    "ℹ️ *CONDICIONES DE NUESTROS EQUIPOS:*",
+    "• Equipos *Refurbished (usados)* en excelente estado.",
+    "• *6 meses de garantía*.",
+    "• Batería con *aval mínimo de duración de 2 horas*.",
+    "────────────────────",
+    `📲 *Asesoría y Pedidos:* ${contactoTxt}`
   );
   return lineas.join("\n");
 }

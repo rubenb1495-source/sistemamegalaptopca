@@ -117,7 +117,7 @@ export default function PaginaTesoreria() {
       const sufijo = qs.toString() ? `?${qs.toString()}` : "";
 
       const [respInst, respMovs] = await Promise.all([
-        solicitarApi<InstrumentoSaldo[]>("/api/finanzas/instrumentos"),
+        solicitarApi<InstrumentoSaldo[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
         solicitarApi<RespuestaTesoreria>(`/api/tesoreria/movimientos${sufijo}`),
       ]);
       const NO_LIQUIDOS = new Set([

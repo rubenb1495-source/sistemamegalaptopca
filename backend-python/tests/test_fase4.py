@@ -484,7 +484,7 @@ def test_venta_cashea_con_inicial_divisas_aplica_precio_regular_estricto(cliente
     cxc_cashea = [c for c in cxc_lista if c["venta_id"] == vta["id"]]
     assert len(cxc_cashea) == 1
     assert cxc_cashea[0]["monto_original_usd"] == 160.0
-    assert cxc_cashea[0]["saldo_pendiente_usd"] == pytest.approx(141.33, abs=0.02)
+    assert cxc_cashea[0]["saldo_pendiente_usd"] == pytest.approx(160.0, abs=0.02)
 
 
 def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisiones_promo(

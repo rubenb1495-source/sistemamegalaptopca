@@ -302,48 +302,56 @@ def generar_pdf_recepcion_tecnica(orden: OrdenRecepcionTecnica) -> bytes:
         c.drawString(margen_x + 6, y, f"Costo de revisión técnica: {estado_rev}")
         y -= 16
 
-    # 5. Cláusulas Legales al pie (justificadas)
-    y_clausulas = max(y - 6, 175)
+    # 5. Cláusulas Legales al pie (justificadas y blindadas)
+    y_clausulas = max(y - 4, 218)
     if not es_garantia:
-        clausula_titulo = "CONDICIONES DEL SERVICIO TÉCNICO"
+        clausula_titulo = "CONDICIONES Y CLÁUSULAS DE SERVICIO TÉCNICO · MEGALAPTOP C.A."
         clausula_texto = (
-            "CONDICIONES DEL SERVICIO TÉCNICO: 1) El costo de la revisión técnica es de $10 USD; "
-            "dicho monto NO se cancela si el cliente decide realizar la reparación con nosotros. "
-            "2) En caso de que el equipo sea recibido apagado, no nos hacemos responsables por fallas "
-            "adicionales, previas u ocultas que presente el equipo al momento de la revisión o encendido. "
-            "3) MegaLaptop C.A. no se hace responsable por la pérdida de información o respaldo de datos; "
-            "el cliente debe retirar su equipo en un plazo máximo de 30 días continuos tras ser notificado."
+            "1) Diagnóstico y Presupuesto: La revisión técnica tiene un costo de $10 USD, 100% exonerables si el cliente "
+            "aprueba la reparación; presupuesto válido por 15 días continuos. "
+            "2) Respaldo de Datos: El cliente es único responsable de respaldar sus archivos, cuentas y licencias; MegaLaptop C.A. "
+            "no se responsabiliza por pérdida de datos por fallas previas, virus, formateo o maniobras técnicas. "
+            "3) Equipos Apagados, Mojados o con Falla Crítica: No es posible verificar pantalla, teclado, batería ni componentes "
+            "internos al recibirlos; las pruebas pueden revelar fallas ocultas sin responsabilidad ni reposición del taller. "
+            "4) Garantía de Reparación: 30 días continuos únicamente sobre la falla reparada y pieza sustituida (anulada por golpes, "
+            "humedad, daños eléctricos, manipulación por terceros, sellos rotos o software/virus). "
+            "5) Retiro y Abandono: 30 días continuos para retirar tras notificación o rechazo de presupuesto; pasados 60 días continuos "
+            "se considera en abandono para cubrir custodia y almacenaje. Entrega solo al titular o portador de este comprobante."
         )
         c.setFillColor(AMBAR_FONDO)
         c.setStrokeColor(AMBAR_BORDE)
     else:
-        clausula_titulo = "POLÍTICAS DE GARANTÍA · MEGALAPTOP C.A."
+        clausula_titulo = "POLÍTICAS Y CONDICIONES DE GARANTÍA · MEGALAPTOP C.A."
         clausula_texto = (
-            "POLÍTICAS DE GARANTÍA: 1) La garantía cubre exclusivamente defectos de fabricación o hardware "
-            "del equipo respaldado por su Nota de Venta original dentro del período vigente. "
-            "2) La garantía queda anulada en casos de golpes, humedad, derrame de líquidos, fluctuaciones "
-            "eléctricas, intervención de terceros o remoción de sellos de seguridad. "
-            "3) El tiempo estimado de diagnóstico y respuesta técnica será informado por nuestros canales oficiales; "
-            "MegaLaptop no se hace responsable por respaldo de software o datos personales."
+            "1) Cobertura y Nota Obligatoria: Garantía válida exclusivamente por defectos de fábrica dentro del plazo vigente "
+            "presentando obligatoriamente la Nota de Entrega original. "
+            "2) Evaluación Técnica: Toda solicitud pasa por revisión técnica de taller (aprox. 3 días hábiles); el estatus será "
+            "notificado por nuestros canales oficiales. "
+            "3) Resolución (Importante): La garantía contempla reparación o reemplazo del producto según corresponda; NO aplica reembolso de dinero. "
+            "4) Causales de Anulación: Queda anulada automáticamente por maltrato físico, golpes o líquidos, manipulación por terceros o "
+            "sellos rotos, daños eléctricos/cargadores no compatibles, fallas de software/virus (con costo adicional), y en pantallas "
+            "(probadas al entregar) solo se cubren circuitos internos o flex (no táctil, líneas, manchas ni marcación). "
+            "5) Respaldo y Retiro: MegaLaptop C.A. no se responsabiliza por pérdida de datos en revisión/reemplazo; 30 días continuos "
+            "para retirar tras notificación (60 días cláusula de custodia/abandono)."
         )
         c.setFillColor(COLOR_CLARO)
         c.setStrokeColor(COLOR_PRIMARIO)
 
     c.setLineWidth(1.0)
-    caja_h = 74
+    caja_h = 128
     c.roundRect(margen_x, y_clausulas - caja_h, ancho_util, caja_h, 5, fill=1, stroke=1)
     c.setFillColor(NEGRO)
-    c.setFont("Helvetica-Bold", 8)
-    c.drawString(margen_x + 8, y_clausulas - 13, clausula_titulo)
+    c.setFont("Helvetica-Bold", 7.8)
+    c.drawString(margen_x + 8, y_clausulas - 12, clausula_titulo)
     _dibujar_parrafo_justificado(
         c,
         clausula_texto,
         margen_x + 8,
-        y_clausulas - 25,
+        y_clausulas - 23,
         ancho_util - 16,
         font="Helvetica",
-        size=7.8,
-        leading=10.8,
+        size=7.0,
+        leading=9.4,
         color=NEGRO,
     )
 
