@@ -184,6 +184,8 @@ def asegurar_columnas_compatibles() -> None:
             ("horas_jornada_diaria", "NUMERIC(4, 2) NOT NULL DEFAULT 8.00"),
             ("cargo", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("salario_base_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
+            ("comision_pasillo_pct", "NUMERIC(5, 2) NOT NULL DEFAULT 0"),
+            ("comision_leads_pct", "NUMERIC(5, 2) NOT NULL DEFAULT 0"),
             ("bono_alimentacion_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
             ("bonos_fijos_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
             ("tipo_contrato", "VARCHAR(40) NOT NULL DEFAULT ''"),

@@ -1125,18 +1125,14 @@ def crear_venta(
         lineas_vta.append({"cuenta_codigo": "5.1.02", "debe_usd": costo_comp_vta, "haber_usd": Decimal("0"), "nota": f"COGS Productos {numero_venta}"})
         lineas_vta.append({"cuenta_codigo": "1.1.05", "debe_usd": Decimal("0"), "haber_usd": costo_comp_vta, "nota": f"Salida Inv. Prod. {numero_venta}"})
 
-    # Comisión por pagar según reglas Alfa (Pasillo/Lead)
+    # Comisión por pagar leyendo dinámicamente la doble escala de la ficha del empleado
     if datos.asesor_id is not None and total_vta_usd > 0:
         asesor_v = bd.query(Usuario).filter(Usuario.id == datos.asesor_id).first()
         if asesor_v is not None:
-            pct_com = Decimal("0")
-            if datos.origen_venta.value == "LEAD":
-                pct_com = Decimal("0.08")
-            elif asesor_v.rol in (RolUsuario.ENCARGADO_TIENDA.value, RolUsuario.LIDER.value, RolUsuario.LIDER_VENTAS.value):
-                pct_com = Decimal("0.05")
-            elif asesor_v.rol == RolUsuario.ASESORA.value:
-                pct_com = Decimal("0.01")
-            com_usd = (total_vta_usd * pct_com).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            from app.servicios.nomina_calculo import obtener_porcentaje_comision_empleado
+
+            pct_100 = obtener_porcentaje_comision_empleado(asesor_v, datos.origen_venta.value)
+            com_usd = (total_vta_usd * (pct_100 / Decimal("100"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if com_usd > 0:
                 lineas_vta.append({"cuenta_codigo": "6.1.01", "debe_usd": com_usd, "haber_usd": Decimal("0"), "nota": f"Comisión {asesor_v.nombre}"})
                 lineas_vta.append({"cuenta_codigo": "2.1.02", "debe_usd": Decimal("0"), "haber_usd": com_usd, "nota": f"Comisión por pagar {numero_venta}"})

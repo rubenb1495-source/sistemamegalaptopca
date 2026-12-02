@@ -91,6 +91,8 @@ class Usuario(Base):
     horas_jornada_diaria: Mapped[Decimal] = mapped_column(Numeric(4, 2), default=Decimal("8.00"), nullable=False)
     cargo: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     salario_base_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    comision_pasillo_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0"), nullable=False)
+    comision_leads_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0"), nullable=False)
     bono_alimentacion_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     bonos_fijos_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     tipo_contrato: Mapped[str] = mapped_column(String(40), default="", nullable=False)

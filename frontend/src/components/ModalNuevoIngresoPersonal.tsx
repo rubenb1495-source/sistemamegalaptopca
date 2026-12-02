@@ -40,6 +40,8 @@ export default function ModalNuevoIngresoPersonal({
   const [fechaIngreso, setFechaIngreso] = useState(fechaHoyCaracas());
   const [horasJornada, setHorasJornada] = useState("8");
   const [salarioBase, setSalarioBase] = useState("0");
+  const [comisionPasilloPct, setComisionPasilloPct] = useState("1");
+  const [comisionLeadsPct, setComisionLeadsPct] = useState("8");
   const [bonoAlimentacion, setBonoAlimentacion] = useState("0");
   const [bonosFijos, setBonosFijos] = useState("0");
   const [cuentaBancaria, setCuentaBancaria] = useState("");
@@ -79,6 +81,9 @@ export default function ModalNuevoIngresoPersonal({
           fecha_ingreso: fechaIngreso || null,
           horas_jornada_diaria: Math.max(1, Number(horasJornada) || 8),
           salario_base_usd: Math.max(0, Number(salarioBase) || 0),
+          sueldo_base_usd: Math.max(0, Number(salarioBase) || 0),
+          comision_pasillo_pct: Math.max(0, Math.min(100, Number(comisionPasilloPct) || 0)),
+          comision_leads_pct: Math.max(0, Math.min(100, Number(comisionLeadsPct) || 0)),
           bono_alimentacion_usd: Math.max(0, Number(bonoAlimentacion) || 0),
           bonos_fijos_usd: Math.max(0, Number(bonosFijos) || 0),
           cuenta_bancaria_pago: cuentaBancaria.trim(),
@@ -212,6 +217,30 @@ export default function ModalNuevoIngresoPersonal({
                   value={salarioBase}
                   onChange={(e) => setSalarioBase(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-[#1F3673] mb-1">% Com. Pasillo</label>
+                <input
+                  type="number"
+                  step="0.25"
+                  min="0"
+                  max="100"
+                  value={comisionPasilloPct}
+                  onChange={(e) => setComisionPasilloPct(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#1F3673]/30 bg-white font-bold text-[#1F3673]"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-[#0FA8E0] mb-1">% Com. Leads</label>
+                <input
+                  type="number"
+                  step="0.25"
+                  min="0"
+                  max="100"
+                  value={comisionLeadsPct}
+                  onChange={(e) => setComisionLeadsPct(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#0FA8E0]/40 bg-white font-bold text-[#152652]"
                 />
               </div>
               <div>

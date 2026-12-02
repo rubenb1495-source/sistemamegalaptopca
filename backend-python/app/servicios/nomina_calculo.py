@@ -149,3 +149,39 @@ def calcular_nomina_quincena(
         "faltante_sueldo": float(faltante_sueldo),
         "quincena_pagada_completa": quincena_pagada_completa,
     }
+
+
+ORIGENES_LEAD_DIGITALES: frozenset[str] = frozenset({
+    "LEAD",
+    "WHATSAPP",
+    "INSTAGRAM",
+    "TIKTOK",
+    "FACEBOOK",
+    "ADS",
+    "ONLINE",
+})
+
+
+def obtener_porcentaje_comision_empleado(asesor: Any, origen_venta: str | None) -> Decimal:
+    """Devuelve el porcentaje (0..100) leyendo la doble escala de la ficha del empleado.
+    Si el empleado tiene configurado `comision_pasillo_pct` o `comision_leads_pct` (> 0),
+    usa estrictamente la ficha; en caso contrario aplica el fallback heredado por rol.
+    """
+    if asesor is None:
+        return Decimal("0.00")
+    orig = (origen_venta or "PASILLO").strip().upper()
+    es_lead = orig in ORIGENES_LEAD_DIGITALES
+
+    pct_pasillo = _q2(getattr(asesor, "comision_pasillo_pct", 0) or 0)
+    pct_leads = _q2(getattr(asesor, "comision_leads_pct", 0) or 0)
+    if pct_pasillo > Decimal("0") or pct_leads > Decimal("0"):
+        return pct_leads if es_lead else pct_pasillo
+
+    rol = (getattr(asesor, "rol", "") or "").upper()
+    if es_lead:
+        return Decimal("8.00")
+    if rol in ("ENCARGADO_TIENDA", "ENCARGADO", "LIDER", "LIDER_VENTAS", "LIDER_COMERCIAL"):
+        return Decimal("5.00")
+    if rol == "ASESORA":
+        return Decimal("1.00")
+    return Decimal("0.00")

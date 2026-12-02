@@ -72,7 +72,16 @@ class UsuarioSalida(BaseModel):
     fecha_egreso: date | None = None
     horas_jornada_diaria: Decimal = Decimal("8.00")
     salario_base_usd: Decimal = Decimal("0")
+    sueldo_base_usd: Decimal | None = None
+    comision_pasillo_pct: Decimal = Decimal("0")
+    comision_leads_pct: Decimal = Decimal("0")
     bono_alimentacion_usd: Decimal = Decimal("0")
+
+    @model_validator(mode="after")
+    def _sync_sueldo_salida(self) -> "UsuarioSalida":
+        if self.sueldo_base_usd is None:
+            self.sueldo_base_usd = self.salario_base_usd
+        return self
     bonos_fijos_usd: Decimal = Decimal("0")
     activo: bool
     motivo_estado: str | None = None
@@ -111,6 +120,9 @@ class UsuarioCrearEntrada(BaseModel):
     fecha_egreso: date | None = None
     horas_jornada_diaria: Decimal = Field(default=Decimal("8.00"), gt=Decimal("0"), le=Decimal("24"))
     salario_base_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
+    sueldo_base_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    comision_pasillo_pct: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("100"))
+    comision_leads_pct: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("100"))
     bono_alimentacion_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     bonos_fijos_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
 
@@ -160,6 +172,9 @@ class UsuarioActualizarEntrada(BaseModel):
     fecha_egreso: date | None = None
     horas_jornada_diaria: Decimal = Field(default=Decimal("8.00"), gt=Decimal("0"), le=Decimal("24"))
     salario_base_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
+    sueldo_base_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    comision_pasillo_pct: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("100"))
+    comision_leads_pct: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("100"))
     bono_alimentacion_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     bonos_fijos_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
 

@@ -38,6 +38,11 @@ export interface Usuario {
   fecha_ingreso?: string | null;
   fecha_egreso?: string | null;
   horas_jornada_diaria?: number;
+  cargo?: string;
+  salario_base_usd?: number;
+  sueldo_base_usd?: number;
+  comision_pasillo_pct?: number;
+  comision_leads_pct?: number;
   tiene_acceso?: boolean;
   debe_cambiar_clave?: boolean;
   intentos_fallidos?: number;

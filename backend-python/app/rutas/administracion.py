@@ -1500,6 +1500,9 @@ def listar_personal_pago_rapido(
                 "fecha_egreso": u.fecha_egreso.isoformat() if getattr(u, "fecha_egreso", None) else None,
                 "horas_jornada_diaria": float(getattr(u, "horas_jornada_diaria", None) or Decimal("8.00")),
                 "salario_base_usd": _r2(sal),
+                "sueldo_base_usd": _r2(sal),
+                "comision_pasillo_pct": float(getattr(u, "comision_pasillo_pct", 0) or 0),
+                "comision_leads_pct": float(getattr(u, "comision_leads_pct", 0) or 0),
                 "bonos_mensuales_usd": _r2(alim + fijos),
                 "quincena_sugerida_usd": _r2(quincena_sug),
                 "saldo_prestamos_adelantos_usd": _r2(saldo_deudas),
@@ -2023,6 +2026,9 @@ class NuevoIngresoPersonalEntrada(BaseModel):
     fecha_egreso: date | None = None
     horas_jornada_diaria: Decimal = Field(default=Decimal("8.00"), gt=Decimal("0"), le=Decimal("24"))
     salario_base_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
+    sueldo_base_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    comision_pasillo_pct: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("100"))
+    comision_leads_pct: Decimal = Field(default=Decimal("0"), ge=Decimal("0"), le=Decimal("100"))
     bono_alimentacion_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     bonos_fijos_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     tipo_contrato: str = Field(default="", max_length=40)
@@ -2092,7 +2098,9 @@ def registrar_nuevo_ingreso_unificado(
         emp.fecha_ingreso = datos.fecha_ingreso
         emp.fecha_egreso = datos.fecha_egreso
         emp.horas_jornada_diaria = datos.horas_jornada_diaria
-        emp.salario_base_usd = _q2(datos.salario_base_usd)
+        emp.salario_base_usd = _q2(datos.sueldo_base_usd if datos.sueldo_base_usd is not None else datos.salario_base_usd)
+        emp.comision_pasillo_pct = _q2(datos.comision_pasillo_pct)
+        emp.comision_leads_pct = _q2(datos.comision_leads_pct)
         emp.bono_alimentacion_usd = _q2(datos.bono_alimentacion_usd)
         emp.bonos_fijos_usd = _q2(datos.bonos_fijos_usd)
         emp.tipo_contrato = datos.tipo_contrato.strip()
@@ -2123,7 +2131,9 @@ def registrar_nuevo_ingreso_unificado(
             fecha_ingreso=datos.fecha_ingreso or obtener_fecha_hoy(),
             fecha_egreso=datos.fecha_egreso,
             horas_jornada_diaria=datos.horas_jornada_diaria,
-            salario_base_usd=_q2(datos.salario_base_usd),
+            salario_base_usd=_q2(datos.sueldo_base_usd if datos.sueldo_base_usd is not None else datos.salario_base_usd),
+            comision_pasillo_pct=_q2(datos.comision_pasillo_pct),
+            comision_leads_pct=_q2(datos.comision_leads_pct),
             bono_alimentacion_usd=_q2(datos.bono_alimentacion_usd),
             bonos_fijos_usd=_q2(datos.bonos_fijos_usd),
             tipo_contrato=datos.tipo_contrato.strip(),
@@ -2158,6 +2168,9 @@ def registrar_nuevo_ingreso_unificado(
         "tiene_acceso": emp.tiene_acceso,
         "fecha_ingreso": emp.fecha_ingreso.isoformat() if emp.fecha_ingreso else None,
         "salario_base_usd": _r2(emp.salario_base_usd),
+        "sueldo_base_usd": _r2(emp.salario_base_usd),
+        "comision_pasillo_pct": float(getattr(emp, "comision_pasillo_pct", 0) or 0),
+        "comision_leads_pct": float(getattr(emp, "comision_leads_pct", 0) or 0),
         "mensaje": f"Registro unificado guardado para {emp.nombre}.",
     }
 
@@ -2262,13 +2275,21 @@ def obtener_ficha_integral_empleado(
         },
         "paquete_salarial": {
             "salario_base_usd": _r2(sal),
+            "sueldo_base_usd": _r2(sal),
+            "comision_pasillo_pct": float(getattr(emp, "comision_pasillo_pct", 0) or 0),
+            "comision_leads_pct": float(getattr(emp, "comision_leads_pct", 0) or 0),
             "bono_alimentacion_usd": _r2(alim),
             "bonos_fijos_usd": _r2(fijos),
             "total_mensual_usd": _r2(total_mens),
             "quincena_base_usd": _r2(total_mens / Decimal("2")),
             "salario_diario_usd": _r2(sal_diario),
             "salario_hora_usd": _r2(sal_hora),
-            "esquema_comision": _esquema_comision_resumen(emp.rol),
+            "esquema_comision": (
+                f"Pasillo {float(getattr(emp, 'comision_pasillo_pct', 0) or 0):g}% · "
+                f"Leads {float(getattr(emp, 'comision_leads_pct', 0) or 0):g}%"
+                if (float(getattr(emp, "comision_pasillo_pct", 0) or 0) > 0 or float(getattr(emp, "comision_leads_pct", 0) or 0) > 0)
+                else _esquema_comision_resumen(emp.rol)
+            ),
         },
         "estado_quincena_actual": estado_q,
         "resumen_deudas": {

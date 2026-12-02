@@ -160,6 +160,9 @@ export default function PaginaPersonalYUsuarios() {
   const [fechaIngreso, setFechaIngreso] = useState("");
   const [fechaEgreso, setFechaEgreso] = useState("");
   const [horasJornada, setHorasJornada] = useState("8");
+  const [sueldoBaseUsd, setSueldoBaseUsd] = useState("0");
+  const [comisionPasilloPct, setComisionPasilloPct] = useState("0");
+  const [comisionLeadsPct, setComisionLeadsPct] = useState("0");
   const [sucursalId, setSucursalId] = useState<string>("");
   const [tieneAcceso, setTieneAcceso] = useState(false);
   const [usuarioAcceso, setUsuarioAcceso] = useState("");
@@ -242,6 +245,9 @@ export default function PaginaPersonalYUsuarios() {
     setFechaIngreso("");
     setFechaEgreso("");
     setHorasJornada("8");
+    setSueldoBaseUsd("0");
+    setComisionPasilloPct("1");
+    setComisionLeadsPct("8");
     setSucursalId("");
     setTieneAcceso(false);
     setCorreo("");
@@ -261,6 +267,9 @@ export default function PaginaPersonalYUsuarios() {
     setFechaIngreso(u.fecha_ingreso || "");
     setFechaEgreso(u.fecha_egreso || "");
     setHorasJornada(String(u.horas_jornada_diaria ?? 8));
+    setSueldoBaseUsd(String(u.sueldo_base_usd ?? u.salario_base_usd ?? 0));
+    setComisionPasilloPct(String(u.comision_pasillo_pct ?? 0));
+    setComisionLeadsPct(String(u.comision_leads_pct ?? 0));
     setSucursalId(u.sucursal ? String(u.sucursal.id) : "");
     setTieneAcceso(u.tiene_acceso !== false);
     setCorreo(u.correo || "");
@@ -326,6 +335,10 @@ export default function PaginaPersonalYUsuarios() {
         fecha_ingreso: fechaIngreso || null,
         fecha_egreso: fechaEgreso || null,
         horas_jornada_diaria: Math.max(1, Number(horasJornada) || 8),
+        salario_base_usd: Math.max(0, Number(sueldoBaseUsd) || 0),
+        sueldo_base_usd: Math.max(0, Number(sueldoBaseUsd) || 0),
+        comision_pasillo_pct: Math.max(0, Math.min(100, Number(comisionPasilloPct) || 0)),
+        comision_leads_pct: Math.max(0, Math.min(100, Number(comisionLeadsPct) || 0)),
         modalidad,
         telefono: telefono.trim(),
         cedula: cedula.trim(),
@@ -854,6 +867,62 @@ export default function PaginaPersonalYUsuarios() {
                     onChange={(e) => setHorasJornada(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                   />
+                </div>
+              </div>
+
+              {/* Bloque Esquema de Remuneración */}
+              <div className="rounded-xl border border-[#1F3673]/20 bg-[#EDF3FA]/60 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-black uppercase text-[#152652]">
+                    Esquema de Remuneración
+                  </p>
+                  <span className="text-[11px] text-slate-600 tabular-nums">
+                    Quincena: <strong>${((Number(sueldoBaseUsd) || 0) / 2).toFixed(2)}</strong> · Diario:{" "}
+                    <strong>${((Number(sueldoBaseUsd) || 0) / 30).toFixed(2)}</strong>
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Sueldo Mensual (USD)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={sueldoBaseUsd}
+                      onChange={(e) => setSueldoBaseUsd(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#1F3673] mb-1">
+                      % Comisión Pasillo
+                    </label>
+                    <input
+                      type="number"
+                      step="0.25"
+                      min="0"
+                      max="100"
+                      value={comisionPasilloPct}
+                      onChange={(e) => setComisionPasilloPct(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-[#1F3673]/30 bg-white text-sm font-bold text-[#1F3673] tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#0FA8E0] mb-1">
+                      % Comisión Leads
+                    </label>
+                    <input
+                      type="number"
+                      step="0.25"
+                      min="0"
+                      max="100"
+                      value={comisionLeadsPct}
+                      onChange={(e) => setComisionLeadsPct(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-[#0FA8E0]/40 bg-white text-sm font-bold text-[#152652] tabular-nums"
+                    />
+                  </div>
                 </div>
               </div>
 

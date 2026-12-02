@@ -137,23 +137,14 @@ def _resolver_sucursal_id(bd: Session, sucursal_id: int | None, sucursal: str | 
 
 
 def _calcular_pct_y_comision(venta: Venta, origen_norm: str) -> tuple[Decimal, Decimal]:
+    from app.servicios.nomina_calculo import obtener_porcentaje_comision_empleado
+
     total = _q2(venta.total_promo_usd)
     asesor = venta.asesor
     if asesor is None or total <= Decimal("0"):
         return Decimal("0.00"), Decimal("0.00")
-    if origen_norm == "LEAD":
-        pct = Decimal("0.08")
-    elif asesor.rol in (
-        RolUsuario.ENCARGADO_TIENDA.value,
-        RolUsuario.LIDER.value,
-        RolUsuario.LIDER_VENTAS.value,
-    ):
-        pct = Decimal("0.05")
-    elif asesor.rol == RolUsuario.ASESORA.value:
-        pct = Decimal("0.01")
-    else:
-        pct = Decimal("0.00")
-    return _q2(pct * Decimal("100")), _q2(total * pct)
+    pct_100 = obtener_porcentaje_comision_empleado(asesor, origen_norm)
+    return pct_100, _q2(total * (pct_100 / Decimal("100")))
 
 
 def _descripcion_linea_venta(det: VentaDetalle) -> tuple[str, str]:

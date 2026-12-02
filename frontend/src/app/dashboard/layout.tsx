@@ -330,6 +330,30 @@ export default function DisenoDashboard({
       titulo: "Finanzas",
       enlaces: [
         {
+          href: "/dashboard/fiscal",
+          etiqueta: "Gestión Fiscal",
+          icono: <Receipt className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || esDirector,
+        },
+        {
+          href: "/dashboard/laboral",
+          etiqueta: "Gestión Laboral",
+          icono: <Users className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || esDirector,
+        },
+        {
+          href: "/dashboard/contable",
+          etiqueta: "Gestión Contable",
+          icono: <BarChart3 className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || esDirector,
+        },
+        {
+          href: "/dashboard/auditoria",
+          etiqueta: "Auditoría",
+          icono: <Shield className="w-4 h-4 shrink-0" />,
+          visible: esAdmin || esDirector,
+        },
+        {
           href: "/dashboard/administracion",
           etiqueta: "Depto. Administración",
           icono: <FileSpreadsheet className="w-4 h-4 shrink-0" />,

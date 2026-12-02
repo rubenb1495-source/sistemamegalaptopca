@@ -148,7 +148,9 @@ def crear_usuario(
         fecha_ingreso=datos.fecha_ingreso,
         fecha_egreso=datos.fecha_egreso,
         horas_jornada_diaria=datos.horas_jornada_diaria,
-        salario_base_usd=datos.salario_base_usd,
+        salario_base_usd=datos.sueldo_base_usd if datos.sueldo_base_usd is not None else datos.salario_base_usd,
+        comision_pasillo_pct=datos.comision_pasillo_pct,
+        comision_leads_pct=datos.comision_leads_pct,
         bono_alimentacion_usd=datos.bono_alimentacion_usd,
         bonos_fijos_usd=datos.bonos_fijos_usd,
         activo=True,
@@ -209,6 +211,12 @@ def actualizar_usuario(
     usuario.fecha_ingreso = datos.fecha_ingreso
     usuario.fecha_egreso = datos.fecha_egreso
     usuario.horas_jornada_diaria = datos.horas_jornada_diaria
+    usuario.cargo = datos.cargo.strip() or usuario.cargo
+    usuario.salario_base_usd = datos.sueldo_base_usd if datos.sueldo_base_usd is not None else datos.salario_base_usd
+    usuario.comision_pasillo_pct = datos.comision_pasillo_pct
+    usuario.comision_leads_pct = datos.comision_leads_pct
+    usuario.bono_alimentacion_usd = datos.bono_alimentacion_usd
+    usuario.bonos_fijos_usd = datos.bonos_fijos_usd
 
     if datos.tiene_acceso:
         from sqlalchemy import func as sqla_func
