@@ -32,6 +32,15 @@ interface AuditItem {
   datos_nuevos?: string | Record<string, unknown>;
 }
 
+const FILTROS_OPERATIVOS = [
+  { id: "TODAS", label: "Todas" },
+  { id: "ANULACION", label: "Anulaciones" },
+  { id: "PRECIO", label: "Precios / Costos" },
+  { id: "CASHEA", label: "Órdenes Cashea" },
+  { id: "SIN_CARGADOR", label: "Sin Cargador" },
+  { id: "TRASLADO", label: "Traslados" },
+];
+
 export default function AuditoriaUnificadaPage() {
   const { usuario } = usarSesion();
   const hoy = fechaHoyCaracas();
@@ -39,6 +48,7 @@ export default function AuditoriaUnificadaPage() {
   const [desde, setDesde] = useState(`${hoy.slice(0, 7)}-01`);
   const [hasta, setHasta] = useState(hoy);
   const [busqueda, setBusqueda] = useState("");
+  const [filtroOperativo, setFiltroOperativo] = useState("TODAS");
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [logs, setLogs] = useState<AuditItem[]>([]);
@@ -79,10 +89,24 @@ export default function AuditoriaUnificadaPage() {
     );
   }
 
-  const logsSeguridad = logs.filter((l) => (l.modulo || "").toUpperCase().includes("SEGURIDAD") || (l.accion || "").toUpperCase().includes("LOGIN") || (l.accion || "").toUpperCase().includes("PASSKEY"));
+  const logsSeguridad = logs.filter(
+    (l) =>
+      (l.modulo || "").toUpperCase().includes("SEGURIDAD") ||
+      (l.accion || "").toUpperCase().includes("LOGIN") ||
+      (l.accion || "").toUpperCase().includes("PASSKEY") ||
+      (l.accion || "").toUpperCase().includes("MAGIC")
+  );
   const logsOperativos = logs.filter((l) => !logsSeguridad.includes(l));
 
   const listaActiva = (tab === "seguridad" ? logsSeguridad : logsOperativos).filter((l) => {
+    if (tab === "operativa" && filtroOperativo !== "TODAS") {
+      const blob = `${l.modulo} ${l.accion} ${typeof l.datos_nuevos === "string" ? l.datos_nuevos : JSON.stringify(l.datos_nuevos || "")}`.toUpperCase();
+      if (filtroOperativo === "ANULACION" && !blob.includes("ANUL")) return false;
+      if (filtroOperativo === "PRECIO" && !(blob.includes("PRECIO") || blob.includes("COSTO"))) return false;
+      if (filtroOperativo === "CASHEA" && !blob.includes("CASHEA")) return false;
+      if (filtroOperativo === "SIN_CARGADOR" && !blob.includes("CARGADOR")) return false;
+      if (filtroOperativo === "TRASLADO" && !blob.includes("TRASLADO")) return false;
+    }
     const q = busqueda.trim().toLowerCase();
     if (!q) return true;
     return `${l.usuario || l.usuario_nombre || ""} ${l.modulo} ${l.accion} ${l.registro_id || ""}`.toLowerCase().includes(q);
@@ -109,7 +133,7 @@ export default function AuditoriaUnificadaPage() {
   return (
     <ModulePanelLayout
       titulo="Auditoría y Seguridad del Sistema"
-      subtitulo="Registro de accesos (Clave, Passkey, Google, Magic Link), auditoría operativa y respaldos de base de datos."
+      subtitulo="Bitácora de actividad y accesos, auditoría operativa (anulaciones, precios/costos, Cashea, sin cargador, traslados) y respaldos BD."
       icono={<ShieldCheck className="w-5 h-5" />}
       desde={desde}
       hasta={hasta}
@@ -121,8 +145,8 @@ export default function AuditoriaUnificadaPage() {
       error={error}
       kpis={[
         { label: "Eventos Totales", value: String(logs.length), sublabel: "Historial auditable", tone: "brand" },
-        { label: "Eventos Seguridad", value: String(logsSeguridad.length), sublabel: "Logins, Passkeys, bloqueos", tone: "success" },
-        { label: "Eventos Operativos", value: String(logsOperativos.length), sublabel: "Ventas, Cashea, traslados, activos", tone: "default" },
+        { label: "Actividad y Accesos", value: String(logsSeguridad.length), sublabel: "Logins, Passkeys, bloqueos", tone: "success" },
+        { label: "Auditoría Operativa", value: String(logsOperativos.length), sublabel: "Anulaciones, Cashea, traslados", tone: "default" },
         { label: "Respaldos BD", value: "ACTIVO", sublabel: "Descarga manual verificada", tone: "success" },
       ]}
       tabs={[
@@ -137,7 +161,7 @@ export default function AuditoriaUnificadaPage() {
         <TarjetaRespaldoBD />
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-          <div className="p-3 bg-slate-50 border-b border-slate-200">
+          <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <input
               type="text"
               value={busqueda}
@@ -145,6 +169,24 @@ export default function AuditoriaUnificadaPage() {
               placeholder="Buscar por usuario, módulo o acción..."
               className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs w-full max-w-sm"
             />
+            {tab === "operativa" && (
+              <div className="flex flex-wrap gap-1.5">
+                {FILTROS_OPERATIVOS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFiltroOperativo(f.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      filtroOperativo === f.id
+                        ? "bg-[#1F3673] text-white"
+                        : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">

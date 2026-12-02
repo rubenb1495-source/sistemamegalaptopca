@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import {
   Award,
   Banknote,
@@ -39,6 +38,24 @@ interface DeudaResumen {
   saldo_pendiente_usd: number;
 }
 
+interface ComisionAsesorResumen {
+  asesor_id: number;
+  asesor: string;
+  sucursal?: string;
+  cantidad_ventas: number;
+  monto_total_vendido_usd: number;
+  ventas_lead: number;
+  ventas_pasillo: number;
+  ventas_otros: number;
+  comision_acumulada_usd: number;
+  comision_liquidada_usd: number;
+  comision_pendiente_usd: number;
+}
+
+interface ComisionesResp {
+  resumen_por_asesor?: ComisionAsesorResumen[];
+}
+
 export default function GestionLaboralPage() {
   const { usuario } = usarSesion();
   const hoy = fechaHoyCaracas();
@@ -54,6 +71,7 @@ export default function GestionLaboralPage() {
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [instrumentos, setInstrumentos] = useState<InstrumentoSimple[]>([]);
   const [deudas, setDeudas] = useState<DeudaResumen[]>([]);
+  const [comisionesAsesores, setComisionesAsesores] = useState<ComisionAsesorResumen[]>([]);
   const [fichaId, setFichaId] = useState<number | null>(null);
   const [modalIngreso, setModalIngreso] = useState(false);
 
@@ -68,22 +86,29 @@ export default function GestionLaboralPage() {
     setCargando(true);
     setError(null);
     try {
-      const [usrs, sucs, insts, dds] = await Promise.all([
+      const qs = new URLSearchParams({ fecha_inicio: desde, fecha_fin: hasta });
+      if (sucursalId) qs.set("sucursal_id", sucursalId);
+
+      const [usrs, sucs, insts, dds, coms] = await Promise.all([
         solicitarApi<Usuario[]>("/api/usuarios").catch(() => []),
         solicitarApi<Sucursal[]>("/api/sucursales").catch(() => []),
         solicitarApi<InstrumentoSimple[]>("/api/instrumentos?solo_liquidos=true").catch(() => []),
         solicitarApi<DeudaResumen[]>("/api/admin/nominas/deudas-empleados").catch(() => []),
+        solicitarApi<ComisionesResp>(`/api/ventas/lider/comisiones?${qs.toString()}`).catch(
+          () => ({} as ComisionesResp)
+        ),
       ]);
       setPersonal(usrs);
       setSucursales(sucs);
       setInstrumentos(insts);
       setDeudas(dds);
+      setComisionesAsesores(coms?.resumen_por_asesor || []);
     } catch (err) {
       setError(err instanceof ErrorApi ? err.message : "Error cargando Gestión Laboral.");
     } finally {
       setCargando(false);
     }
-  }, [permitido]);
+  }, [permitido, desde, hasta, sucursalId]);
 
   useEffect(() => {
     void cargar();
@@ -147,7 +172,7 @@ export default function GestionLaboralPage() {
         { id: "fichas", label: "Fichas de Empleados", icon: <Users className="w-3.5 h-3.5" />, badge: filtrados.length },
         { id: "nomina", label: "Nómina Quincenal", icon: <Banknote className="w-3.5 h-3.5" /> },
         { id: "deudas", label: "Adelantos y Deudas", icon: <Wallet className="w-3.5 h-3.5" /> },
-        { id: "comisiones", label: "Liquidación Comisiones", icon: <Award className="w-3.5 h-3.5" /> },
+        { id: "comisiones", label: "Liquidación Comisiones", icon: <Award className="w-3.5 h-3.5" />, badge: comisionesAsesores.length },
       ]}
       tabActiva={tab}
       onCambiarTab={setTab}
@@ -162,9 +187,9 @@ export default function GestionLaboralPage() {
               placeholder="Buscar colaborador por nombre, cédula o rol..."
               className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs w-full max-w-sm"
             />
-            <Link href="/dashboard/usuarios" className="text-xs font-bold text-[#1F3673] hover:underline">
-              Administrar accesos y roles →
-            </Link>
+            <span className="text-[11px] font-semibold text-slate-500">
+              {filtrados.length} colaboradores mostrados
+            </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left tabular-nums">
@@ -281,19 +306,59 @@ export default function GestionLaboralPage() {
       )}
 
       {tab === "comisiones" && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h3 className="text-sm font-black text-[#152652]">Liquidación de Comisiones (Pasillo vs. Leads)</h3>
-            <p className="text-xs text-slate-500">
-              Calcula y liquida comisiones automáticamente usando los porcentajes configurados en la ficha de cada empleado.
-            </p>
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-black uppercase text-[#152652]">
+                Liquidación de Comisiones por Asesor (Pasillo vs. Leads)
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Calculado dinámicamente desde los porcentajes configurados en la ficha de cada empleado ({desde} a {hasta}).
+              </p>
+            </div>
           </div>
-          <Link
-            href="/dashboard/finanzas/comisiones"
-            className="rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white px-4 py-2 text-xs font-bold"
-          >
-            Abrir Módulo de Liquidaciones →
-          </Link>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left tabular-nums">
+              <thead className="bg-slate-50 text-slate-500 uppercase text-[10px]">
+                <tr>
+                  <th className="px-4 py-2.5">Asesor</th>
+                  <th className="px-4 py-2.5 text-right">Ventas</th>
+                  <th className="px-4 py-2.5 text-right">Vendido USD</th>
+                  <th className="px-4 py-2.5 text-right">Leads / Pasillo / Otros</th>
+                  <th className="px-4 py-2.5 text-right">Acumulada</th>
+                  <th className="px-4 py-2.5 text-right">Liquidada</th>
+                  <th className="px-4 py-2.5 text-right">Pendiente</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {comisionesAsesores.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-6 text-center text-slate-400">
+                      Sin comisiones registradas en el rango seleccionado.
+                    </td>
+                  </tr>
+                ) : (
+                  comisionesAsesores.map((c) => (
+                    <tr key={c.asesor_id}>
+                      <td className="px-4 py-2.5 font-bold text-[#152652]">{c.asesor}</td>
+                      <td className="px-4 py-2.5 text-right">{c.cantidad_ventas}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{formatearUsd(c.monto_total_vendido_usd || 0)}</td>
+                      <td className="px-4 py-2.5 text-right text-[11px]">
+                        <span className="text-[#0FA8E0] font-bold">{c.ventas_lead || 0}L</span>
+                        {" / "}
+                        <span className="text-[#1F3673] font-bold">{c.ventas_pasillo || 0}P</span>
+                        {" / "}
+                        <span className="text-slate-500">{c.ventas_otros || 0}O</span>
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-bold">{formatearUsd(c.comision_acumulada_usd || 0)}</td>
+                      <td className="px-4 py-2.5 text-right text-emerald-700 font-semibold">{formatearUsd(c.comision_liquidada_usd || 0)}</td>
+                      <td className="px-4 py-2.5 text-right font-black text-amber-700">{formatearUsd(c.comision_pendiente_usd || 0)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

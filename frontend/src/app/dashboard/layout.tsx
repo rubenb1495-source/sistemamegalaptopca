@@ -110,7 +110,11 @@ export default function DisenoDashboard({
       rutaActual.startsWith("/dashboard/usuarios") ||
       (rutaActual.startsWith("/dashboard/direccion") && !esDir) ||
       (rutaActual.startsWith("/dashboard/administracion") && !esDir) ||
-      (rutaActual.startsWith("/dashboard/contabilidad") && !esDir);
+      (rutaActual.startsWith("/dashboard/contabilidad") && !esDir) ||
+      (rutaActual.startsWith("/dashboard/fiscal") && !esDir) ||
+      (rutaActual.startsWith("/dashboard/laboral") && !esDir) ||
+      (rutaActual.startsWith("/dashboard/contable") && !esDir) ||
+      (rutaActual.startsWith("/dashboard/auditoria") && !esDir);
     const rutaRestringidaVentasVivo =
       rutaActual.startsWith("/dashboard/ventas-en-vivo") &&
       !(esAdm || esDir || usuario.rol === "LIDER_VENTAS");

@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import {
   ArrowLeftRight,
   Building2,
   CreditCard,
+  FileDown,
   FileText,
   Landmark,
   ShieldCheck,
@@ -38,6 +38,16 @@ interface RetencionItem {
   monto_retenido_usd: number;
 }
 
+interface ObligacionFiscalItem {
+  id: number;
+  concepto: string;
+  tipo?: string;
+  periodo_fiscal?: string;
+  fecha_vencimiento?: string;
+  monto_usd: number;
+  estado: string;
+}
+
 interface TasaItem {
   id: number;
   fecha: string;
@@ -67,6 +77,7 @@ export default function GestionFiscalPage() {
 
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [retenciones, setRetenciones] = useState<RetencionItem[]>([]);
+  const [obligaciones, setObligaciones] = useState<ObligacionFiscalItem[]>([]);
   const [tasas, setTasas] = useState<TasaItem[]>([]);
   const [casheaResumen, setCasheaResumen] = useState<CasheaResumen>({});
   const [busqueda, setBusqueda] = useState("");
@@ -83,14 +94,16 @@ export default function GestionFiscalPage() {
     setCargando(true);
     setError(null);
     try {
-      const [sucs, rets, histTasas, cashea] = await Promise.all([
+      const [sucs, rets, obls, histTasas, cashea] = await Promise.all([
         solicitarApi<Sucursal[]>("/api/sucursales").catch(() => []),
         solicitarApi<RetencionItem[]>("/api/admin/fiscal/retenciones").catch(() => []),
+        solicitarApi<ObligacionFiscalItem[]>("/api/admin/fiscal/obligaciones").catch(() => []),
         solicitarApi<TasaItem[]>("/api/tasas/historial").catch(() => []),
         solicitarApi<Record<string, unknown>>("/api/finanzas/cashea/ordenes").catch(() => ({})),
       ]);
       setSucursales(sucs);
       setRetenciones(rets);
+      setObligaciones(Array.isArray(obls) ? obls : []);
       setTasas(Array.isArray(histTasas) ? histTasas : []);
       const res = (cashea as { resumen?: CasheaResumen })?.resumen || {};
       setCasheaResumen(res);
@@ -143,7 +156,7 @@ export default function GestionFiscalPage() {
   return (
     <ModulePanelLayout
       titulo="Gestión Fiscal · SENIAT"
-      subtitulo="Configuración fiscal, tasas oficiales BCV/USDT, retenciones IVA/ISLR/IGTF y desglose fiscal Cashea."
+      subtitulo="Configuración fiscal de la empresa, tasas oficiales BCV/USDT, retenciones IVA/ISLR/IGTF y reportes fiscales."
       icono={<Landmark className="w-5 h-5" />}
       sucursales={sucursales}
       sucursalId={sucursalId}
@@ -153,7 +166,12 @@ export default function GestionFiscalPage() {
       onCambiarDesde={setDesde}
       onCambiarHasta={setHasta}
       onExportarPdf={() => void descargar(`/api/admin/conciliacion/pdf`, `Reporte_Fiscal_${hoy}.pdf`)}
-      onExportarExcel={() => void descargar(`/api/contabilidad/balance-general/export?formato=xlsx`, `Fiscal_Balance_${hoy}.xlsx`)}
+      onExportarExcel={() =>
+        void descargar(
+          `/api/admin/fiscal/libros/excel?desde=${encodeURIComponent(desde)}&hasta=${encodeURIComponent(hasta)}`,
+          `Libros_Fiscales_${hoy}.xlsx`
+        )
+      }
       onActualizar={() => void cargar()}
       cargando={cargando}
       error={error}
@@ -177,16 +195,16 @@ export default function GestionFiscalPage() {
           tone: "success",
         },
         {
-          label: "CxC Cashea Fiscal",
-          value: formatearUsd(casheaResumen.total_pendiente_usd || 0),
-          sublabel: `IVA/ISLR Cashea: ${formatearUsd(casheaResumen.total_iva_islr_usd || 0)}`,
+          label: "IVA / ISLR Cashea",
+          value: formatearUsd(casheaResumen.total_iva_islr_usd || 0),
+          sublabel: `${casheaResumen.cantidad_ordenes || 0} órdenes fiscales`,
           tone: "warning",
         },
       ]}
       tabs={[
         { id: "empresa", label: "Empresa y Sedes", icon: <Building2 className="w-3.5 h-3.5" /> },
         { id: "tasas", label: "Tasas BCV / USDT", icon: <ArrowLeftRight className="w-3.5 h-3.5" />, badge: tasas.length },
-        { id: "retenciones", label: "Retenciones IVA / ISLR", icon: <FileText className="w-3.5 h-3.5" />, badge: retenciones.length },
+        { id: "retenciones", label: "Impuestos y Retenciones", icon: <FileText className="w-3.5 h-3.5" />, badge: retenciones.length },
         { id: "cashea", label: "Desglose Fiscal Cashea", icon: <CreditCard className="w-3.5 h-3.5" /> },
       ]}
       tabActiva={tab}
@@ -194,22 +212,14 @@ export default function GestionFiscalPage() {
     >
       {tab === "empresa" && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-black text-[#152652] flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#1F3673]" />
-                {MARCA_MEGALAPTOP.razonSocial}
-              </h2>
-              <p className="text-xs text-slate-500">
-                RIF: <strong>{MARCA_MEGALAPTOP.rif}</strong> · Contribuyente Formal / Especial · Zona Horaria America/Caracas
-              </p>
-            </div>
-            <Link
-              href="/dashboard/administracion?tab=fiscal"
-              className="rounded-xl bg-[#1F3673] text-white px-3.5 py-2 text-xs font-bold"
-            >
-              Abrir Libros y Retenciones SENIAT
-            </Link>
+          <div>
+            <h2 className="text-sm font-black text-[#152652] flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#1F3673]" />
+              {MARCA_MEGALAPTOP.razonSocial}
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              RIF: <strong>{MARCA_MEGALAPTOP.rif}</strong> · Contribuyente Formal / Especial · Zona Horaria America/Caracas
+            </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {sucursales.map((s) => (
@@ -228,10 +238,8 @@ export default function GestionFiscalPage() {
       {tab === "tasas" && (
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <span className="text-xs font-black uppercase text-[#152652]">Historial de Tasas BCV y USDT</span>
-            <Link href="/dashboard/tasas" className="text-xs font-bold text-[#1F3673] hover:underline">
-              Gestionar Tasa Diaria →
-            </Link>
+            <span className="text-xs font-black uppercase text-[#152652]">Historial Oficial de Tasas BCV y USDT</span>
+            <span className="text-[11px] font-semibold text-slate-500">Últimos {Math.min(tasas.length, 30)} registros</span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left tabular-nums">
@@ -245,60 +253,20 @@ export default function GestionFiscalPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {tasas.slice(0, 30).map((t) => (
-                  <tr key={t.id}>
-                    <td className="px-4 py-2 font-mono font-bold text-[#152652]">{t.fecha}</td>
-                    <td className="px-4 py-2 font-mono text-slate-600">{t.fecha_valor_bcv || t.fecha}</td>
-                    <td className="px-4 py-2 text-right font-bold text-[#1F3673]">{Number(t.tasa_bcv).toFixed(4)}</td>
-                    <td className="px-4 py-2 text-right font-bold">{Number(t.tasa_usdt).toFixed(4)}</td>
-                    <td className="px-4 py-2 text-right">{Number(t.recargo_porcentaje).toFixed(2)}%</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {tab === "retenciones" && (
-        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-          <div className="p-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
-            <input
-              type="text"
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar comprobante, RIF o proveedor..."
-              className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs w-full max-w-sm"
-            />
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left tabular-nums">
-              <thead className="bg-slate-50 text-slate-500 uppercase text-[10px]">
-                <tr>
-                  <th className="px-4 py-2.5">Comprobante</th>
-                  <th className="px-4 py-2.5">Tipo</th>
-                  <th className="px-4 py-2.5">Sujeto / RIF</th>
-                  <th className="px-4 py-2.5">Emisión</th>
-                  <th className="px-4 py-2.5 text-right">% Ret.</th>
-                  <th className="px-4 py-2.5 text-right">Retenido USD</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {retFiltradas.length === 0 ? (
+                {tasas.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
-                      No hay retenciones registradas.
+                    <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
+                      No hay tasas registradas en el historial.
                     </td>
                   </tr>
                 ) : (
-                  retFiltradas.map((r) => (
-                    <tr key={r.id}>
-                      <td className="px-4 py-2 font-mono font-bold text-[#1F3673]">{r.numero_comprobante}</td>
-                      <td className="px-4 py-2 font-bold">{r.tipo}</td>
-                      <td className="px-4 py-2">{r.razon_social} ({r.rif_sujeto})</td>
-                      <td className="px-4 py-2 font-mono text-slate-500">{r.fecha_emision}</td>
-                      <td className="px-4 py-2 text-right">{r.porcentaje_retencion}%</td>
-                      <td className="px-4 py-2 text-right font-black text-[#152652]">{formatearUsd(r.monto_retenido_usd)}</td>
+                  tasas.slice(0, 30).map((t) => (
+                    <tr key={t.id}>
+                      <td className="px-4 py-2 font-mono font-bold text-[#152652]">{t.fecha}</td>
+                      <td className="px-4 py-2 font-mono text-slate-600">{t.fecha_valor_bcv || t.fecha}</td>
+                      <td className="px-4 py-2 text-right font-bold text-[#1F3673]">{Number(t.tasa_bcv).toFixed(4)}</td>
+                      <td className="px-4 py-2 text-right font-bold">{Number(t.tasa_usdt).toFixed(4)}</td>
+                      <td className="px-4 py-2 text-right">{Number(t.recargo_porcentaje).toFixed(2)}%</td>
                     </tr>
                   ))
                 )}
@@ -308,20 +276,145 @@ export default function GestionFiscalPage() {
         </div>
       )}
 
+      {tab === "retenciones" && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+            <div className="p-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+              <input
+                type="text"
+                value={busqueda}
+                onChange={(e) => setBusqueda(e.target.value)}
+                placeholder="Buscar comprobante, RIF o proveedor..."
+                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs w-full max-w-sm"
+              />
+              <span className="text-[11px] font-semibold text-slate-500">
+                IVA 16% · ISLR 2% · IGTF · SENIAT
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left tabular-nums">
+                <thead className="bg-slate-50 text-slate-500 uppercase text-[10px]">
+                  <tr>
+                    <th className="px-4 py-2.5">Comprobante</th>
+                    <th className="px-4 py-2.5">Tipo</th>
+                    <th className="px-4 py-2.5">Sujeto / RIF</th>
+                    <th className="px-4 py-2.5">Emisión</th>
+                    <th className="px-4 py-2.5 text-right">% Ret.</th>
+                    <th className="px-4 py-2.5 text-right">Retenido USD</th>
+                    <th className="px-4 py-2.5 text-right">PDF</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {retFiltradas.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-6 text-center text-slate-400">
+                        No hay retenciones registradas.
+                      </td>
+                    </tr>
+                  ) : (
+                    retFiltradas.map((r) => (
+                      <tr key={r.id}>
+                        <td className="px-4 py-2 font-mono font-bold text-[#1F3673]">{r.numero_comprobante}</td>
+                        <td className="px-4 py-2 font-bold">{r.tipo}</td>
+                        <td className="px-4 py-2">{r.razon_social} ({r.rif_sujeto})</td>
+                        <td className="px-4 py-2 font-mono text-slate-500">{r.fecha_emision}</td>
+                        <td className="px-4 py-2 text-right">{r.porcentaje_retencion}%</td>
+                        <td className="px-4 py-2 text-right font-black text-[#152652]">{formatearUsd(r.monto_retenido_usd)}</td>
+                        <td className="px-4 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void descargar(
+                                `/api/admin/fiscal/retenciones/${r.id}/pdf`,
+                                `Retencion_${r.numero_comprobante}.pdf`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#1F3673]/30 bg-[#EDF3FA] hover:bg-[#1F3673] hover:text-white text-[#1F3673] px-2 py-1 text-[10px] font-bold cursor-pointer transition-colors"
+                          >
+                            <FileDown className="w-3 h-3" />
+                            PDF
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {obligaciones.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+                <span className="text-xs font-black uppercase text-[#152652]">Calendario de Obligaciones Fiscales</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left tabular-nums">
+                  <thead className="bg-slate-50 text-slate-500 uppercase text-[10px]">
+                    <tr>
+                      <th className="px-4 py-2">Concepto</th>
+                      <th className="px-4 py-2">Período</th>
+                      <th className="px-4 py-2">Vencimiento</th>
+                      <th className="px-4 py-2 text-right">Monto USD</th>
+                      <th className="px-4 py-2">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {obligaciones.map((o) => (
+                      <tr key={o.id}>
+                        <td className="px-4 py-2 font-bold text-[#152652]">{o.concepto}</td>
+                        <td className="px-4 py-2 font-mono text-slate-600">{o.periodo_fiscal || "—"}</td>
+                        <td className="px-4 py-2 font-mono text-slate-600">{o.fecha_vencimiento || "—"}</td>
+                        <td className="px-4 py-2 text-right font-bold">{formatearUsd(o.monto_usd || 0)}</td>
+                        <td className="px-4 py-2">
+                          <span className="rounded-full bg-slate-100 text-slate-700 px-2 py-0.5 text-[10px] font-bold">
+                            {o.estado}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {tab === "cashea" && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+          <div>
             <h3 className="text-sm font-black text-[#152652]">Desglose Fiscal de Liquidaciones Cashea</h3>
-            <p className="text-xs text-slate-500">
-              Concilia comisiones Cashea, retenciones IVA/ISLR y factoring en el Momento 2 contable contra CxC Cashea (1.1.02.02).
+            <p className="text-xs text-slate-500 mt-0.5">
+              Resumen de retenciones IVA 16%, ISLR 2% y comisiones asociadas a liquidaciones Cashea.
             </p>
           </div>
-          <Link
-            href="/dashboard/finanzas/cashea"
-            className="rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white px-4 py-2 text-xs font-bold"
-          >
-            Ir a Conciliación Cashea →
-          </Link>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <p className="text-[10px] font-bold uppercase text-slate-500">Órdenes Registradas</p>
+              <p className="text-xl font-black text-[#152652] tabular-nums mt-1">
+                {casheaResumen.cantidad_ordenes || 0}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <p className="text-[10px] font-bold uppercase text-slate-500">Pendiente por Liquidar</p>
+              <p className="text-xl font-black text-[#1F3673] tabular-nums mt-1">
+                {formatearUsd(casheaResumen.total_pendiente_usd || 0)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <p className="text-[10px] font-bold uppercase text-slate-500">Comisiones Cashea</p>
+              <p className="text-xl font-black text-slate-800 tabular-nums mt-1">
+                {formatearUsd(casheaResumen.total_comisiones_usd || 0)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-amber-50/70 p-3.5">
+              <p className="text-[10px] font-bold uppercase text-amber-700">IVA 16% + ISLR 2%</p>
+              <p className="text-xl font-black text-amber-800 tabular-nums mt-1">
+                {formatearUsd(casheaResumen.total_iva_islr_usd || 0)}
+              </p>
+            </div>
+          </div>
         </div>
       )}
     </ModulePanelLayout>
