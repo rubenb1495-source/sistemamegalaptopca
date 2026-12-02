@@ -2,6 +2,8 @@
 
 import React, { useState } from "react";
 import { CheckCircle2, Eye, EyeOff, KeyRound, Lock, X } from "lucide-react";
+import TarjetaDispositivosPasskey from "@/components/TarjetaDispositivosPasskey";
+import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
 
 interface Props {
@@ -10,6 +12,7 @@ interface Props {
 }
 
 export default function ModalCambiarClave({ abierto, alCerrar }: Props) {
+  const { usuario } = usarSesion();
   const [claveActual, setClaveActual] = useState("");
   const [nuevaClave, setNuevaClave] = useState("");
   const [confirmarClave, setConfirmarClave] = useState("");
@@ -191,6 +194,12 @@ export default function ModalCambiarClave({ abierto, alCerrar }: Props) {
             </button>
           </div>
         </form>
+
+        {usuario?.rol === "DIRECCION" && (
+          <div className="px-5 pb-5">
+            <TarjetaDispositivosPasskey />
+          </div>
+        )}
       </div>
     </div>
   );

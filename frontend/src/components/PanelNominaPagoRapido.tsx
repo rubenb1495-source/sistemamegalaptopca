@@ -4,9 +4,12 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Banknote,
+  Calendar,
   CheckCircle2,
+  FileDown,
   HandCoins,
   Loader2,
+  Lock,
   Search,
   UserCheck,
   Wallet,
@@ -15,7 +18,9 @@ import {
   ErrorApi,
   fechaHoyCaracas,
   formatearUsd,
+  obtenerToken,
   solicitarApi,
+  URL_BASE_API,
 } from "@/servicios/api";
 
 interface DeudaPersonalItem {
@@ -55,6 +60,42 @@ interface Props {
 
 type TipoPagoRapido = "QUINCENA" | "ADELANTO" | "PRESTAMO";
 
+interface EstadoQuincenaResp {
+  usuario_id: number;
+  quincena: string;
+  etiqueta_quincena: string;
+  sueldo_quincenal_asignado: number;
+  total_pagado_quincena: number;
+  faltante_sueldo: number;
+  adelantos_pendientes: number;
+  quincena_pagada_completa: boolean;
+  pagos_previos: Array<{
+    nomina_id: number;
+    detalle_id: number;
+    codigo: string;
+    monto_bruto_usd: number;
+    neto_pagar_usd: number;
+    comprobante_pdf_url: string;
+  }>;
+}
+
+interface DeudaEmpleadoResumen {
+  usuario_id: number;
+  nombre: string;
+  cedula: string;
+  cargo: string;
+  sucursal: string;
+  total_adelantos_otorgados_usd: number;
+  total_descontado_usd: number;
+  saldo_pendiente_usd: number;
+}
+
+function quincenaActualPorDefecto(): string {
+  const hoy = fechaHoyCaracas();
+  const [anio, mes, dia] = hoy.split("-");
+  return `${anio}-${mes}-${Number(dia) <= 15 ? "Q1" : "Q2"}`;
+}
+
 export default function PanelNominaPagoRapido({
   instrumentos,
   esAdmin,
@@ -66,6 +107,10 @@ export default function PanelNominaPagoRapido({
   const [seleccionadoId, setSeleccionadoId] = useState<number | null>(null);
 
   const [tipoPago, setTipoPago] = useState<TipoPagoRapido>("QUINCENA");
+  const [quincena, setQuincena] = useState(quincenaActualPorDefecto());
+  const [estadoQuincena, setEstadoQuincena] = useState<EstadoQuincenaResp | null>(null);
+  const [deudasResumen, setDeudasResumen] = useState<DeudaEmpleadoResumen[]>([]);
+  const [ultimoPdfUrl, setUltimoPdfUrl] = useState<string | null>(null);
   const [montoUsd, setMontoUsd] = useState("");
   const [descuentoDeudaUsd, setDescuentoDeudaUsd] = useState("0");
   const [instrumentoId, setInstrumentoId] = useState<string>("");
@@ -80,16 +125,45 @@ export default function PanelNominaPagoRapido({
   const cargarPersonal = useCallback(async () => {
     setCargandoPersonal(true);
     try {
-      const lista = await solicitarApi<PersonalPagoRapidoItem[]>(
-        "/api/admin/nominas/personal-rapido"
-      );
+      const [lista, deudas] = await Promise.all([
+        solicitarApi<PersonalPagoRapidoItem[]>("/api/admin/nominas/personal-rapido"),
+        solicitarApi<DeudaEmpleadoResumen[]>("/api/admin/nominas/deudas-empleados").catch(() => []),
+      ]);
       setPersonal(lista);
+      setDeudasResumen(deudas.filter((d) => d.total_adelantos_otorgados_usd > 0 || d.saldo_pendiente_usd > 0));
     } catch {
       setPersonal([]);
     } finally {
       setCargandoPersonal(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!seleccionadoId) {
+      setEstadoQuincena(null);
+      return;
+    }
+    let cancelado = false;
+    const cargarEstado = async () => {
+      try {
+        const est = await solicitarApi<EstadoQuincenaResp>(
+          `/api/admin/nominas/estado-quincena?usuario_id=${seleccionadoId}&quincena=${encodeURIComponent(quincena)}`
+        );
+        if (!cancelado) {
+          setEstadoQuincena(est);
+          if (tipoPago === "QUINCENA" && est.faltante_sueldo > 0) {
+            setMontoUsd(est.faltante_sueldo.toFixed(2));
+          }
+        }
+      } catch {
+        if (!cancelado) setEstadoQuincena(null);
+      }
+    };
+    void cargarEstado();
+    return () => {
+      cancelado = true;
+    };
+  }, [seleccionadoId, quincena, tipoPago]);
 
   useEffect(() => {
     void cargarPersonal();
@@ -187,11 +261,13 @@ export default function PanelNominaPagoRapido({
         mensaje?: string;
         codigo?: string;
         neto_desembolsado_usd?: number;
+        comprobante_pdf_url?: string | null;
       }>("/api/admin/nominas/pago-rapido", {
         method: "POST",
         body: JSON.stringify({
           usuario_id: seleccionado.usuario_id,
           tipo_pago: tipoPago,
+          quincena: quincena.trim() || undefined,
           monto_usd: montoBrutoNum,
           descuento_deuda_usd: tipoPago === "QUINCENA" ? descuentoNum : 0,
           instrumento_id: Number(instrumentoId),
@@ -204,6 +280,7 @@ export default function PanelNominaPagoRapido({
         resp.mensaje ||
           `Operación registrada (${tipoPago}) para ${seleccionado.nombre}.`
       );
+      setUltimoPdfUrl(resp.comprobante_pdf_url || null);
       setReferencia("");
       setNotas("");
       setDescuentoDeudaUsd("0");
@@ -243,9 +320,37 @@ export default function PanelNominaPagoRapido({
         </div>
       )}
       {exito && (
-        <div className="mx-5 mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{exito}</span>
+        <div className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{exito}</span>
+          </div>
+          {ultimoPdfUrl && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await fetch(`${URL_BASE_API}${ultimoPdfUrl}`, {
+                    headers: { Authorization: `Bearer ${obtenerToken() || ""}` },
+                  });
+                  if (!res.ok) return;
+                  const blob = await res.blob();
+                  const href = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = href;
+                  a.download = `Comprobante_Nomina_${quincena}.pdf`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(href);
+                } catch {}
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F3673] px-3 py-1 text-[11px] font-bold text-white cursor-pointer"
+            >
+              <FileDown className="h-3.5 w-3.5" />
+              Descargar Recibo PDF
+            </button>
+          )}
         </div>
       )}
 
@@ -523,6 +628,42 @@ export default function PanelNominaPagoRapido({
                 </div>
               </div>
 
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Calendar className="h-4 w-4 text-[#1F3673]" />
+                  <label className="text-[11px] font-bold uppercase text-slate-600">
+                    Quincena:
+                  </label>
+                  <input
+                    type="text"
+                    value={quincena}
+                    onChange={(e) => setQuincena(e.target.value.toUpperCase())}
+                    placeholder="2026-12-Q1"
+                    className="w-28 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono font-bold text-[#152652]"
+                  />
+                </div>
+                {estadoQuincena && (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="font-semibold text-slate-600">
+                      Asignado: <strong>{formatearUsd(estadoQuincena.sueldo_quincenal_asignado)}</strong>
+                    </span>
+                    <span className="font-semibold text-slate-600">
+                      Pagado: <strong>{formatearUsd(estadoQuincena.total_pagado_quincena)}</strong>
+                    </span>
+                    {estadoQuincena.quincena_pagada_completa ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 font-bold">
+                        <Lock className="h-3 w-3" />
+                        Quincena pagada 100%
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 font-bold">
+                        Faltante: {formatearUsd(estadoQuincena.faltante_sueldo)}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center justify-between pt-2 border-t border-slate-100">
                 <div className="text-xs cifra-tabular">
                   <span className="text-slate-500">Desembolso caja: </span>
@@ -532,11 +673,16 @@ export default function PanelNominaPagoRapido({
                 </div>
                 <button
                   type="submit"
-                  disabled={enviando}
+                  disabled={
+                    enviando ||
+                    (tipoPago === "QUINCENA" && Boolean(estadoQuincena?.quincena_pagada_completa))
+                  }
                   className="inline-flex items-center gap-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] disabled:opacity-60 px-4 py-2 text-xs font-bold text-white cursor-pointer"
                 >
                   {enviando && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {tipoPago === "QUINCENA"
+                  {tipoPago === "QUINCENA" && estadoQuincena?.quincena_pagada_completa
+                    ? "Quincena ya pagada (usa Adelanto)"
+                    : tipoPago === "QUINCENA"
                     ? "Registrar Pago Quincenal"
                     : tipoPago === "ADELANTO"
                     ? "Registrar Adelanto de Sueldo"
@@ -547,6 +693,38 @@ export default function PanelNominaPagoRapido({
           )}
         </form>
       </div>
+
+      {deudasResumen.length > 0 && (
+        <div className="border-t border-slate-200 px-5 py-4 bg-slate-50/60 space-y-2">
+          <h4 className="text-xs font-black uppercase text-[#152652]">
+            Relación de Adelantos y Préstamos del Personal
+          </h4>
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 text-slate-500 uppercase text-[10px]">
+                <tr>
+                  <th className="px-3 py-2">Colaborador</th>
+                  <th className="px-3 py-2">Sede</th>
+                  <th className="px-3 py-2 text-right">Otorgado</th>
+                  <th className="px-3 py-2 text-right">Descontado</th>
+                  <th className="px-3 py-2 text-right">Saldo Pendiente</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {deudasResumen.map((d) => (
+                  <tr key={d.usuario_id}>
+                    <td className="px-3 py-2 font-bold text-slate-800">{d.nombre}</td>
+                    <td className="px-3 py-2 text-slate-600">{d.sucursal}</td>
+                    <td className="px-3 py-2 text-right">{formatearUsd(d.total_adelantos_otorgados_usd)}</td>
+                    <td className="px-3 py-2 text-right text-emerald-700 font-semibold">{formatearUsd(d.total_descontado_usd)}</td>
+                    <td className="px-3 py-2 text-right text-amber-700 font-black">{formatearUsd(d.saldo_pendiente_usd)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

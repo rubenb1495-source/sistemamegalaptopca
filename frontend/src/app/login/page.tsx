@@ -2,12 +2,27 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, ShieldAlert, User } from "lucide-react";
+import { startAuthentication } from "@simplewebauthn/browser";
+import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Fingerprint,
+  Loader2,
+  Lock,
+  Mail,
+  ShieldAlert,
+  User,
+} from "lucide-react";
 import LogoMarca from "@/components/LogoMarca";
 import ModalRecuperarClave from "@/components/ModalRecuperarClave";
 import { MARCA_MEGALAPTOP } from "@/config/brand";
 import { usarSesion } from "@/contexto/SesionContexto";
-import { ErrorApi } from "@/servicios/api";
+import { ErrorApi, solicitarApi } from "@/servicios/api";
+import type { RespuestaLogin } from "@/tipos/dominio";
 
 const GOOGLE_CLIENT_ID = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "").trim();
 
@@ -47,10 +62,21 @@ declare global {
 }
 
 export default function PaginaLogin() {
-  const { usuario, cargandoSesion, iniciarSesion, iniciarSesionGoogle } = usarSesion();
+  const {
+    usuario,
+    cargandoSesion,
+    iniciarSesion,
+    iniciarSesionGoogle,
+    establecerSesionDirecta,
+  } = usarSesion();
   const router = useRouter();
   const contenedorGoogleRef = useRef<HTMLDivElement | null>(null);
   const [enviandoGoogle, setEnviandoGoogle] = useState(false);
+  const [enviandoPasskey, setEnviandoPasskey] = useState(false);
+  const [mostrarMagicLink, setMostrarMagicLink] = useState(false);
+  const [emailMagic, setEmailMagic] = useState("");
+  const [enviandoMagic, setEnviandoMagic] = useState(false);
+  const [mensajeMagic, setMensajeMagic] = useState<string | null>(null);
 
   const [nombreUsuario, setNombreUsuario] = useState("");
   const [clave, setClave] = useState("");
@@ -324,6 +350,132 @@ export default function PaginaLogin() {
               </div>
             </div>
           )}
+
+          {/* Acceso sin contraseña: Passkey (WebAuthn) + Magic Link */}
+          <div className="space-y-2.5 pt-2 border-t border-neutral-100">
+            <button
+              type="button"
+              disabled={enviandoPasskey}
+              onClick={async () => {
+                setError(null);
+                setBloqueado(false);
+                if (typeof window === "undefined" || !window.PublicKeyCredential) {
+                  setError("Este dispositivo o navegador no soporta Passkey (WebAuthn).");
+                  return;
+                }
+                setEnviandoPasskey(true);
+                try {
+                  const opciones = await solicitarApi<
+                    PublicKeyCredentialRequestOptionsJSON & { challenge_token?: string }
+                  >("/api/auth/passkey/login/options", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      email: nombreUsuario.includes("@") ? nombreUsuario.trim() : "",
+                    }),
+                  });
+                  const { challenge_token, ...optionsJSON } = opciones;
+                  const credencial = await startAuthentication({ optionsJSON });
+                  const resp = await solicitarApi<RespuestaLogin>(
+                    "/api/auth/passkey/login/verify",
+                    {
+                      method: "POST",
+                      body: JSON.stringify({ credential: credencial, challenge_token }),
+                    }
+                  );
+                  await establecerSesionDirecta(resp);
+                  router.replace("/dashboard/tasas");
+                } catch (err) {
+                  if (err instanceof ErrorApi) {
+                    setError(err.message);
+                  } else if (err instanceof Error && err.name === "NotAllowedError") {
+                    setError("Verificación biométrica cancelada.");
+                  } else {
+                    setError("No se pudo iniciar sesión con Passkey.");
+                  }
+                } finally {
+                  setEnviandoPasskey(false);
+                }
+              }}
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-[#1F3673]/30 bg-[#1F3673]/5 hover:bg-[#1F3673]/10 text-[#1F3673] font-bold text-xs transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {enviandoPasskey ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Fingerprint className="w-4 h-4" />
+              )}
+              <span>
+                {enviandoPasskey
+                  ? "Verificando Passkey..."
+                  : "Entrar con Passkey (Huella / FaceID)"}
+              </span>
+            </button>
+
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setMostrarMagicLink((v) => !v);
+                  setMensajeMagic(null);
+                }}
+                className="text-[11px] font-semibold text-neutral-500 hover:text-[#1F3673] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                {mostrarMagicLink
+                  ? "Ocultar enlace mágico"
+                  : "Acceso de propietario por enlace mágico"}
+              </button>
+            </div>
+
+            {mostrarMagicLink && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    value={emailMagic}
+                    onChange={(e) => setEmailMagic(e.target.value)}
+                    placeholder="Correo autorizado del propietario"
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-[#000814]"
+                  />
+                  <button
+                    type="button"
+                    disabled={enviandoMagic || !emailMagic.trim()}
+                    onClick={async () => {
+                      setError(null);
+                      setMensajeMagic(null);
+                      setEnviandoMagic(true);
+                      try {
+                        const r = await solicitarApi<{ mensaje: string }>(
+                          "/api/auth/magic-link/solicitar",
+                          {
+                            method: "POST",
+                            body: JSON.stringify({ email: emailMagic.trim() }),
+                          }
+                        );
+                        setMensajeMagic(r.mensaje);
+                      } catch (err) {
+                        setError(
+                          err instanceof ErrorApi
+                            ? err.message
+                            : "No se pudo solicitar el enlace mágico."
+                        );
+                      } finally {
+                        setEnviandoMagic(false);
+                      }
+                    }}
+                    className="px-3 py-2 rounded-lg bg-[#1F3673] hover:bg-[#152652] text-white text-xs font-bold disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    {enviandoMagic ? "Enviando..." : "Enviar"}
+                  </button>
+                </div>
+                {mensajeMagic && (
+                  <p className="flex items-start gap-1.5 text-[11px] text-emerald-700 font-medium">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{mensajeMagic}</span>
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

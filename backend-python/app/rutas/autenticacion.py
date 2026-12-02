@@ -206,6 +206,32 @@ def iniciar_sesion_google(
             detail="La cuenta de Google no posee un correo electrónico verificado.",
         )
 
+    creator_email = configuracion.creator_email_efectivo
+    if creator_email and email == creator_email:
+        from app.rutas.auth_creator import resolver_usuario_creador_y_desbloquear
+
+        usuario = resolver_usuario_creador_y_desbloquear(
+            bd,
+            email,
+            accion_auditoria="LOGIN_GOOGLE_CREATOR",
+            detalle_extra={
+                "metodo": "GOOGLE_CREATOR",
+                "google_sub_vinculado": bool(google_sub),
+            },
+            google_sub=google_sub,
+        )
+        bd.commit()
+        bd.refresh(usuario)
+
+        token = crear_token_acceso(usuario)
+        return LoginSalida(
+            token=token,
+            access_token=token,
+            token_type="bearer",
+            debe_cambiar_clave=False,
+            usuario=_serializar_usuario_con_permisos(usuario),
+        )
+
     usuario = (
         bd.query(Usuario)
         .options(joinedload(Usuario.sucursal))

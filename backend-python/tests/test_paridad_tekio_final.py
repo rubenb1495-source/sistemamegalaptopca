@@ -147,6 +147,7 @@ def test_nomina_pago_rapido_prestamo_quincena_fifo_y_balance(entorno):
         json={
             "usuario_id": emp.id,
             "tipo_pago": "QUINCENA",
+            "quincena": "2026-12-Q1",
             "monto_usd": 250.0,
             "descuento_deuda_usd": 40.0,
             "instrumento_id": inst_usd.id,
@@ -168,6 +169,7 @@ def test_nomina_pago_rapido_prestamo_quincena_fifo_y_balance(entorno):
         json={
             "usuario_id": emp.id,
             "tipo_pago": "QUINCENA",
+            "quincena": "2026-12-Q2",
             "monto_usd": 250.0,
             "descuento_deuda_usd": 60.0,
             "instrumento_id": inst_usd.id,

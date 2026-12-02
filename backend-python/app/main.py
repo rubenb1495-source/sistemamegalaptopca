@@ -16,7 +16,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, autenticacion, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, logistica, logistica_avanzada, operaciones, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, logistica, logistica_avanzada, operaciones, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -354,6 +354,53 @@ def asegurar_columnas_compatibles() -> None:
                         "ADD COLUMN numero_orden_cashea VARCHAR(80) NOT NULL DEFAULT ''"
                     )
                 )
+    if inspector.has_table("facturas_gastos_fiscales"):
+        cols_fgf = {col["name"] for col in inspector.get_columns("facturas_gastos_fiscales")}
+        for col_n, ddl_n in (
+            ("referencia_pago", "VARCHAR(120) NULL"),
+            ("subcategoria_servicio", "VARCHAR(120) NULL"),
+        ):
+            if col_n not in cols_fgf:
+                with motor.begin() as conexion:
+                    conexion.execute(
+                        text(f"ALTER TABLE facturas_gastos_fiscales ADD COLUMN {col_n} {ddl_n}")
+                    )
+
+    # Tablas de Acceso Seguro de Creador (Passkeys WebAuthn + Magic Link)
+    es_pg = motor.dialect.name == "postgresql"
+    tipo_pk = "SERIAL PRIMARY KEY" if es_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    tipo_ts = "TIMESTAMPTZ" if es_pg else "DATETIME"
+    with motor.begin() as conexion:
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS usuario_passkeys (
+                    id {tipo_pk},
+                    usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+                    credential_id VARCHAR(512) NOT NULL UNIQUE,
+                    public_key TEXT NOT NULL,
+                    sign_count INTEGER NOT NULL DEFAULT 0,
+                    nombre_dispositivo VARCHAR(160) NOT NULL DEFAULT 'Dispositivo Passkey',
+                    creado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    ultimo_uso_en {tipo_ts} NULL
+                )
+                """
+            )
+        )
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS auth_magic_links (
+                    id {tipo_pk},
+                    email VARCHAR(180) NOT NULL,
+                    token_hash VARCHAR(128) NOT NULL UNIQUE,
+                    expira_en {tipo_ts} NOT NULL,
+                    usado BOOLEAN NOT NULL DEFAULT FALSE,
+                    creado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+        )
 
 
 @asynccontextmanager
@@ -405,6 +452,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=configuracion.lista_origenes_cors,
+    allow_origin_regex=r"^https://megalaptop[a-z0-9-]*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -424,6 +472,7 @@ def verificar_salud() -> dict[str, str]:
 
 
 app.include_router(autenticacion.enrutador)
+app.include_router(auth_creator.enrutador)
 app.include_router(recuperacion_clave.enrutador)
 app.include_router(usuarios.enrutador)
 app.include_router(tasas.enrutador)

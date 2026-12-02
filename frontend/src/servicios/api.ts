@@ -2,7 +2,7 @@ import { parsearErrorApi } from "@/lib/apiErrors";
 import type { RolUsuario } from "@/tipos/dominio";
 
 const CLAVE_TOKEN = "megalaptop_admin_token";
-const URL_BASE_API =
+export const URL_BASE_API =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") ||
   process.env.NEXT_PUBLIC_URL_API_PYTHON?.replace(/\/+$/, "") ||
   "http://localhost:8000";

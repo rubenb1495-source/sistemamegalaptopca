@@ -123,6 +123,8 @@ interface GastoItem {
   fecha_emision: string;
   fecha_vencimiento: string | null;
   categoria: string;
+  subcategoria_servicio?: string;
+  referencia_pago?: string;
   es_deducible: boolean;
   monto_total_bs: number;
   monto_total_usd: number;
@@ -726,9 +728,19 @@ export default function PaginaAdministracionFinanzas() {
                       <tr key={g.id}>
                         <td className="px-4 py-2.5">
                           <div className="font-bold text-slate-800">{g.razon_social}</div>
-                          <div className="text-[11px] text-slate-500">{g.rif_proveedor} · {g.numero_factura || "Sin factura"}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {g.rif_proveedor} · {g.numero_factura || "Sin factura"}
+                            {g.referencia_pago ? ` · Ref: ${g.referencia_pago}` : ""}
+                          </div>
                         </td>
-                        <td className="px-4 py-2.5">{g.categoria}</td>
+                        <td className="px-4 py-2.5">
+                          <div>{g.categoria}</div>
+                          {g.subcategoria_servicio && (
+                            <span className="inline-block mt-0.5 rounded-full bg-sky-50 text-[#1F3673] border border-[#1F3673]/20 px-2 py-0.5 text-[10px] font-bold">
+                              {g.subcategoria_servicio}
+                            </span>
+                          )}
+                        </td>
                         <td className="px-4 py-2.5 font-mono text-[11px]">{g.fecha_emision} / {g.fecha_vencimiento || "—"}</td>
                         <td className="px-4 py-2.5 text-right font-bold">{formatearUsd(g.monto_total_usd)}</td>
                         <td className="px-4 py-2.5 text-right font-bold text-red-700">{formatearUsd(g.saldo_pendiente_usd)}</td>
