@@ -16,7 +16,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import admin_importacion, administracion, alertas, apertura, autenticacion, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, logistica, logistica_avanzada, operaciones, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, autenticacion, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, logistica, logistica_avanzada, operaciones, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -45,6 +45,23 @@ def asegurar_columnas_compatibles() -> None:
                     "OR LOWER(COALESCE(tipo_instrumento, '')) IN ('cashea', 'cxc', 'credito')"
                 )
             )
+    if inspector.has_table("activos_fijos"):
+        cols_af = {col["name"] for col in inspector.get_columns("activos_fijos")}
+        for col_n, ddl_n in [
+            ("ubicacion_interna", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("marca", "VARCHAR(100) NOT NULL DEFAULT ''"),
+            ("modelo", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("serial", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("cantidad", "INTEGER NOT NULL DEFAULT 1"),
+            ("costo_unitario_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
+            ("valor_total_usd", "NUMERIC(14, 2) NOT NULL DEFAULT 0"),
+            ("es_apertura_inicial", "BOOLEAN NOT NULL DEFAULT TRUE"),
+            ("observaciones", "TEXT NOT NULL DEFAULT ''"),
+            ("actualizado_en", "TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP"),
+        ]:
+            if col_n not in cols_af:
+                with motor.begin() as conexion:
+                    conexion.execute(text(f"ALTER TABLE activos_fijos ADD COLUMN {col_n} {ddl_n}"))
     if inspector.has_table("ventas_detalle"):
         columnas = {col["name"] for col in inspector.get_columns("ventas_detalle")}
         if "descripcion_servicio" not in columnas:
@@ -434,3 +451,4 @@ app.include_router(flujo_importacion.enrutador)
 app.include_router(vueltos_y_metas.enrutador)
 app.include_router(preparacion_masiva.enrutador)
 app.include_router(recepcion_compras.enrutador)
+app.include_router(activos_fijos.enrutador)

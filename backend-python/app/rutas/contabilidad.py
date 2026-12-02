@@ -526,13 +526,17 @@ def obtener_balance_general(
             c_ref = Decimal(art.precios[0].costo_referencia_usd or 0) if (art and art.precios) else Decimal("0")
             inv_comp_usd += c_ref * int(st)
 
-    # 1.2.01 Activos Fijos netos
+    # 1.2.01 Propiedad, Planta y Equipo (Activos Fijos)
     hoy = obtener_fecha_hoy()
     activos_fijos_usd = Decimal("0")
     for af in bd.query(ActivoFijo).filter(ActivoFijo.estado != "DESINCORPORADO").all():
-        dep_m = af.costo_usd / Decimal(af.vida_util_meses or 60)
-        meses = max(0, int((hoy - af.fecha_compra).days / 30))
-        activos_fijos_usd += max(Decimal("0"), af.costo_usd - min(af.costo_usd, dep_m * Decimal(meses)))
+        valor_base = Decimal(getattr(af, "valor_total_usd", 0) or 0) or Decimal(af.costo_usd or 0)
+        if getattr(af, "es_apertura_inicial", False):
+            activos_fijos_usd += valor_base
+        else:
+            dep_m = valor_base / Decimal(af.vida_util_meses or 60)
+            meses = max(0, int((hoy - af.fecha_compra).days / 30))
+            activos_fijos_usd += max(Decimal("0"), valor_base - min(valor_base, dep_m * Decimal(meses)))
 
     total_activos = cajas_usd + cxc_usd + inv_disp_usd + inv_prep_usd + inv_comp_usd + activos_fijos_usd
 
