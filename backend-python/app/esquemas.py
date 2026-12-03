@@ -89,6 +89,8 @@ class UsuarioSalida(BaseModel):
     creado_en: datetime
     sucursal: SucursalSalida | None = None
     permisos: list[str] = Field(default_factory=list)
+    permisos_efectivos: list[str] = Field(default_factory=list)
+    es_permisos_personalizados: bool = False
 
 
 class LoginSalida(BaseModel):

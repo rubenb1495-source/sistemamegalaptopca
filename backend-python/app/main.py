@@ -191,6 +191,10 @@ def asegurar_columnas_compatibles() -> None:
             ("tipo_contrato", "VARCHAR(40) NOT NULL DEFAULT ''"),
             ("cuenta_bancaria_pago", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("equipo_ventas_id", "INTEGER NULL"),
+            (
+                "permisos_personalizados",
+                "JSONB NULL" if motor.dialect.name == "postgresql" else "TEXT NULL",
+            ),
         ]
         for nombre_col, ddl_col in nuevas_usuarios:
             if nombre_col not in columnas_usr:

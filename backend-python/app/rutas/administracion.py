@@ -53,6 +53,7 @@ from app.modelos_finanzas import (
 from app.rutas.logistica import generar_correlativo
 from app.rutas.tasas import obtener_fecha_hoy
 from app.seguridad import requerir_admin, requerir_direccion_lectura
+from app.utils.permisos import require_permission
 from app.servicios.contabilidad import crear_asiento_contable
 from app.servicios.limpieza_simulacion import limpiar_datos_simulacion
 
@@ -223,7 +224,7 @@ def listar_gastos(
     estado: str | None = Query(default=None),
     categoria: str | None = Query(default=None),
     subcategoria_servicio: str | None = Query(default=None),
-    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    _usuario: Usuario = Depends(require_permission("gastos", modo="ver")),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
     q = bd.query(FacturaGastoFiscal).order_by(FacturaGastoFiscal.fecha_emision.desc(), FacturaGastoFiscal.id.desc())
@@ -268,7 +269,7 @@ def listar_gastos(
 @enrutador.post("/gastos", status_code=status.HTTP_201_CREATED)
 def crear_factura_gasto(
     datos: FacturaGastoCrearEntrada,
-    usuario_actual: Usuario = Depends(requerir_admin),
+    usuario_actual: Usuario = Depends(require_permission("gastos", modo="editar")),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     fecha_em = datos.fecha_emision or obtener_fecha_hoy()
@@ -330,7 +331,7 @@ def crear_factura_gasto(
 def pagar_factura_gasto(
     gasto_id: int,
     datos: PagarGastoEntrada,
-    usuario_actual: Usuario = Depends(requerir_admin),
+    usuario_actual: Usuario = Depends(require_permission("gastos", modo="editar")),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     gasto = bd.query(FacturaGastoFiscal).filter(FacturaGastoFiscal.id == gasto_id).first()
@@ -476,7 +477,7 @@ def pagar_cuenta_por_pagar_proveedor(
 def obtener_libros_iva(
     fecha_inicio: date | None = Query(default=None),
     fecha_fin: date | None = Query(default=None),
-    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    _usuario: Usuario = Depends(require_permission("gestion_fiscal", modo="ver")),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     hoy = obtener_fecha_hoy()
@@ -783,7 +784,7 @@ class PagarObligacionEntrada(BaseModel):
 @enrutador.get("/fiscal/obligaciones")
 def listar_obligaciones(
     organismo: str | None = Query(default=None),
-    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    _usuario: Usuario = Depends(require_permission("gestion_fiscal", modo="ver")),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
     q = bd.query(ObligacionLegal).order_by(ObligacionLegal.fecha_vencimiento.asc())
@@ -810,7 +811,7 @@ def listar_obligaciones(
 @enrutador.post("/fiscal/obligaciones", status_code=status.HTTP_201_CREATED)
 def crear_obligacion(
     datos: ObligacionCrearEntrada,
-    usuario_actual: Usuario = Depends(requerir_admin),
+    usuario_actual: Usuario = Depends(require_permission("gestion_fiscal", modo="editar")),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     ob = ObligacionLegal(
@@ -922,7 +923,7 @@ class PagarNominaEntrada(BaseModel):
 
 @enrutador.get("/nominas")
 def listar_nominas(
-    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    _usuario: Usuario = Depends(require_permission("gestion_laboral", modo="ver")),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
     nominas = (
@@ -971,7 +972,7 @@ def listar_nominas(
 @enrutador.post("/nominas", status_code=status.HTTP_201_CREATED)
 def crear_nomina(
     datos: NominaCrearEntrada,
-    usuario_actual: Usuario = Depends(requerir_admin),
+    usuario_actual: Usuario = Depends(require_permission("gestion_laboral", modo="editar")),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     factor = Decimal("0.5") if datos.tipo_periodo == "QUINCENAL" else Decimal("1")
@@ -1061,7 +1062,7 @@ def crear_nomina(
 def pagar_nomina(
     nomina_id: int,
     datos: PagarNominaEntrada,
-    usuario_actual: Usuario = Depends(requerir_admin),
+    usuario_actual: Usuario = Depends(require_permission("gestion_laboral", modo="editar")),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     nom = bd.query(Nomina).filter(Nomina.id == nomina_id).first()
@@ -2633,7 +2634,7 @@ def listar_auditoria(
     modulo: str | None = Query(default=None),
     accion: str | None = Query(default=None),
     usuario_id: int | None = Query(default=None),
-    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    _usuario: Usuario = Depends(require_permission("auditoria", modo="ver")),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
     q = bd.query(AuditLog).order_by(AuditLog.id.desc())

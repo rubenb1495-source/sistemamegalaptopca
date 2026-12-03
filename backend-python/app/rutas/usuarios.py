@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
@@ -12,11 +15,21 @@ from app.esquemas import (
     UsuarioSalida,
 )
 from app.modelos import RolUsuario, Sucursal, Usuario
+from app.modelos_admin import AuditLog
 from app.seguridad import (
     ROLES_ADMINISTRATIVOS,
     generar_hash_clave,
     obtener_usuario_actual,
     requerir_roles,
+)
+from app.utils.permisos import (
+    CATALOGO_GRUPOS_PERMISOS,
+    clave_editar,
+    es_cuenta_protegida_direccion,
+    normalizar_lista_permisos,
+    obtener_permisos_efectivos,
+    obtener_permisos_por_defecto_rol,
+    parsear_permisos_personalizados,
 )
 
 
@@ -58,6 +71,129 @@ def listar_usuarios_operativos(
         }
         for u in usuarios
     ]
+
+
+class PermisosUsuarioEntrada(BaseModel):
+    permisos: list[str] | None = None
+    restaurar_defecto: bool = False
+
+
+@enrutador.get("/usuarios/permisos/catalogo")
+def obtener_catalogo_permisos(
+    _usuario: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION.value)),
+) -> dict[str, object]:
+    """Devuelve el catálogo completo de paneles agrupados para la matriz Ver / Editar (solo DIRECCION)."""
+    return {"grupos": CATALOGO_GRUPOS_PERMISOS}
+
+
+@enrutador.get("/usuarios/permisos")
+def listar_usuarios_con_permisos(
+    _usuario: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION.value)),
+    bd: Session = Depends(obtener_bd),
+) -> list[dict[str, object]]:
+    """Lista los usuarios activos con acceso al sistema y su matriz de permisos efectivos (solo DIRECCION)."""
+    usuarios = (
+        bd.query(Usuario)
+        .options(joinedload(Usuario.sucursal))
+        .filter(Usuario.activo.is_(True), Usuario.tiene_acceso.is_(True))
+        .order_by(Usuario.nombre.asc(), Usuario.id.asc())
+        .all()
+    )
+    return [
+        {
+            "id": u.id,
+            "nombre": u.nombre,
+            "username": u.usuario,
+            "usuario": u.usuario,
+            "correo": u.correo,
+            "rol": u.rol,
+            "sucursal": u.sucursal.nombre if u.sucursal else "Global",
+            "tiene_acceso_sistema": bool(getattr(u, "tiene_acceso", True)),
+            "es_personalizado": parsear_permisos_personalizados(u.permisos_personalizados) is not None,
+            "es_cuenta_protegida": es_cuenta_protegida_direccion(u),
+            "permisos_rol_defecto": obtener_permisos_por_defecto_rol(u.rol),
+            "permisos_efectivos": obtener_permisos_efectivos(u),
+        }
+        for u in usuarios
+    ]
+
+
+@enrutador.put("/usuarios/{usuario_id}/permisos")
+def actualizar_permisos_usuario(
+    usuario_id: int,
+    datos: PermisosUsuarioEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION.value)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, object]:
+    """Guarda permisos personalizados (JSONB) o restaura la plantilla del rol. Exclusivo DIRECCION."""
+    usuario = (
+        bd.query(Usuario)
+        .options(joinedload(Usuario.sucursal))
+        .filter(Usuario.id == usuario_id)
+        .first()
+    )
+    if usuario is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Usuario no encontrado.",
+        )
+
+    anteriores = obtener_permisos_efectivos(usuario)
+    era_personalizado = parsear_permisos_personalizados(usuario.permisos_personalizados) is not None
+
+    if datos.restaurar_defecto or datos.permisos is None:
+        usuario.permisos_personalizados = None
+        mensaje = f"Permisos de {usuario.nombre} restaurados a los valores por defecto del rol {usuario.rol}."
+    else:
+        normalizados = normalizar_lista_permisos(datos.permisos)
+        if es_cuenta_protegida_direccion(usuario):
+            if "usuarios_permisos" not in normalizados:
+                normalizados.append("usuarios_permisos")
+            if clave_editar("usuarios_permisos") not in normalizados:
+                normalizados.append(clave_editar("usuarios_permisos"))
+        usuario.permisos_personalizados = normalizados
+        mensaje = f"Permisos personalizados guardados correctamente para {usuario.nombre}."
+
+    efectivos = obtener_permisos_efectivos(usuario)
+    es_personalizado_nuevo = parsear_permisos_personalizados(usuario.permisos_personalizados) is not None
+
+    bd.add(
+        AuditLog(
+            usuario_id=usuario_actual.id,
+            usuario_nombre=usuario_actual.nombre,
+            rol=usuario_actual.rol,
+            modulo="SEGURIDAD",
+            accion="ACTUALIZAR_PERMISOS_USUARIO",
+            entidad_id=str(usuario.id),
+            datos_anteriores_json=json.dumps(
+                {
+                    "es_personalizado": era_personalizado,
+                    "permisos_efectivos": anteriores,
+                },
+                ensure_ascii=False,
+            ),
+            datos_nuevos_json=json.dumps(
+                {
+                    "usuario_objetivo": usuario.nombre,
+                    "rol_objetivo": usuario.rol,
+                    "es_personalizado": es_personalizado_nuevo,
+                    "permisos_efectivos": efectivos,
+                },
+                ensure_ascii=False,
+            ),
+        )
+    )
+    bd.commit()
+    bd.refresh(usuario)
+
+    return {
+        "usuario_id": usuario.id,
+        "nombre": usuario.nombre,
+        "rol": usuario.rol,
+        "es_personalizado": es_personalizado_nuevo,
+        "permisos_efectivos": efectivos,
+        "mensaje": mensaje,
+    }
 
 
 @enrutador.get("/usuarios", response_model=list[UsuarioSalida])

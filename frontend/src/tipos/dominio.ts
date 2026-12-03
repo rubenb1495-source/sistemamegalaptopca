@@ -53,6 +53,8 @@ export interface Usuario {
   creado_en: string;
   sucursal: Sucursal | null;
   permisos?: string[];
+  permisos_efectivos?: string[];
+  es_permisos_personalizados?: boolean;
 }
 
 export interface RespuestaLogin {

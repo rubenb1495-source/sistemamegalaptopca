@@ -40,6 +40,7 @@ from app.rutas.administracion import registrar_auditoria
 from app.rutas.logistica import generar_correlativo
 from app.rutas.tasas import obtener_fecha_hoy
 from app.seguridad import requerir_admin, requerir_direccion_lectura
+from app.utils.permisos import require_permission
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.servicios.contabilidad import crear_asiento_contable
 
@@ -77,7 +78,7 @@ class CuentaCrearEntrada(BaseModel):
 
 @enrutador.get("/plan-cuentas")
 def listar_plan_cuentas(
-    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    _usuario: Usuario = Depends(require_permission("gestion_contable", modo="ver")),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
     ejecutar_semilla_contabilidad(bd)
@@ -99,7 +100,7 @@ def listar_plan_cuentas(
 @enrutador.post("/plan-cuentas", status_code=status.HTTP_201_CREATED)
 def crear_cuenta_contable(
     datos: CuentaCrearEntrada,
-    usuario_actual: Usuario = Depends(requerir_admin),
+    usuario_actual: Usuario = Depends(require_permission("gestion_contable", modo="editar")),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     cod = datos.codigo.strip()
@@ -452,7 +453,7 @@ def pagar_cuota_prestamo(
 
 @enrutador.get("/balance-general")
 def obtener_balance_general(
-    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    _usuario: Usuario = Depends(require_permission("gestion_contable", modo="ver")),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     ejecutar_semilla_contabilidad(bd)
