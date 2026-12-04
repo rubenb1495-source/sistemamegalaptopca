@@ -150,8 +150,24 @@ def test_ver_editar_y_trasladar_componentes_y_accesorios(tmp_path):
             },
         )
         assert r_trs.status_code == 201, r_trs.text
-        trs_id = r_trs.json()["id"]
-        assert r_trs.json()["componentes_en_transito"] == 4
+        trs_data = r_trs.json()
+        trs_id = trs_data["id"]
+        assert trs_data["componentes_en_transito"] == 4
+        assert trs_data["equipos_en_transito"] == 0
+        assert trs_data["origen"] == "Almacén Cristal"
+        assert trs_data["destino"] == "MegaLaptop Central"
+        assert trs_data["enviado_por"] == "Operador Inventario"
+        assert len(trs_data["detalles"]) == 1
+        assert trs_data["detalles"][0]["sku"] == "AC-CARG-65W-USBC"
+        assert trs_data["detalles"][0]["descripcion"] == "Cargador USB-C 65W Original"
+        assert trs_data["detalles"][0]["tipo_articulo"] == "ACCESORIO"
+        assert trs_data["detalles"][0]["cantidad"] == 4
+
+        # Verificar descarga de Nota de Despacho PDF oficial de MegaLaptop C.A.
+        r_pdf = cliente.get(f"/api/logistica/traslados/{trs_id}/pdf", headers=h_edit)
+        assert r_pdf.status_code == 200, r_pdf.text
+        assert r_pdf.headers["content-type"].startswith("application/pdf")
+        assert r_pdf.content.startswith(b"%PDF")
 
         # Verificar que listar traslados incluye descripción y tipo_articulo
         r_list = cliente.get("/api/logistica/traslados", headers=h_edit)
