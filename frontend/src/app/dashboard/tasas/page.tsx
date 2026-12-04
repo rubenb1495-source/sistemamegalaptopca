@@ -11,6 +11,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { usePermisos } from "@/lib/permisos";
 import {
   copiarTextoPortapapeles,
   formatearWhatsAppTasaDia,
@@ -26,7 +27,8 @@ import type { TasaDiaria, TasasPaginadas } from "@/tipos/dominio";
 
 export default function PaginaTasas() {
   const { usuario, tasaHoy, recargarTasaHoy } = usarSesion();
-  const puedeEditar = usuario ? esRolAdministrativo(usuario.rol) : false;
+  const permisos = usePermisos();
+  const puedeEditar = permisos.puedeEditarTasasManual;
 
   const [historial, setHistorial] = useState<TasaDiaria[]>([]);
   const [total, setTotal] = useState(0);

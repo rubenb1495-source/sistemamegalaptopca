@@ -433,6 +433,105 @@ def usuario_tiene_permiso(usuario: Usuario, clave: str, modo: str = "ver") -> bo
     return clave in efectivos or clave_editar(clave) in efectivos
 
 
+RUTAS_API_A_PERMISO: tuple[tuple[str, str], ...] = (
+    # Operaciones y Comercial (prefijos más específicos primero)
+    ("/api/ventas/devoluciones", "garantias"),
+    ("/api/devoluciones-garantias", "garantias"),
+    ("/api/devoluciones", "garantias"),
+    ("/api/ventas/dashboard-vivo", "ventas_en_vivo"),
+    ("/api/ventas/equipos-metas", "ventas_en_vivo"),
+    ("/api/ventas/demanda-sin-stock", "demanda_sin_stock"),
+    ("/api/ventas/lider", "panel_lider"),
+    ("/api/ventas", "ventas_pos"),
+    ("/api/clientes", "clientes"),
+    ("/api/terceros", "clientes"),
+    ("/api/cotizaciones", "cotizaciones"),
+    ("/api/tasas", "tasas_diarias"),
+    ("/api/cierre-diario", "cierre_diario"),
+    ("/api/catalogo", "catalogo_precios"),
+    # Logística e Inventario
+    ("/api/logistica/compras/internacional", "importaciones_lotes"),
+    ("/api/logistica/compras/internacionales", "importaciones_lotes"),
+    ("/api/importaciones", "importaciones_lotes"),
+    ("/api/logistica/compras", "compras_logistica"),
+    ("/api/logistica/ingresos", "compras_logistica"),
+    ("/api/logistica/terceros", "compras_logistica"),
+    ("/api/logistica/guias", "guias_casillero"),
+    ("/api/logistica/transito", "recepcion_serial"),
+    ("/api/logistica/traslados", "traslados"),
+    ("/api/logistica/trazabilidad", "trazabilidad_serial"),
+    ("/api/inventario/trazabilidad", "trazabilidad_serial"),
+    ("/api/logistica/inventario", "inventario_equipos"),
+    ("/api/logistica/equipos", "inventario_equipos"),
+    ("/api/logistica/ajustes", "inventario_equipos"),
+    ("/api/logistica/importar", "inventario_equipos"),
+    ("/api/logistica/plantilla", "inventario_equipos"),
+    ("/api/inventario", "inventario_equipos"),
+    # Taller y Servicio Técnico
+    ("/api/recepcion-tecnica", "taller_recepcion"),
+    ("/api/preparaciones", "taller_preparaciones"),
+    ("/api/preparacion", "taller_preparaciones"),
+    ("/api/compras/requisiciones-repuestos", "taller_repuestos"),
+    ("/api/taller/repuestos", "taller_repuestos"),
+    ("/api/taller/mi-resumen", "taller_resumen"),
+    ("/api/taller", "taller_servicio"),
+    # Finanzas y Gestión Administrativa
+    ("/api/direccion", "panel_direccion"),
+    ("/api/apertura", "apertura_saldos"),
+    ("/api/activos-fijos", "activos_fijos"),
+    ("/api/tesoreria", "tesoreria"),
+    ("/api/administracion/vueltos", "vueltos_pago_movil"),
+    ("/api/finanzas/cashea", "cashea"),
+    ("/api/comisiones", "comisiones"),
+    ("/api/finanzas/comisiones", "comisiones"),
+    ("/api/finanzas/conciliacion", "conciliacion_bancaria"),
+    ("/api/finanzas/utilidades", "reparto_utilidades"),
+    ("/api/finanzas/pagos", "clientes"),
+    ("/api/finanzas", "tesoreria"),
+    ("/api/contabilidad/prestamos", "prestamos"),
+    ("/api/contabilidad", "gestion_contable"),
+    ("/api/admin/respaldo", "auditoria"),
+    ("/api/admin/auditoria", "auditoria"),
+    ("/api/admin/fiscal", "gestion_fiscal"),
+    ("/api/admin/nominas", "gestion_laboral"),
+    ("/api/nomina", "gestion_laboral"),
+    ("/api/admin/conciliacion", "conciliacion_bancaria"),
+    ("/api/admin/gastos", "gastos"),
+    ("/api/admin/cxp", "gastos"),
+    ("/api/usuarios", "usuarios_permisos"),
+)
+
+
+def resolver_clave_modulo_api(ruta: str) -> str | None:
+    ruta_l = (ruta or "").strip().lower()
+    for prefijo, clave in RUTAS_API_A_PERMISO:
+        if ruta_l == prefijo or ruta_l.startswith(f"{prefijo}/"):
+            return clave
+    return None
+
+
+def usuario_autorizado_por_permisos(
+    usuario: Usuario,
+    ruta: str,
+    metodo: str = "GET",
+) -> bool | None:
+    """
+    Evalúa permisos personalizados del usuario contra la ruta y método HTTP.
+    - Retorna None si el usuario NO tiene permisos personalizados (hereda del rol).
+    - Para GET/HEAD/OPTIONS exige permiso de Ver (`clave` o `clave:editar`).
+    - Para POST/PUT/PATCH/DELETE exige permiso de Editar (`clave:editar`).
+    """
+    if parsear_permisos_personalizados(getattr(usuario, "permisos_personalizados", None)) is None:
+        return None
+    clave = resolver_clave_modulo_api(ruta)
+    if clave is None:
+        return None
+    es_lectura = (metodo or "GET").upper() in {"GET", "HEAD", "OPTIONS"}
+    if es_lectura or clave not in CLAVES_CON_EDICION:
+        return usuario_tiene_permiso(usuario, clave, modo="ver")
+    return usuario_tiene_permiso(usuario, clave, modo="editar")
+
+
 def require_permission(
     clave: str,
     mensaje: str | None = None,

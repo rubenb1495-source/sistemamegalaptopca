@@ -31,7 +31,8 @@ export function claveEditar(clave: string): string {
 
 export function obtenerPermisos(
   rol: RolUsuario | null | undefined,
-  sucursalId?: number | null
+  sucursalId?: number | null,
+  permisosEfectivos?: string[] | null
 ): PermisosUsuario {
   const r = rol ?? null;
   const esAdmin = r === "DIRECCION" || r === "ADMINISTRACION";
@@ -40,6 +41,75 @@ export function obtenerPermisos(
   const esEncargado = r === "ENCARGADO_TIENDA";
   const esLiderVentas = r === "LIDER_VENTAS" || r === "LIDER";
   const esLogistica = esAdmin || r === "LOGISTICA" || r === "LIDER";
+  const ef = Array.isArray(permisosEfectivos) ? permisosEfectivos : null;
+
+  const puedeVerCostos = tienePermisoModulo(
+    ef,
+    "ver_costos_margenes",
+    esAdmin || esDirector || r === "LOGISTICA"
+  );
+  const puedeGestionarCatalogo =
+    puedeEditarModulo(ef, "catalogo_precios", esLogistica) ||
+    tienePermisoModulo(ef, "editar_precios", false);
+  const puedeGestionarCompras =
+    puedeEditarModulo(ef, "compras_logistica", esAdmin || r === "LOGISTICA") ||
+    puedeEditarModulo(ef, "importaciones_lotes", false) ||
+    puedeEditarModulo(ef, "guias_casillero", false) ||
+    puedeEditarModulo(ef, "recepcion_serial", false) ||
+    puedeEditarModulo(ef, "inventario_equipos", false);
+  const puedeRegistrarTraslados = puedeEditarModulo(
+    ef,
+    "traslados",
+    esLogistica || esEncargado || esLiderVentas
+  );
+  const puedeAnular = tienePermisoModulo(ef, "anular_operaciones", esAdmin);
+  const puedeLiquidar =
+    puedeEditarModulo(ef, "comisiones", esAdmin) ||
+    puedeEditarModulo(ef, "gestion_laboral", false);
+  const puedeVerComisiones =
+    tienePermisoModulo(
+      ef,
+      "comisiones",
+      esAdmin || esDirector || esEncargado || esLiderVentas
+    ) || tienePermisoModulo(ef, "panel_lider", false);
+  const puedeVerFinanzasGlobales =
+    esAdmin ||
+    esDirector ||
+    Boolean(
+      ef &&
+        [
+          "panel_direccion",
+          "tesoreria",
+          "gastos",
+          "cashea",
+          "conciliacion_bancaria",
+          "prestamos",
+          "reparto_utilidades",
+          "activos_fijos",
+          "apertura_saldos",
+          "gestion_fiscal",
+          "gestion_laboral",
+          "gestion_contable",
+          "auditoria",
+        ].some((k) => tienePermisoModulo(ef, k, false))
+    );
+  const puedeGestionarUsuarios = puedeEditarModulo(
+    ef,
+    "usuarios_permisos",
+    esAdmin
+  );
+  const puedeEditarTasasManual =
+    puedeEditarModulo(ef, "tasas_diarias", esAdmin) ||
+    tienePermisoModulo(ef, "editar_precios", false);
+  const puedeTaller =
+    tienePermisoModulo(
+      ef,
+      "taller_servicio",
+      esLogistica || r === "TECNICO" || esEncargado
+    ) ||
+    tienePermisoModulo(ef, "taller_preparaciones", false) ||
+    tienePermisoModulo(ef, "taller_repuestos", false) ||
+    tienePermisoModulo(ef, "taller_recepcion", false);
 
   return {
     rol: r,
@@ -47,19 +117,20 @@ export function obtenerPermisos(
     esDireccion,
     esDirector,
     esEncargado,
-    puedeAnular: esAdmin,
-    puedeAutorizarReembolso: esAdmin,
-    puedeVerCostos: esAdmin || esDirector || r === "LOGISTICA",
-    puedeGestionarCatalogo: esLogistica,
-    puedeGestionarCompras: esAdmin || r === "LOGISTICA",
-    puedeRegistrarTraslados: esLogistica || esEncargado || esLiderVentas,
-    puedeLiquidar: esAdmin,
-    puedeVerComisiones: esAdmin || esDirector || esEncargado || esLiderVentas,
-    puedeVerFinanzasGlobales: esAdmin || esDirector,
-    puedeGestionarUsuarios: esAdmin,
-    puedeEditarTasasManual: esAdmin,
-    puedeTaller: esLogistica || r === "TECNICO" || esEncargado,
-    sucursalRestringidaId: esAdmin || esDirector || esLiderVentas ? null : (sucursalId ?? null),
+    puedeAnular,
+    puedeAutorizarReembolso: puedeAnular,
+    puedeVerCostos,
+    puedeGestionarCatalogo,
+    puedeGestionarCompras,
+    puedeRegistrarTraslados,
+    puedeLiquidar,
+    puedeVerComisiones,
+    puedeVerFinanzasGlobales,
+    puedeGestionarUsuarios,
+    puedeEditarTasasManual,
+    puedeTaller,
+    sucursalRestringidaId:
+      esAdmin || esDirector || esLiderVentas ? null : (sucursalId ?? null),
   };
 }
 
@@ -242,7 +313,12 @@ export function puedeEditarRuta(
 export function usePermisos(): PermisosUsuario {
   const { usuario } = usarSesion();
   return useMemo(
-    () => obtenerPermisos(usuario?.rol, usuario?.sucursal?.id ?? null),
-    [usuario?.rol, usuario?.sucursal?.id]
+    () =>
+      obtenerPermisos(
+        usuario?.rol,
+        usuario?.sucursal?.id ?? null,
+        usuario?.permisos_efectivos ?? null
+      ),
+    [usuario?.rol, usuario?.sucursal?.id, usuario?.permisos_efectivos]
   );
 }

@@ -10,6 +10,7 @@ import {
   Tag,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { usePermisos } from "@/lib/permisos";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
 import {
   ErrorApi,
@@ -39,8 +40,9 @@ const TIPOS_ARTICULO: TipoArticulo[] = [
 
 export default function PaginaCatalogo() {
   const { usuario } = usarSesion();
-  const verCostos = usuario ? puedeVerCostos(usuario.rol) : false;
-  const gestionar = usuario ? puedeGestionarCatalogo(usuario.rol) : false;
+  const permisos = usePermisos();
+  const verCostos = permisos.puedeVerCostos;
+  const gestionar = permisos.puedeGestionarCatalogo;
 
   const [articulos, setArticulos] = useState<ArticuloCatalogo[]>([]);
   const [total, setTotal] = useState(0);

@@ -170,20 +170,28 @@ export interface TrazabilidadEquipo {
   }[];
 }
 
+export interface SaldoComponente {
+  articulo_id: number;
+  sku: string;
+  descripcion: string;
+  tipo?: string;
+  categoria?: string;
+  precio_promo_usd?: number;
+  precio_regular_usd?: number | null;
+  costo_referencia_usd?: number;
+  sucursal_id: number;
+  sucursal: string;
+  stock_actual: number;
+}
+
 export interface KardexRespuesta {
-  saldos: {
-    articulo_id: number;
-    sku: string;
-    descripcion: string;
-    sucursal_id: number;
-    sucursal: string;
-    stock_actual: number;
-  }[];
+  saldos: SaldoComponente[];
   movimientos: {
     id: number;
     fecha: string;
     tipo: string;
     sku: string | null;
+    descripcion?: string | null;
     sucursal: string | null;
     cantidad: number;
     documento_ref: string;
@@ -216,7 +224,8 @@ export interface TrasladoResumen {
     modelo: string | null;
     articulo_id: number | null;
     sku: string | null;
-    descripcion?: string;
+    descripcion?: string | null;
+    tipo_articulo?: string | null;
     cantidad: number;
     verificado?: boolean;
     cantidad_recibida?: number | null;
