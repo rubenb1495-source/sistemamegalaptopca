@@ -2,6 +2,7 @@
 
 import React from "react";
 import { FileDown, FileSpreadsheet, RefreshCw } from "lucide-react";
+import { usarAutoRefresco } from "@/lib/autoSync";
 
 export interface ModuleKpiItem {
   label: string;
@@ -83,6 +84,8 @@ export default function ModulePanelLayout({
   exito,
   children,
 }: ModulePanelLayoutProps) {
+  usarAutoRefresco(onActualizar, { deshabilitado: !onActualizar });
+
   return (
     <div className="p-4 sm:p-6 space-y-5 max-w-[1440px] mx-auto">
       {/* 1. Encabezado Unificado */}

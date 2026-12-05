@@ -24,6 +24,7 @@ import {
 import type { Sucursal } from "@/tipos/dominio";
 import type { InstrumentoFinanciero } from "@/tipos/finanzas";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface CasheaOperacionItem {
   id: number;
   venta_id: number;
@@ -151,6 +152,8 @@ export default function PaginaFinanzasCashea() {
   useEffect(() => {
     void cargarDatos();
   }, [cargarDatos]);
+
+  usarAutoRefresco(cargarDatos);
 
   const guardarOrdenCashea = async (registroId: number) => {
     const limpio = ordenEditValor.trim();

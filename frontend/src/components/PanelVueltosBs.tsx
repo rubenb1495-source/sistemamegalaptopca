@@ -29,6 +29,7 @@ import {
   solicitarApi,
 } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface VueltoItem {
   id: number;
   venta_id: number;
@@ -139,6 +140,8 @@ export default function PanelVueltosBs({ esAdmin }: { esAdmin: boolean }) {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const copiarTexto = (clave: string, valor: string) => {
     void navigator.clipboard.writeText(valor);

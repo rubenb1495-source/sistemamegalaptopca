@@ -21,6 +21,7 @@ import { ErrorApi, solicitarApi } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
 import type { EquipoInventario } from "@/tipos/logistica";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface HistorialEstadoItem {
   id: number;
   equipo_id: number;
@@ -103,6 +104,8 @@ export default function PaginaPreparaciones() {
   useEffect(() => {
     void cargarDatos();
   }, [cargarDatos]);
+
+  usarAutoRefresco(cargarDatos);
 
   const equiposFiltrados = useMemo(() => {
     return equipos.filter((eq) => {

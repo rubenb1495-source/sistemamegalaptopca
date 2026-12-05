@@ -28,6 +28,7 @@ import {
   solicitarApi,
 } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface SucursalSimple {
   id: number;
   nombre: string;
@@ -241,6 +242,8 @@ export default function PaginaActivosFijos() {
   useEffect(() => {
     if (esAdmin) void cargar();
   }, [esAdmin, cargar]);
+
+  usarAutoRefresco(cargar);
 
   if (!esAdmin) {
     return (

@@ -21,6 +21,7 @@ import {
   solicitarApi,
 } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface EquipoMeta {
   id: number;
   codigo: string;
@@ -123,6 +124,8 @@ export default function PaginaVentasEnVivo() {
     }, 30000);
     return () => clearInterval(id);
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const exportarExcel = async () => {
     setDescargandoExcel(true);

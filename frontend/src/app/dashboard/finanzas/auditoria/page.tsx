@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Download, FileSpreadsheet, Loader2, ShieldCheck } from "lucide-react";
 import { obtenerToken, solicitarApi } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface AuditItem {
   id: number;
   usuario_nombre: string;
@@ -42,6 +43,8 @@ export default function PaginaAuditoriaInterna() {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  usarAutoRefresco(cargar);
 
   const exportar = async (fmt: "xlsx" | "csv") => {
     const token = obtenerToken();

@@ -19,6 +19,7 @@ import {
   URL_BASE_API,
 } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface DemandaItem {
   id: number;
   fecha: string | null;
@@ -132,6 +133,8 @@ export default function DemandaSinStockPage() {
   useEffect(() => {
     void cargarTodo();
   }, [cargarTodo]);
+
+  usarAutoRefresco(cargarTodo);
 
   const registrar = async (e: React.FormEvent) => {
     e.preventDefault();

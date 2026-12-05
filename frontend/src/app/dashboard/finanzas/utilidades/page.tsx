@@ -19,6 +19,7 @@ import {
   solicitarApi,
 } from "@/servicios/api";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 interface SocioItem {
   id: number;
   nombre: string;
@@ -125,6 +126,8 @@ export default function PaginaRepartoUtilidades() {
   useEffect(() => {
     void cargarTodo();
   }, [cargarTodo]);
+
+  usarAutoRefresco(cargarTodo);
 
   const crearSocio = async (e: React.FormEvent) => {
     e.preventDefault();

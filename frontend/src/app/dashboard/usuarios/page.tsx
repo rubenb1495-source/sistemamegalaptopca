@@ -34,6 +34,7 @@ import type {
   Usuario,
 } from "@/tipos/dominio";
 
+import { usarAutoRefresco } from "@/lib/autoSync";
 const ROLES_DISPONIBLES: RolUsuario[] = [
   "DIRECTOR",
   "LIDER_VENTAS",
@@ -214,6 +215,8 @@ export default function PaginaPersonalYUsuarios() {
   useEffect(() => {
     void cargarDatos();
   }, [cargarDatos]);
+
+  usarAutoRefresco(cargarDatos);
 
   const usuariosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
