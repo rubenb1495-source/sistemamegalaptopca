@@ -14,9 +14,11 @@ import {
   FileText,
   Landmark,
   Loader2,
+  Pencil,
   Receipt,
   ShieldCheck,
   Smartphone,
+  Trash2,
   Users,
   Wallet,
 } from "lucide-react";
@@ -741,14 +743,69 @@ export default function PaginaAdministracionFinanzas() {
                           </span>
                         </td>
                         {esAdmin && (
-                          <td className="px-4 py-2.5 text-right">
+                          <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap">
                             {g.estado !== "PAGADA" && (
                               <button
                                 type="button"
                                 onClick={() => void pagarGastoRapido(g)}
-                                className="rounded-lg bg-[#003566] px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                                className="rounded-lg bg-[#1F3673] hover:bg-[#152652] px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
                               >
                                 Pagar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nuevoMonto = window.prompt(
+                                  `Editar monto USD para ${g.razon_social} (actual: $${g.monto_total_usd}):`,
+                                  String(g.monto_total_usd)
+                                );
+                                if (nuevoMonto === null) return;
+                                const val = Number(nuevoMonto);
+                                if (!Number.isFinite(val) || val <= 0) return;
+                                try {
+                                  await solicitarApi(`/api/admin/gastos/${g.id}`, {
+                                    method: "PATCH",
+                                    body: JSON.stringify({ monto_total_usd: val }),
+                                  });
+                                  setExito(`Gasto #${g.id} actualizado.`);
+                                  await cargarTodo();
+                                } catch (err) {
+                                  setError(
+                                    err instanceof ErrorApi
+                                      ? err.message
+                                      : "No se pudo actualizar el gasto."
+                                  );
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#1F3673]/30 bg-[#EEF4FB] px-2 py-1 text-[11px] font-bold text-[#1F3673] hover:bg-[#1F3673] hover:text-white cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Editar
+                            </button>
+                            {usuario?.rol === "DIRECCION" && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!window.confirm(`¿Eliminar permanentemente el gasto #${g.id} (${g.razon_social})?`)) return;
+                                  try {
+                                    await solicitarApi(`/api/admin/gastos/${g.id}`, {
+                                      method: "DELETE",
+                                    });
+                                    setExito(`Gasto #${g.id} eliminado.`);
+                                    await cargarTodo();
+                                  } catch (err) {
+                                    setError(
+                                      err instanceof ErrorApi
+                                        ? err.message
+                                        : "No se pudo eliminar el gasto."
+                                    );
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Eliminar
                               </button>
                             )}
                           </td>

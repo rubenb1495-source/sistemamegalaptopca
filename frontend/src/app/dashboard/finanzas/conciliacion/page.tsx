@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, FileSpreadsheet, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, FileSpreadsheet, PlusCircle, Upload } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import { ErrorApi, solicitarApi, subirArchivoApi } from "@/servicios/api";
 import type {
@@ -18,6 +18,7 @@ export default function PaginaConciliacion() {
     "cuadrados" | "sin_banco" | "sin_sistema"
   >("cuadrados");
   const [cargando, setCargando] = useState(false);
+  const [conciliandoId, setConciliandoId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
 
@@ -82,6 +83,60 @@ export default function PaginaConciliacion() {
       ? resultado.registrados_sin_banco.length
       : resultado.en_banco_sin_registrar.length
     : 0;
+
+  const registrarYConciliar = async (item: Record<string, unknown>) => {
+    const extId = Number(item.extracto_id ?? item.id ?? 0);
+    if (!extId) return;
+    setError(null);
+    setExito(null);
+    setConciliandoId(extId);
+    try {
+      const montoNum = Number(item.monto_con_signo ?? item.monto ?? 0);
+      const resp = await solicitarApi<{ pago_id: number }>(
+        `/api/finanzas/conciliacion/extractos/${extId}/registrar-y-conciliar`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            categoria: montoNum < 0 ? "COMISION_BANCARIA" : "INGRESO_BANCARIO",
+            nota: String(item.descripcion || item.referencia || `Extracto #${extId}`),
+            registrar_como_gasto: montoNum < 0,
+          }),
+        }
+      );
+      setResultado((prev) => {
+        if (!prev) return prev;
+        const movido = prev.en_banco_sin_registrar.find(
+          (x) => x.extracto_id === extId
+        );
+        return {
+          ...prev,
+          en_banco_sin_registrar: prev.en_banco_sin_registrar.filter(
+            (x) => x.extracto_id !== extId
+          ),
+          cuadrados: movido
+            ? [
+                {
+                  pago_id: resp.pago_id,
+                  extracto_id: extId,
+                  referencia: movido.referencia,
+                  monto: movido.monto,
+                },
+                ...prev.cuadrados,
+              ]
+            : prev.cuadrados,
+        };
+      });
+      setExito(`Movimiento #${extId} registrado y conciliado automáticamente.`);
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo registrar y conciliar el movimiento."
+      );
+    } finally {
+      setConciliandoId(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -181,9 +236,74 @@ export default function PaginaConciliacion() {
               totalRegistros={totalActiva}
               totalFiltrados={listaActiva.length}
             />
-            <pre className="overflow-x-auto text-slate-700">
-              {JSON.stringify(listaActiva, null, 2)}
-            </pre>
+            {listaActiva.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-500">
+                No hay movimientos en esta pestaña.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#EEF4FB] text-[#1F3673] uppercase">
+                    <tr>
+                      <th className="px-3 py-2.5">Fecha</th>
+                      <th className="px-3 py-2.5">Referencia</th>
+                      <th className="px-3 py-2.5">Descripción / Nota</th>
+                      <th className="px-3 py-2.5 text-right">Monto</th>
+                      {pestana === "sin_sistema" && (
+                        <th className="px-3 py-2.5 text-right">Acción Rápida</th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {listaActiva.map((raw, idx) => {
+                      const item = raw as Record<string, unknown>;
+                      const extId = Number(item.extracto_id ?? item.id ?? 0);
+                      const monto = Number(item.monto_con_signo ?? item.monto ?? item.monto_moneda_origen ?? 0);
+                      return (
+                        <tr key={extId || idx} className="hover:bg-[#EEF4FB]/40">
+                          <td className="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap">
+                            {String(item.fecha ?? "—")}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-slate-700">
+                            {String(item.referencia ?? "—")}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-600 max-w-md truncate">
+                            {String(item.descripcion ?? item.nota ?? item.concepto ?? "—")}
+                          </td>
+                          <td
+                            className={`px-3 py-2.5 text-right font-bold tabular-nums whitespace-nowrap ${
+                              monto < 0 ? "text-rose-700" : "text-emerald-700"
+                            }`}
+                          >
+                            {monto.toLocaleString("es-VE", {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </td>
+                          {pestana === "sin_sistema" && (
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                              {extId > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={conciliandoId === extId}
+                                  onClick={() => void registrarYConciliar(item)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1F3673] hover:bg-[#152652] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                                >
+                                  <PlusCircle className="w-3.5 h-3.5" />
+                                  {conciliandoId === extId
+                                    ? "Conciliando..."
+                                    : "+ Registrar y Conciliar"}
+                                </button>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       ) : (

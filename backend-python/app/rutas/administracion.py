@@ -2039,7 +2039,7 @@ class NuevoIngresoPersonalEntrada(BaseModel):
 def _esquema_comision_resumen(rol: str) -> str:
     r = (rol or "").upper()
     if r == "ASESORA":
-        return "Lead 8% / Pasillo 1%"
+        return "Lead 8% / Pasillo 2%"
     if r in ("ENCARGADO_TIENDA", "LIDER", "LIDER_VENTAS"):
         return "Lead 8% / Pasillo 5%"
     if r == "TECNICO":

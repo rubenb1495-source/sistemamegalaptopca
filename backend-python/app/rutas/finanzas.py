@@ -307,6 +307,7 @@ def listar_cuentas_por_cobrar(
 
     consulta = bd.query(CuentaPorCobrar).options(
         joinedload(CuentaPorCobrar.venta).joinedload(Venta.sucursal),
+        joinedload(CuentaPorCobrar.sucursal),
         joinedload(CuentaPorCobrar.cliente),
     )
     if tipo_efectivo is not None:
@@ -319,7 +320,8 @@ def listar_cuentas_por_cobrar(
         filas = [
             c
             for c in filas
-            if c.venta is not None and c.venta.sucursal_id == usuario_actual.sucursal_id
+            if (c.venta is not None and c.venta.sucursal_id == usuario_actual.sucursal_id)
+            or (c.venta is None and c.sucursal_id == usuario_actual.sucursal_id)
         ]
     filas = [
         c
@@ -330,10 +332,21 @@ def listar_cuentas_por_cobrar(
         {
             "id": c.id,
             "venta_id": c.venta_id,
-            "numero_venta": c.venta.numero_venta if c.venta else None,
-            "sucursal_id": c.venta.sucursal_id if c.venta else None,
-            "sucursal": c.venta.sucursal.nombre if c.venta and c.venta.sucursal else None,
-            "fecha_venta": c.venta.fecha.isoformat() if c.venta else None,
+            "numero_venta": (c.venta.numero_venta if c.venta else (c.nro_nota_anterior or None)),
+            "nro_nota_anterior": c.nro_nota_anterior or "",
+            "sucursal_id": c.venta.sucursal_id if c.venta else c.sucursal_id,
+            "sucursal": (
+                c.venta.sucursal.nombre
+                if c.venta and c.venta.sucursal
+                else (c.sucursal.nombre if c.sucursal else None)
+            ),
+            "fecha_venta": (
+                c.venta.fecha.isoformat()
+                if c.venta
+                else (c.fecha_venta_original.isoformat() if c.fecha_venta_original else None)
+            ),
+            "fecha_vencimiento": c.fecha_vencimiento.isoformat() if c.fecha_vencimiento else None,
+            "observaciones": c.observaciones or "",
             "tipo": c.tipo,
             "cliente": c.cliente.nombre if c.cliente else "Cliente general",
             "monto_original_usd": redondear_usd(c.monto_original_usd),
@@ -869,7 +882,7 @@ def calcular_reporte_comisiones(
         ventas_propias = ventas_pasillo + ventas_leads
 
         es_encargado = u.rol in (RolUsuario.ENCARGADO_TIENDA.value, RolUsuario.LIDER.value)
-        tasa_pasillo = Decimal("0.05") if es_encargado else Decimal("0.01")
+        tasa_pasillo = Decimal("0.05") if es_encargado else Decimal("0.02")
         tasa_leads = Decimal("0.08")
 
         com_pasillo = (ventas_pasillo * tasa_pasillo).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -893,7 +906,7 @@ def calcular_reporte_comisiones(
                     "rol": u.rol,
                     "es_encargado": es_encargado,
                     "ventas_pasillo_usd": redondear_usd(ventas_pasillo),
-                    "porcentaje_pasillo": 5 if es_encargado else 1,
+                    "porcentaje_pasillo": 5 if es_encargado else 2,
                     "comision_pasillo_usd": redondear_usd(com_pasillo),
                     "ventas_leads_usd": redondear_usd(ventas_leads),
                     "porcentaje_leads": 8,
@@ -1136,7 +1149,7 @@ def obtener_reporte_comisiones_avanzado(
                 "es_encargado": es_enc,
                 "modalidad": getattr(u, "modalidad", "PRESENCIAL") or "PRESENCIAL",
                 "telefono": getattr(u, "telefono", "") or "",
-                "porcentaje_pasillo": 5 if es_enc else 1,
+                "porcentaje_pasillo": 5 if es_enc else 2,
                 "porcentaje_lead": 8,
                 "cantidad_pasillo": 0,
                 "base_pasillo_usd": Decimal("0"),
@@ -1180,7 +1193,7 @@ def obtener_reporte_comisiones_avanzado(
         estado_com_vta = (getattr(v, "estado_comision", EstadoComision.PENDIENTE.value) or EstadoComision.PENDIENTE.value).upper()
         es_lead = origen_vta == OrigenVenta.LEAD.value
         es_enc = u.rol in (RolUsuario.ENCARGADO_TIENDA.value, RolUsuario.LIDER.value)
-        pct = 8 if es_lead else (5 if es_enc else 1)
+        pct = 8 if es_lead else (5 if es_enc else 2)
         comision = (base_promo * Decimal(pct) / Decimal("100")).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
@@ -1300,7 +1313,7 @@ def _calcular_comision_venta_individual(venta: Venta, usuario: Usuario) -> tuple
     origen_vta = (getattr(venta, "origen_venta", OrigenVenta.PASILLO.value) or OrigenVenta.PASILLO.value).upper()
     es_lead = origen_vta == OrigenVenta.LEAD.value
     es_enc = usuario.rol in (RolUsuario.ENCARGADO_TIENDA.value, RolUsuario.LIDER.value)
-    pct = 8 if es_lead else (5 if es_enc else 1)
+    pct = 8 if es_lead else (5 if es_enc else 2)
     comision = (base_promo * Decimal(pct) / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return base_promo, origen_vta, pct, comision, productos_txt
 

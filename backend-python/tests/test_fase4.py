@@ -314,11 +314,10 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
     cliente.post(f"/api/ventas/{v3['id']}/anular", headers=cab_dir, json={"motivo": "Error de factura"})
 
     # Verificar comisiones:
-    # Asesora: 1% de $1,000 = $10.00
-    # Líder: 1% de $500 ($5.00) + 0.5% de $1,000 ($5.00) = $10.00
+    # Asesora: 2% de $1,000 = $20.00
     com_resp = cliente.get(f"/api/finanzas/comisiones?mes={hoy.month}&anio={hoy.year}", headers=cab_dir).json()
     com_map = {c["usuario_id"]: c for c in com_resp["comisiones"]}
-    assert com_map[asesora_u["id"]]["comision_ventas_1_usd"] == 10.0
+    assert com_map[asesora_u["id"]]["comision_ventas_1_usd"] == 20.0
     assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 25.0
     assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 0.0
     assert com_map[lider_u["id"]]["total_comision_usd"] == 25.0
@@ -661,17 +660,17 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
     ).json()
     com_map = {c["usuario_id"]: c for c in com["comisiones"]}
     assert com_map[tecnico_u["id"]]["comision_servicios_50_usd"] == 20.0
-    assert com_map[tecnico_u["id"]]["comision_ventas_1_usd"] == 0.6
-    assert com_map[tecnico_u["id"]]["total_comision_usd"] == 20.6
+    assert com_map[tecnico_u["id"]]["comision_ventas_1_usd"] == 1.2
+    assert com_map[tecnico_u["id"]]["total_comision_usd"] == 21.2
     assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 0.0
 
-    # 7. Resumen del técnico refleja 50% servicio POS + 1% ventas como asesor
+    # 7. Resumen del técnico refleja 50% servicio POS + 2% ventas como asesor
     resumen_tec = cliente.get(
         f"/api/taller/resumen-tecnico?mes={hoy.month}&anio={hoy.year}", headers=cab_tecnico
     ).json()
     assert resumen_tec["comision_servicios_usd"] == 20.0
-    assert resumen_tec["comision_asesor_usd"] == 0.6
-    assert resumen_tec["total_mes_usd"] == 20.6
+    assert resumen_tec["comision_asesor_usd"] == 1.2
+    assert resumen_tec["total_mes_usd"] == 21.2
 
 
 def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestClient) -> None:
@@ -780,7 +779,7 @@ def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestCli
     ).json()
     com_asesora = next(c for c in com["comisiones"] if c["usuario_id"] == asesora_u["id"])
     assert com_asesora["ventas_promo_usd"] == 320.0
-    assert com_asesora["comision_ventas_1_usd"] == 3.2
+    assert com_asesora["comision_ventas_1_usd"] == 6.4
 
     # Nota PDF válida con políticas de garantía (180 días), obsequio y líneas de firma
     resp_pdf = cliente.get(f"/api/ventas/{vta_asesora['id']}/nota-pdf", headers=cab_asesora)
@@ -893,8 +892,8 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
     assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 25.0
     assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 0.0
     assert com_map[lider_u["id"]]["total_comision_usd"] == 25.0
-    assert com_map[asesora_c["id"]]["comision_ventas_1_usd"] == 4.0
-    assert com_map[asesora_gb["id"]]["comision_ventas_1_usd"] == 6.0
+    assert com_map[asesora_c["id"]]["comision_ventas_1_usd"] == 8.0
+    assert com_map[asesora_gb["id"]]["comision_ventas_1_usd"] == 12.0
 
 
 def test_creacion_rapida_clientes_natural_juridico_duplicado_409_y_pdf(

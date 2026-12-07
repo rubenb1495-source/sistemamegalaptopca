@@ -9,14 +9,17 @@ import {
   FileText,
   Landmark,
   Loader2,
+  Pencil,
   Percent,
   Plus,
   Scale,
+  Trash2,
   TrendingUp,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
 import {
   ErrorApi,
+  descargarExcelApi,
   esRolAdministrativo,
   formatearUsd,
   obtenerToken,
@@ -160,6 +163,12 @@ export default function PaginaContabilidad() {
 
   // Modal pago de préstamo con 3 modalidades mensuales
   const [prestamoPagando, setPrestamoPagando] = useState<PrestamoItem | null>(null);
+  const [prestamoEditando, setPrestamoEditando] = useState<PrestamoItem | null>(null);
+  const [editPrestAcreedor, setEditPrestAcreedor] = useState("");
+  const [editPrestConcepto, setEditPrestConcepto] = useState("");
+  const [editPrestSaldo, setEditPrestSaldo] = useState("");
+  const [editPrestTasa, setEditPrestTasa] = useState("");
+  const [editPrestEstado, setEditPrestEstado] = useState<"ACTIVO" | "PAGADO" | "ANULADO">("ACTIVO");
   const [modalidadPago, setModalidadPago] = useState<ModalidadPagoPrestamo>("CUOTA_COMPLETA");
   const [pagoCapitalUsd, setPagoCapitalUsd] = useState("");
   const [pagoInteresUsd, setPagoInteresUsd] = useState("");
@@ -621,6 +630,26 @@ export default function PaginaContabilidad() {
               )}
 
               <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+                  <span className="text-xs font-black text-[#0F172A]">
+                    Préstamos registrados ({prestamos.length})
+                  </span>
+                  {esAdmin && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void descargarExcelApi(
+                          "/api/contabilidad/prestamos/excel",
+                          "Prestamos_MegaLaptop.xlsx"
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-600 hover:text-white cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      Exportar Excel
+                    </button>
+                  )}
+                </div>
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-50 text-slate-500 uppercase">
                     <tr>
@@ -651,14 +680,56 @@ export default function PaginaContabilidad() {
                           </span>
                         </td>
                         {esAdmin && (
-                          <td className="px-4 py-3 text-right">
+                          <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
                             {p.estado === "ACTIVO" && (
                               <button
                                 type="button"
                                 onClick={() => abrirModalPagoPrestamo(p)}
-                                className="rounded-lg bg-[#003566] px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer hover:bg-[#001D3D]"
+                                className="rounded-lg bg-[#1F3673] px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer hover:bg-[#152652]"
                               >
                                 Pagar Cuota
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPrestamoEditando(p);
+                                setEditPrestAcreedor(p.acreedor);
+                                setEditPrestConcepto(p.concepto || "");
+                                setEditPrestSaldo(String(p.saldo_capital_usd));
+                                setEditPrestTasa(String(p.tasa_interes_mensual_pct));
+                                setEditPrestEstado(
+                                  (p.estado as "ACTIVO" | "PAGADO" | "ANULADO") || "ACTIVO"
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#1F3673]/30 bg-[#EEF4FB] px-2 py-1 text-[11px] font-bold text-[#1F3673] hover:bg-[#1F3673] hover:text-white cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Editar
+                            </button>
+                            {usuario?.rol === "DIRECCION" && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!window.confirm(`¿Eliminar préstamo ${p.codigo} (${p.acreedor})?`)) return;
+                                  try {
+                                    await solicitarApi(`/api/contabilidad/prestamos/${p.id}`, {
+                                      method: "DELETE",
+                                    });
+                                    setExito(`Préstamo ${p.codigo} eliminado.`);
+                                    await cargarTodo();
+                                  } catch (err) {
+                                    setError(
+                                      err instanceof ErrorApi
+                                        ? err.message
+                                        : "No se pudo eliminar el préstamo."
+                                    );
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Eliminar
                               </button>
                             )}
                           </td>
@@ -668,6 +739,113 @@ export default function PaginaContabilidad() {
                   </tbody>
                 </table>
               </div>
+
+              {prestamoEditando && (
+                <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setGuardando(true);
+                      setError(null);
+                      setExito(null);
+                      try {
+                        await solicitarApi(
+                          `/api/contabilidad/prestamos/${prestamoEditando.id}`,
+                          {
+                            method: "PATCH",
+                            body: JSON.stringify({
+                              acreedor: editPrestAcreedor.trim(),
+                              concepto: editPrestConcepto.trim(),
+                              saldo_capital_usd: Number(editPrestSaldo),
+                              tasa_interes_mensual_pct: Number(editPrestTasa || 0),
+                              estado: editPrestEstado,
+                            }),
+                          }
+                        );
+                        setPrestamoEditando(null);
+                        setExito(`Préstamo ${prestamoEditando.codigo} actualizado.`);
+                        await cargarTodo();
+                      } catch (err) {
+                        setError(
+                          err instanceof ErrorApi
+                            ? err.message
+                            : "No se pudo actualizar el préstamo."
+                        );
+                      } finally {
+                        setGuardando(false);
+                      }
+                    }}
+                    className="w-full max-w-md space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+                  >
+                    <h3 className="text-base font-black text-[#1F3673]">
+                      Editar Préstamo · {prestamoEditando.codigo}
+                    </h3>
+                    <input
+                      required
+                      value={editPrestAcreedor}
+                      onChange={(e) => setEditPrestAcreedor(e.target.value)}
+                      placeholder="Acreedor"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    <input
+                      value={editPrestConcepto}
+                      onChange={(e) => setEditPrestConcepto(e.target.value)}
+                      placeholder="Concepto"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={editPrestSaldo}
+                        onChange={(e) => setEditPrestSaldo(e.target.value)}
+                        placeholder="Saldo Capital USD"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={editPrestTasa}
+                        onChange={(e) => setEditPrestTasa(e.target.value)}
+                        placeholder="Tasa % mensual"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <select
+                      value={editPrestEstado}
+                      onChange={(e) =>
+                        setEditPrestEstado(
+                          e.target.value as "ACTIVO" | "PAGADO" | "ANULADO"
+                        )
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    >
+                      <option value="ACTIVO">ACTIVO</option>
+                      <option value="PAGADO">PAGADO</option>
+                      <option value="ANULADO">ANULADO</option>
+                    </select>
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setPrestamoEditando(null)}
+                        className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-600 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={guardando}
+                        className="rounded-xl bg-[#1F3673] hover:bg-[#152652] px-4 py-2 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                      >
+                        Guardar cambios
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
 
               {prestamoPagando && (
                 <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">

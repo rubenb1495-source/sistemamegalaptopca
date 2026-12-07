@@ -17,7 +17,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, lider_comercial, logistica, logistica_avanzada, operaciones, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -375,6 +375,29 @@ def asegurar_columnas_compatibles() -> None:
                         text(f"ALTER TABLE facturas_gastos_fiscales ADD COLUMN {col_n} {ddl_n}")
                     )
 
+    if inspector.has_table("cuentas_por_cobrar"):
+        cols_cxc = {col["name"] for col in inspector.get_columns("cuentas_por_cobrar")}
+        for col_n, ddl_n in (
+            ("sucursal_id", "INTEGER NULL"),
+            ("nro_nota_anterior", "VARCHAR(80) NOT NULL DEFAULT ''"),
+            ("fecha_venta_original", "DATE NULL"),
+            ("fecha_vencimiento", "DATE NULL"),
+            ("observaciones", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if col_n not in cols_cxc:
+                with motor.begin() as conexion:
+                    conexion.execute(
+                        text(f"ALTER TABLE cuentas_por_cobrar ADD COLUMN {col_n} {ddl_n}")
+                    )
+        if motor.dialect.name == "postgresql":
+            try:
+                with motor.begin() as conexion:
+                    conexion.execute(
+                        text("ALTER TABLE cuentas_por_cobrar ALTER COLUMN venta_id DROP NOT NULL")
+                    )
+            except Exception:
+                pass
+
     if inspector.has_table("cierres_diarios"):
         # 1. Deduplicar cierres diarios repetidos por (fecha, COALESCE(sucursal_id, -1)),
         #    conservando prioritariamente el ya recibido en Administración o el más reciente.
@@ -616,6 +639,25 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 u.usuario = candidato
                 existentes_lower.add(candidato.lower())
             bd.commit()
+
+        # Nivelación idempotente de comisiones comerciales de 1% -> 2%
+        try:
+            from decimal import Decimal as _D2pct
+
+            _roles_com = {"ASESORA", "LIDER", "LIDER_VENTAS", "ENCARGADO_TIENDA", "ENCARGADO"}
+            _actualizados_2pct = 0
+            for _u in bd.query(Usuario).all():
+                if (_u.rol or "").upper() not in _roles_com:
+                    continue
+                if getattr(_u, "comision_pasillo_pct", None) is not None and _D2pct(str(_u.comision_pasillo_pct)) == _D2pct("1"):
+                    _u.comision_pasillo_pct = _D2pct("2.00")
+                    _actualizados_2pct += 1
+            if _actualizados_2pct:
+                bd.commit()
+                print(f"[SYNC-COMISIONES-2PCT] Actualizados {_actualizados_2pct} colaboradores de 1% a 2%", flush=True)
+        except Exception as _exc_2pct:
+            print(f"[SYNC-COMISIONES-2PCT] ERROR {_exc_2pct}", flush=True)
+            bd.rollback()
     finally:
         bd.close()
     yield
@@ -767,3 +809,4 @@ app.include_router(preparacion_masiva.enrutador)
 app.include_router(recepcion_compras.enrutador)
 app.include_router(activos_fijos.enrutador)
 app.include_router(auditoria_inventario.enrutador)
+app.include_router(operaciones_rapidas.enrutador)

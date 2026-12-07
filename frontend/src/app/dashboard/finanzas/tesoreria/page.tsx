@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   Ban,
   CheckCircle2,
+  FileSpreadsheet,
   Loader2,
   Plus,
   TrendingDown,
@@ -16,6 +17,7 @@ import { usarSesion } from "@/contexto/SesionContexto";
 import { cleanPayload } from "@/lib/apiErrors";
 import {
   ErrorApi,
+  descargarExcelApi,
   esRolAdministrativo,
   formatearBs,
   formatearUsd,
@@ -320,14 +322,29 @@ export default function PaginaTesoreria() {
           </p>
         </div>
         {esAdmin && (
-          <button
-            type="button"
-            onClick={() => setMostrarForm((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#003566] px-4 py-2 text-xs font-bold text-white hover:bg-[#001D3D]"
-          >
-            <Plus className="h-4 w-4" />
-            {mostrarForm ? "Ocultar Formulario" : "Nuevo Movimiento"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                void descargarExcelApi(
+                  "/api/finanzas/tesoreria/excel",
+                  "Tesoreria_MegaLaptop.xlsx"
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-600 hover:text-white cursor-pointer"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Exportar Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => setMostrarForm((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#1F3673] px-4 py-2 text-xs font-bold text-white hover:bg-[#152652] cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              {mostrarForm ? "Ocultar Formulario" : "Nuevo Movimiento"}
+            </button>
+          </div>
         )}
       </div>
 

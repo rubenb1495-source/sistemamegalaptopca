@@ -194,6 +194,32 @@ export async function descargarPdfApi(
   window.URL.revokeObjectURL(url);
 }
 
+export async function descargarExcelApi(
+  ruta: string,
+  nombreArchivo: string
+): Promise<void> {
+  const token = obtenerToken();
+  const cabeceras = new Headers();
+  if (token) {
+    cabeceras.set("Authorization", `Bearer ${token}`);
+  }
+  const respuesta = await fetch(`${URL_BASE_API}${ruta}`, {
+    headers: cabeceras,
+  });
+  if (!respuesta.ok) {
+    throw new ErrorApi("No se pudo descargar el archivo Excel.", respuesta.status);
+  }
+  const blob = await respuesta.blob();
+  const url = window.URL.createObjectURL(blob);
+  const enlace = document.createElement("a");
+  enlace.href = url;
+  enlace.download = nombreArchivo;
+  document.body.appendChild(enlace);
+  enlace.click();
+  enlace.remove();
+  window.URL.revokeObjectURL(url);
+}
+
 export async function abrirPdfEnPestanaApi(ruta: string): Promise<void> {
   const token = obtenerToken();
   const cabeceras = new Headers();

@@ -29,36 +29,108 @@
 body {
   background-color: var(--brand-bg);
   background-image:
-    radial-gradient(at 88% 8%, rgba(15, 168, 224, 0.08) 0px, transparent 48%),
-    radial-gradient(at 10% 88%, rgba(31, 54, 115, 0.05) 0px, transparent 52%),
+    radial-gradient(at 92% 4%, rgba(15, 168, 224, 0.08) 0px, transparent 42%),
+    radial-gradient(at 6% 92%, rgba(31, 54, 115, 0.05) 0px, transparent 46%),
     linear-gradient(180deg, #ffffff 0%, #f7fafd 100%);
   background-attachment: fixed;
   color: var(--brand-ink);
   font-family: "Neue Montreal", var(--font-plus-jakarta), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-/* Superficies translúcidas claras (glassmorphism sutil) en paneles y tarjetas del dashboard */
-main .bg-white.rounded-2xl {
-  background-color: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border-color: rgba(220, 229, 242, 0.9);
-  box-shadow: 0 8px 30px rgba(31, 54, 115, 0.05);
+/* ============================================================================
+   SISTEMA VISUAL UNIFICADO MEGALAPTOP (ESTILO PANEL DE VENTAS · TENDENCIA SAAS 2026)
+   Aplica consistencia, contraste, legibilidad y botones visibles en todos los paneles.
+   ============================================================================ */
+
+/* Superficies y tarjetas elevadas con borde limpio y sombra multicapa */
+main .bg-white.rounded-2xl,
+main .bg-white.rounded-3xl {
+  background-color: #ffffff;
+  border-color: var(--brand-border);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 8px 24px -12px rgba(31, 54, 115, 0.09);
+  transition: box-shadow 180ms ease, border-color 180ms ease;
 }
 
-/* Encabezados de tabla claros translúcidos */
+/* Encabezados de página con jerarquía nítida */
+main h1,
+main h2 {
+  letter-spacing: -0.02em;
+  color: var(--brand-ink);
+}
+
+/* Botones y enlaces-botón siempre visibles, con micro-interacción y sin deformarse */
+main button:not(:disabled),
+main a[class*="rounded-xl"],
+main a[class*="rounded-lg"] {
+  cursor: pointer;
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 120ms ease;
+}
+
+main button:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+main button svg,
+main a svg {
+  flex-shrink: 0;
+}
+
+/* Botones dentro de tablas: siempre legibles, sin cortes ni saltos */
+main table button,
+main table a[class*="rounded-"] {
+  white-space: nowrap;
+}
+
+/* Botón primario Azul Marino MegaLaptop (#1F3673) con elevación moderna */
+main .bg-\[\#1F3673\],
+header .bg-\[\#1F3673\] {
+  box-shadow: 0 2px 8px -2px rgba(31, 54, 115, 0.42);
+}
+
+main .bg-\[\#1F3673\]:hover,
+header .bg-\[\#1F3673\]:hover {
+  box-shadow: 0 4px 14px -2px rgba(21, 38, 82, 0.5);
+}
+
+/* Encabezados de tabla estilo Panel de Ventas: limpios, legibles y consistentes */
 table thead {
-  background-color: rgba(238, 244, 251, 0.85);
+  background-color: var(--brand-surface);
   color: var(--brand-primary);
+  border-bottom: 1px solid var(--brand-border);
+}
+
+table thead th {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+table tbody td {
+  vertical-align: middle;
 }
 
 /* Foco consistente con Azul Marino MegaLaptop (#1F3673) en inputs y selectores */
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
 input:not([type="checkbox"]):not([type="radio"]):focus,
 select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--brand-primary);
-  box-shadow: 0 0 0 2px rgba(15, 168, 224, 0.25);
+  box-shadow: 0 0 0 3px rgba(15, 168, 224, 0.22);
 }
 
 /* Alineación tabular-nums en cifras, precios, tasas y columnas numéricas */
@@ -73,7 +145,28 @@ tbody tr {
   transition: background-color 120ms ease;
 }
 tbody tr:hover {
-  background-color: rgba(238, 244, 251, 0.7);
+  background-color: rgba(238, 244, 251, 0.72);
+}
+
+/* Scrollbars modernos y discretos en tablas y sidebar */
+.overflow-x-auto::-webkit-scrollbar,
+aside::-webkit-scrollbar {
+  height: 7px;
+  width: 7px;
+}
+.overflow-x-auto::-webkit-scrollbar-track,
+aside::-webkit-scrollbar-track {
+  background: #eef4fb;
+  border-radius: 999px;
+}
+.overflow-x-auto::-webkit-scrollbar-thumb,
+aside::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+.overflow-x-auto::-webkit-scrollbar-thumb:hover,
+aside::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
 }
 
 /* Animación de entrada del Splash MegaLaptop */

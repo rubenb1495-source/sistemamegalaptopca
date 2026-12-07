@@ -545,6 +545,18 @@ export interface CierreDiarioHistorialItem {
   observaciones: string;
   cerrado_por: string | null;
   created_at: string | null;
+  efectivo_declarado_usd?: number;
+  recepcion_administracion?: {
+    recibido: boolean;
+    recibido_por?: string;
+    recibido_en?: string;
+    fecha_recepcion?: string;
+    monto_usd?: number;
+    origen?: string;
+    destino?: string;
+    referencia?: string;
+    observacion?: string;
+  } | null;
   resumen: CierreDiarioSnapshot;
 }
 

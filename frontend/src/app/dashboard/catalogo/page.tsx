@@ -3,8 +3,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
+  FileSpreadsheet,
   History,
   Package,
+  Pencil,
   Plus,
   Search,
   Tag,
@@ -14,6 +16,7 @@ import { usePermisos } from "@/lib/permisos";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
 import {
   ErrorApi,
+  descargarExcelApi,
   fechaHoyCaracas,
   formatearBs,
   formatearPorcentaje,
@@ -57,6 +60,12 @@ export default function PaginaCatalogo() {
 
   // Modal crear artículo
   const [modalCrear, setModalCrear] = useState(false);
+  const [articuloEditando, setArticuloEditando] = useState<ArticuloCatalogo | null>(null);
+  const [editSku, setEditSku] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editCat, setEditCat] = useState("");
+  const [editPromo, setEditPromo] = useState("");
+  const [guardandoEdit, setGuardandoEdit] = useState(false);
   const [sku, setSku] = useState("");
   const [skuEditadoManual, setSkuEditadoManual] = useState(false);
   const [descripcion, setDescripcion] = useState("");
@@ -285,19 +294,34 @@ export default function PaginaCatalogo() {
           </p>
         </div>
 
-        {gestionar && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => {
-              setErrorModal(null);
-              setModalCrear(true);
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-sm font-bold cursor-pointer"
+            onClick={() =>
+              void descargarExcelApi(
+                "/api/catalogo/excel",
+                "Catalogo_Precios_MegaLaptop.xlsx"
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-600 hover:text-white text-xs font-bold cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
-            Nuevo artículo
+            <FileSpreadsheet className="w-4 h-4" />
+            Exportar Excel
           </button>
-        )}
+          {gestionar && (
+            <button
+              type="button"
+              onClick={() => {
+                setErrorModal(null);
+                setModalCrear(true);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-sm font-bold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Nuevo artículo
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Lista de precios exportable (solo LISTO, sin costos) */}
@@ -419,13 +443,29 @@ export default function PaginaCatalogo() {
                         {formatearUsd(art.costo_referencia_usd)}
                       </td>
                     )}
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                      {gestionar && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setArticuloEditando(art);
+                            setEditSku(art.sku);
+                            setEditDesc(art.descripcion);
+                            setEditCat(art.categoria || "");
+                            setEditPromo(String(art.precio_promo_usd ?? ""));
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#1F3673]/30 bg-[#EEF4FB] text-[#1F3673] hover:bg-[#1F3673] hover:text-white text-xs font-bold cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Editar
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void abrirModalPrecios(art)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
                       >
-                        <History className="w-3.5 h-3.5 text-[#003566]" />
+                        <History className="w-3.5 h-3.5 text-[#1F3673]" />
                         {gestionar ? "Actualizar precio" : "Historial"}
                       </button>
                     </td>
@@ -439,6 +479,97 @@ export default function PaginaCatalogo() {
           </div>
         )}
       </div>
+
+      {/* Modal editar artículo */}
+      {articuloEditando && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <h3 className="text-lg font-black text-[#0F172A]">
+              Editar artículo {articuloEditando.sku}
+            </h3>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setGuardandoEdit(true);
+                setError(null);
+                try {
+                  await solicitarApi(`/api/catalogo/${articuloEditando.id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                      sku: editSku.trim().toUpperCase(),
+                      descripcion: editDesc.trim(),
+                      categoria: editCat.trim(),
+                      precio_promo_usd: editPromo ? Number(editPromo) : undefined,
+                    }),
+                  });
+                  setArticuloEditando(null);
+                  await cargarCatalogo();
+                } catch (err) {
+                  setError(
+                    err instanceof ErrorApi
+                      ? err.message
+                      : "No se pudo actualizar el artículo."
+                  );
+                } finally {
+                  setGuardandoEdit(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <input
+                type="text"
+                required
+                value={editSku}
+                onChange={(e) => setEditSku(e.target.value)}
+                placeholder="SKU"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono uppercase"
+              />
+              <input
+                type="text"
+                required
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                placeholder="Descripción"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={editCat}
+                  onChange={(e) => setEditCat(e.target.value)}
+                  placeholder="Categoría"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  value={editPromo}
+                  onChange={(e) => setEditPromo(e.target.value)}
+                  placeholder="Precio Promo USD"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setArticuloEditando(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoEdit}
+                  className="px-4 py-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {guardandoEdit ? "Guardando..." : "Guardar cambios"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal crear artículo */}
       {modalCrear && (

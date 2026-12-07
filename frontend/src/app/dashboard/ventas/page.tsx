@@ -8,6 +8,8 @@ import {
   CheckCircle2,
   Copy,
   FileDown,
+  FileSpreadsheet,
+  Pencil,
   Plus,
   Receipt,
   RotateCcw,
@@ -21,17 +23,19 @@ import {
 } from "@/lib/whatsapp";
 import {
   ErrorApi,
+  descargarExcelApi,
   descargarPdfApi,
   esRolAdministrativo,
   formatearUsd,
   solicitarApi,
 } from "@/servicios/api";
-import type { VentaResumen } from "@/tipos/finanzas";
+import type { InstrumentoFinanciero, VentaResumen } from "@/tipos/finanzas";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
 export default function PaginaHistorialVentas() {
   const { usuario } = usarSesion();
   const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
+  const esDireccion = usuario?.rol === "DIRECCION";
   const [tabActiva, setTabActiva] = useState<"historial" | "apartados">("historial");
   const [conteoApartados, setConteoApartados] = useState<number>(0);
   const [ventas, setVentas] = useState<VentaResumen[]>([]);
@@ -44,6 +48,17 @@ export default function PaginaHistorialVentas() {
   const [ventaAnular, setVentaAnular] = useState<VentaResumen | null>(null);
   const [motivo, setMotivo] = useState("");
   const [procesando, setProcesando] = useState(false);
+
+  // Modal Corregir Venta (solo Dirección)
+  const [ventaCorregir, setVentaCorregir] = useState<VentaResumen | null>(null);
+  const [corrFecha, setCorrFecha] = useState("");
+  const [corrAsesorId, setCorrAsesorId] = useState("");
+  const [corrPagos, setCorrPagos] = useState<
+    { pago_id: number; instrumento_id: string; referencia: string; monto: number; moneda: string }[]
+  >([]);
+  const [operativos, setOperativos] = useState<{ id: number; nombre: string; rol: string }[]>([]);
+  const [instrumentos, setInstrumentos] = useState<InstrumentoFinanciero[]>([]);
+  const [guardandoCorr, setGuardandoCorr] = useState(false);
 
   const cargarVentas = useCallback(async () => {
     setCargando(true);
@@ -95,6 +110,79 @@ export default function PaginaHistorialVentas() {
       );
     } finally {
       setProcesando(false);
+    }
+  };
+
+  const abrirCorregirVenta = async (v: VentaResumen) => {
+    setError(null);
+    setExito(null);
+    setVentaCorregir(v);
+    setCorrFecha(v.fecha || "");
+    setCorrAsesorId("");
+    setCorrPagos(
+      (v.pagos || []).map((p) => ({
+        pago_id: p.id,
+        instrumento_id: "",
+        referencia: p.referencia || "",
+        monto: p.monto_moneda_origen,
+        moneda: p.moneda,
+      }))
+    );
+    try {
+      const [ops, insts] = await Promise.all([
+        solicitarApi<{ id: number; nombre: string; rol: string }[]>("/api/usuarios/operativos").catch(() => []),
+        solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos").catch(() => []),
+      ]);
+      setOperativos(ops);
+      setInstrumentos(insts);
+      const matchAsesor = ops.find((u) => u.nombre === v.asesor);
+      if (matchAsesor) setCorrAsesorId(String(matchAsesor.id));
+      setCorrPagos(
+        (v.pagos || []).map((p) => {
+          const matchInst = insts.find((i) => i.nombre === p.instrumento);
+          return {
+            pago_id: p.id,
+            instrumento_id: matchInst ? String(matchInst.id) : "",
+            referencia: p.referencia || "",
+            monto: p.monto_moneda_origen,
+            moneda: p.moneda,
+          };
+        })
+      );
+    } catch {
+      // Silencioso
+    }
+  };
+
+  const manejarCorregirVenta = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!ventaCorregir) return;
+    setGuardandoCorr(true);
+    setError(null);
+    setExito(null);
+    try {
+      const payload: Record<string, unknown> = {
+        fecha: corrFecha || undefined,
+        asesor_id: corrAsesorId ? Number(corrAsesorId) : undefined,
+        pagos: corrPagos.map((cp) => ({
+          pago_id: cp.pago_id,
+          instrumento_id: cp.instrumento_id ? Number(cp.instrumento_id) : undefined,
+          referencia: cp.referencia,
+        })),
+      };
+      await solicitarApi(`/api/ventas/${ventaCorregir.id}/corregir`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      setVentaCorregir(null);
+      setExito(`Venta ${ventaCorregir.numero_venta} corregida correctamente.`);
+      await cargarVentas();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi ? err.message : "No se pudo corregir la venta."
+      );
+    } finally {
+      setGuardandoCorr(false);
     }
   };
 
@@ -190,9 +278,19 @@ export default function PaginaHistorialVentas() {
             </span>
           )}
         </button>
+        <button
+          type="button"
+          onClick={() =>
+            void descargarExcelApi("/api/ventas/reporte-excel", "Ventas_MegaLaptop.xlsx")
+          }
+          className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-600 hover:text-white text-xs font-bold transition cursor-pointer"
+        >
+          <FileSpreadsheet className="w-3.5 h-3.5" />
+          Exportar Excel
+        </button>
         <Link
           href="/dashboard/lider/demanda"
-          className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#1F3673]/30 bg-[#EDF3FA] text-[#1F3673] hover:bg-[#1F3673] hover:text-white text-xs font-bold transition"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#1F3673]/30 bg-[#EEF4FB] text-[#1F3673] hover:bg-[#1F3673] hover:text-white text-xs font-bold transition"
         >
           <Plus className="w-3.5 h-3.5" />
           Pedido sin Stock
@@ -364,6 +462,16 @@ export default function PaginaHistorialVentas() {
                             <RotateCcw className="w-3.5 h-3.5" />
                             Garantía / Cambio
                           </Link>
+                          {esDireccion && (
+                            <button
+                              type="button"
+                              onClick={() => void abrirCorregirVenta(v)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#1F3673]/30 bg-[#EEF4FB] text-[#1F3673] hover:bg-[#1F3673] hover:text-white text-xs font-bold cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              Corregir
+                            </button>
+                          )}
                           {esAdmin && (
                             <button
                               type="button"
@@ -387,6 +495,116 @@ export default function PaginaHistorialVentas() {
           </div>
         )}
       </div>
+
+      {ventaCorregir && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4 max-h-[88vh] overflow-y-auto">
+            <h3 className="text-lg font-black text-[#0F172A]">
+              Corregir venta {ventaCorregir.numero_venta}
+            </h3>
+            <form onSubmit={manejarCorregirVenta} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Fecha
+                  </label>
+                  <input
+                    type="date"
+                    value={corrFecha}
+                    onChange={(e) => setCorrFecha(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Asesor
+                  </label>
+                  <select
+                    value={corrAsesorId}
+                    onChange={(e) => setCorrAsesorId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="">Sin cambio ({ventaCorregir.asesor})</option>
+                    {operativos.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.nombre} ({u.rol})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {corrPagos.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <p className="text-xs font-black uppercase text-slate-500">
+                    Pagos de la nota
+                  </p>
+                  {corrPagos.map((cp, idx) => (
+                    <div
+                      key={cp.pago_id}
+                      className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
+                    >
+                      <p className="text-xs font-bold text-slate-700">
+                        Pago #{cp.pago_id} · {cp.monto} {cp.moneda}
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          value={cp.instrumento_id}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCorrPagos((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, instrumento_id: val } : item
+                              )
+                            );
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                        >
+                          <option value="">Mantener instrumento</option>
+                          {instrumentos.map((inst) => (
+                            <option key={inst.id} value={inst.id}>
+                              {inst.nombre} ({inst.moneda})
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={cp.referencia}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCorrPagos((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, referencia: val } : item
+                              )
+                            );
+                          }}
+                          placeholder="Referencia"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setVentaCorregir(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoCorr}
+                  className="px-4 py-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {guardandoCorr ? "Guardando..." : "Guardar corrección"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {ventaAnular && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">

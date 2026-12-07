@@ -11,8 +11,10 @@ import {
   Copy,
   CreditCard,
   Eye,
+  FileSpreadsheet,
   Globe,
   History,
+  Landmark,
   Loader2,
   MessageCircle,
   PackageCheck,
@@ -31,6 +33,7 @@ import {
 } from "@/lib/whatsapp";
 import {
   ErrorApi,
+  descargarExcelApi,
   fechaHoyCaracas,
   formatearBs,
   formatearUsd,
@@ -87,6 +90,7 @@ export default function PaginaCierreDiario() {
   const [montoRecibir, setMontoRecibir] = useState("");
   const [notaRecibir, setNotaRecibir] = useState("");
   const [enviandoRecibir, setEnviandoRecibir] = useState(false);
+  const [recibiendoId, setRecibiendoId] = useState<number | null>(null);
 
   useEffect(() => {
     if (!esEjecutivo && usuarioSucursalId) {
@@ -314,8 +318,104 @@ export default function PaginaCierreDiario() {
     (s) => !s.nombre.toLowerCase().includes("almac")
   );
 
+  const cierresPendientesAdmin = useMemo(
+    () => historial.filter((c) => !c.recepcion_administracion?.recibido),
+    [historial]
+  );
+
+  const totalPendienteAdminUsd = useMemo(
+    () =>
+      cierresPendientesAdmin.reduce(
+        (acc, c) => acc + Number(c.efectivo_declarado_usd || 0),
+        0
+      ),
+    [cierresPendientesAdmin]
+  );
+
+  const recibirCajaEnAdmin = async (c: CierreDiarioHistorialItem) => {
+    if (!esAdmin || recibiendoId !== null) return;
+    setError(null);
+    setExito(null);
+    setRecibiendoId(c.id);
+    try {
+      const resp = await solicitarApi<{ mensaje: string }>(
+        `/api/cierre-diario/${c.id}/recibir-caja`,
+        {
+          method: "POST",
+          body: JSON.stringify({}),
+        }
+      );
+      setExito(
+        resp.mensaje ||
+          `Recepción confirmada para cierre #${c.id} (${c.fecha} · ${c.sucursal_nombre}).`
+      );
+      await cargarHistorial();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo confirmar la recepción del efectivo en Administración."
+      );
+    } finally {
+      setRecibiendoId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {esAdmin && cierresPendientesAdmin.length > 0 && (
+        <div className="bg-amber-50/90 border border-amber-300 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <Landmark className="w-5 h-5 text-[#1F3673] shrink-0" />
+              <div>
+                <h3 className="text-sm font-black text-[#0F172A]">
+                  Efectivo de Cierres Pendiente por Recibir en Administración (
+                  {cierresPendientesAdmin.length})
+                </h3>
+                <p className="text-xs text-amber-900">
+                  Al confirmar la recepción física, el efectivo pasa
+                  automáticamente desde la caja de tienda hacia{" "}
+                  <strong>Efectivo divisas Administración</strong>.
+                </p>
+              </div>
+            </div>
+            <div className="px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-xs font-black text-[#1F3673] tabular-nums">
+              Total por recibir: {formatearUsd(totalPendienteAdminUsd)}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            {cierresPendientesAdmin.slice(0, 6).map((c) => (
+              <div
+                key={`pend-${c.id}`}
+                className="bg-white rounded-xl border border-amber-200 p-3 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-[#0F172A] truncate">
+                    {c.fecha} · {c.sucursal_nombre}
+                  </p>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    Resp.: {c.encargado_tienda_nombre} · Efectivo:{" "}
+                    <strong className="text-emerald-700 tabular-nums">
+                      {formatearUsd(c.efectivo_declarado_usd ?? 0)}
+                    </strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={recibiendoId === c.id}
+                  onClick={() => void recibirCajaEnAdmin(c)}
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1F3673] hover:bg-[#152652] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {recibiendoId === c.id ? "Confirmando..." : "Confirmar"}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {/* Cabecera */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -329,14 +429,30 @@ export default function PaginaCierreDiario() {
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+        <div className="flex flex-wrap items-center gap-2">
+          {esEjecutivo && (
+            <button
+              type="button"
+              onClick={() =>
+                void descargarExcelApi(
+                  "/api/cierre-diario/excel",
+                  "Cierres_Diarios_MegaLaptop.xlsx"
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-600 hover:text-white text-xs font-bold transition cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              Exportar Excel
+            </button>
+          )}
+          <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
           <button
             type="button"
             onClick={() => setPestana("hoy")}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
               pestana === "hoy"
-                ? "bg-[#003566] text-white shadow-xs"
-                : "text-slate-600 hover:text-[#000814]"
+                ? "bg-[#1F3673] text-white shadow-xs"
+                : "text-slate-600 hover:text-[#0F172A]"
             }`}
           >
             <ClipboardCheck className="w-3.5 h-3.5" />
@@ -347,13 +463,14 @@ export default function PaginaCierreDiario() {
             onClick={() => setPestana("historial")}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
               pestana === "historial"
-                ? "bg-[#003566] text-white shadow-xs"
-                : "text-slate-600 hover:text-[#000814]"
+                ? "bg-[#1F3673] text-white shadow-xs"
+                : "text-slate-600 hover:text-[#0F172A]"
             }`}
           >
             <History className="w-3.5 h-3.5" />
             Historial de Cierres
           </button>
+          </div>
         </div>
       </div>
 
@@ -1087,11 +1204,14 @@ export default function PaginaCierreDiario() {
                     <th className="px-4 py-3">Encargado de Tienda</th>
                     <th className="px-4 py-3">Tasas</th>
                     <th className="px-4 py-3 text-right">Ventas USD</th>
+                    <th className="px-4 py-3">Recepción Admin</th>
                     <th className="px-4 py-3 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {historial.map((h) => (
+                  {historial.map((h) => {
+                    const rec = h.recepcion_administracion;
+                    return (
                     <tr key={h.id} className="hover:bg-[#EDF3FA]/40">
                       <td className="px-4 py-3 text-xs">
                         <p className="font-bold text-[#000814]">{h.fecha}</p>
@@ -1106,7 +1226,37 @@ export default function PaginaCierreDiario() {
                       <td className="px-4 py-3 text-right font-black text-emerald-700">
                         {formatearUsd(h.resumen?.ventas_dia?.total_promo_usd ?? 0)}
                       </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {rec?.recibido ? (
+                          <div>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                              <CheckCircle2 className="w-3 h-3" />
+                              Recibido Admin
+                            </span>
+                            {rec.recibido_por && (
+                              <p className="text-[10px] text-slate-500 mt-0.5">
+                                {rec.recibido_por}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                            Pendiente Admin
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                        {esAdmin && !rec?.recibido && (
+                          <button
+                            type="button"
+                            disabled={recibiendoId === h.id}
+                            onClick={() => void recibirCajaEnAdmin(h)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1F3673] hover:bg-[#152652] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {recibiendoId === h.id ? "Confirmando..." : "Recibir"}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setHistDetalle(h)}
@@ -1131,7 +1281,8 @@ export default function PaginaCierreDiario() {
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
