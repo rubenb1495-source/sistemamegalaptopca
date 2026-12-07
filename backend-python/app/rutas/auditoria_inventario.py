@@ -980,6 +980,167 @@ def escanear_serial_auditoria(
     }
 
 
+class EditarDetalleAuditoriaEntrada(BaseModel):
+    serial: str | None = Field(default=None, min_length=1, max_length=120)
+    cantidad_contada: int | None = Field(default=None, ge=0)
+    observacion: str | None = Field(default=None, max_length=500)
+    corregir_en_inventario: bool = False
+
+
+@enrutador.patch("/{auditoria_id}/detalles/{detalle_id}")
+def editar_detalle_auditoria(
+    auditoria_id: int,
+    detalle_id: int,
+    datos: EditarDetalleAuditoriaEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_AUDITORIA_CONTEO)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    aud = (
+        bd.query(AuditoriaInventario)
+        .options(joinedload(AuditoriaInventario.detalles))
+        .filter(AuditoriaInventario.id == auditoria_id)
+        .first()
+    )
+    if aud is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Auditoría no encontrada.")
+    if aud.estado != "ABIERTA":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Esta auditoría ya está cerrada y bloqueada.")
+
+    det = next((d for d in aud.detalles if d.id == detalle_id), None)
+    if det is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ítem de auditoría no encontrado.")
+
+    ahora = datetime.now(timezone.utc)
+    if datos.serial is not None and det.tipo_item == "EQUIPO":
+        serial_nuevo = datos.serial.strip().upper()
+        serial_viejo = (det.serial or "").strip().upper()
+        if serial_nuevo != serial_viejo:
+            otro_esperado = next(
+                (
+                    d
+                    for d in aud.detalles
+                    if d.id != det.id and (d.serial or "").strip().upper() == serial_nuevo
+                ),
+                None,
+            )
+            if int(det.cantidad_teorica or 0) == 0 and otro_esperado is not None:
+                otro_esperado.cantidad_contada = 1
+                otro_esperado.diferencia = 1 - int(otro_esperado.cantidad_teorica or 0)
+                otro_esperado.estado_verificacion = (
+                    "CONFIRMADO" if otro_esperado.diferencia == 0 else "SOBRANTE"
+                )
+                if datos.observacion is not None and datos.observacion.strip():
+                    otro_esperado.observacion = datos.observacion.strip()
+                otro_esperado.verificado_en = ahora
+                bd.delete(det)
+                bd.commit()
+                return {
+                    "ok": True,
+                    "fusionado": True,
+                    "serial": serial_nuevo,
+                    "mensaje": f"Serial corregido de {serial_viejo} a {serial_nuevo} y confirmado contra el inventario esperado.",
+                }
+
+            if int(det.cantidad_teorica or 0) == 0:
+                eq_global = (
+                    bd.query(Equipo)
+                    .options(joinedload(Equipo.ubicacion), joinedload(Equipo.articulo))
+                    .filter(func.upper(Equipo.serial) == serial_nuevo)
+                    .first()
+                )
+                det.serial = serial_nuevo
+                if eq_global is not None:
+                    sede_sis = eq_global.ubicacion.nombre if eq_global.ubicacion else "Otra sede"
+                    det.equipo_id = eq_global.id
+                    det.articulo_id = eq_global.articulo_id
+                    det.sku = eq_global.articulo.sku if eq_global.articulo else ""
+                    det.descripcion = f"{eq_global.modelo} {eq_global.configuracion}".strip() or "Equipo"
+                    det.categoria = eq_global.categoria or "Laptop"
+                    det.estado_equipo = eq_global.estado
+                    det.estado_verificacion = "UBICACION_ERRONEA"
+                    det.costo_unitario_usd = Decimal(str(eq_global.costo_final_usd or eq_global.costo_compra_usd or 0))
+                    det.precio_venta_usd = Decimal(str(eq_global.precio_promo_usd or 0))
+                    det.observacion = f"En sistema figura en {sede_sis} ({eq_global.estado})."
+                else:
+                    det.equipo_id = None
+                    det.estado_verificacion = "SOBRANTE"
+            else:
+                det.serial = serial_nuevo
+                if datos.corregir_en_inventario and det.equipo_id is not None:
+                    eq_real = bd.query(Equipo).filter(Equipo.id == det.equipo_id).first()
+                    if eq_real is not None:
+                        dup = (
+                            bd.query(Equipo)
+                            .filter(func.upper(Equipo.serial) == serial_nuevo, Equipo.id != eq_real.id)
+                            .first()
+                        )
+                        if dup is not None:
+                            raise HTTPException(
+                                status_code=status.HTTP_409_CONFLICT,
+                                detail=f"El serial '{serial_nuevo}' ya existe en otro equipo del inventario.",
+                            )
+                        eq_real.serial = serial_nuevo
+
+    if datos.cantidad_contada is not None:
+        det.cantidad_contada = datos.cantidad_contada
+        det.diferencia = int(datos.cantidad_contada) - int(det.cantidad_teorica or 0)
+        if det.diferencia == 0:
+            det.estado_verificacion = "CONFIRMADO" if det.tipo_item == "EQUIPO" else "CONTADO"
+        elif det.diferencia < 0:
+            det.estado_verificacion = "FALTANTE"
+        else:
+            det.estado_verificacion = "SOBRANTE"
+        det.verificado_en = ahora
+
+    if datos.observacion is not None:
+        det.observacion = datos.observacion.strip()
+
+    bd.commit()
+    return {
+        "ok": True,
+        "id": det.id,
+        "serial": det.serial,
+        "estado_verificacion": det.estado_verificacion,
+        "mensaje": f"Registro actualizado correctamente ({det.serial or det.sku}).",
+    }
+
+
+@enrutador.delete("/{auditoria_id}/detalles/{detalle_id}")
+def eliminar_o_resetear_detalle_auditoria(
+    auditoria_id: int,
+    detalle_id: int,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_AUDITORIA_CONTEO)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    aud = (
+        bd.query(AuditoriaInventario)
+        .options(joinedload(AuditoriaInventario.detalles))
+        .filter(AuditoriaInventario.id == auditoria_id)
+        .first()
+    )
+    if aud is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Auditoría no encontrada.")
+    if aud.estado != "ABIERTA":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Esta auditoría ya está cerrada y bloqueada.")
+
+    det = next((d for d in aud.detalles if d.id == detalle_id), None)
+    if det is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ítem de auditoría no encontrado.")
+
+    ident = det.serial or det.sku or f"#{det.id}"
+    if int(det.cantidad_teorica or 0) == 0:
+        bd.delete(det)
+        bd.commit()
+        return {"ok": True, "eliminado": True, "mensaje": f"Serial sobrante {ident} eliminado del conteo."}
+
+    det.cantidad_contada = None
+    det.diferencia = None
+    det.estado_verificacion = "PENDIENTE"
+    det.verificado_en = None
+    bd.commit()
+    return {"ok": True, "eliminado": False, "mensaje": f"Conteo de {ident} reiniciado a PENDIENTE."}
+
+
 @enrutador.patch("/{auditoria_id}/conteo")
 def guardar_conteo_fisico(
     auditoria_id: int,

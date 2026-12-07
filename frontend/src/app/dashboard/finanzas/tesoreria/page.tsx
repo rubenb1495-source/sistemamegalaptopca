@@ -5,6 +5,7 @@ import {
   AlertCircle,
   ArrowLeftRight,
   Ban,
+  BookOpen,
   CheckCircle2,
   FileSpreadsheet,
   Loader2,
@@ -13,6 +14,7 @@ import {
   TrendingUp,
   Wallet,
 } from "lucide-react";
+import PanelLibroBancosCajas from "@/components/PanelLibroBancosCajas";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { cleanPayload } from "@/lib/apiErrors";
 import {
@@ -86,6 +88,9 @@ export default function PaginaTesoreria() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
+
+  // Vista activa: Libro Detallado de Bancos/Cajas o Cambios/Traslados
+  const [vistaTesoreria, setVistaTesoreria] = useState<"libro" | "cambios">("libro");
 
   // Filtros historial
   const [filtroTipo, setFiltroTipo] = useState("");
@@ -338,15 +343,51 @@ export default function PaginaTesoreria() {
             </button>
             <button
               type="button"
-              onClick={() => setMostrarForm((v) => !v)}
+              onClick={() => {
+                setVistaTesoreria("cambios");
+                setMostrarForm((v) => !v);
+              }}
               className="inline-flex items-center gap-2 rounded-xl bg-[#1F3673] px-4 py-2 text-xs font-bold text-white hover:bg-[#152652] cursor-pointer"
             >
               <Plus className="h-4 w-4" />
-              {mostrarForm ? "Ocultar Formulario" : "Nuevo Movimiento"}
+              {mostrarForm && vistaTesoreria === "cambios" ? "Ocultar Formulario" : "Nuevo Movimiento"}
             </button>
           </div>
         )}
       </div>
+
+      {/* Pestañas de Tesorería: Libro de Bancos/Cajas vs Cambios y Traslados */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2.5">
+        <button
+          type="button"
+          onClick={() => setVistaTesoreria("libro")}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+            vistaTesoreria === "libro"
+              ? "bg-[#1F3673] text-white shadow-xs"
+              : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          Libro de Bancos y Cajas (Entradas y Salidas)
+        </button>
+        <button
+          type="button"
+          onClick={() => setVistaTesoreria("cambios")}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+            vistaTesoreria === "cambios"
+              ? "bg-[#1F3673] text-white shadow-xs"
+              : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <ArrowLeftRight className="w-3.5 h-3.5" />
+          Cambios de Divisa y Traslados
+        </button>
+      </div>
+
+      {vistaTesoreria === "libro" ? (
+        <PanelLibroBancosCajas />
+      ) : (
+        <>
 
       {/* KPIs de Diferencial Cambiario */}
       {datos && (
@@ -831,6 +872,8 @@ export default function PaginaTesoreria() {
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }
