@@ -1321,6 +1321,29 @@ def anular_venta(
         cxc.estado = EstadoCuentaPorCobrar.ANULADA.value
         cxc.saldo_pendiente_usd = Decimal("0")
 
+    # Anular también los asientos contables y registros Cashea vinculados a esta venta
+    from app.modelos_contabilidad import AsientoContable
+
+    asientos_vta = (
+        bd.query(AsientoContable)
+        .filter(
+            AsientoContable.origen_tipo == "VENTA",
+            AsientoContable.origen_id.in_([venta.numero_venta, str(venta.id)]),
+            AsientoContable.estado != "ANULADO",
+        )
+        .all()
+    )
+    for asnt in asientos_vta:
+        asnt.estado = "ANULADO"
+
+    cashea_regs = (
+        bd.query(VentaCasheaFinanzas)
+        .filter(VentaCasheaFinanzas.venta_id == venta.id)
+        .all()
+    )
+    for cr in cashea_regs:
+        cr.estado = "ANULADA"
+
     bd.commit()
     return {
         "id": venta.id,

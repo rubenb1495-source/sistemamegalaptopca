@@ -725,6 +725,43 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         except Exception as _exc_ef:
             print(f"[SYNC-FIX-EFECTIVO-TIENDA-NEG] ERROR {_exc_ef}", flush=True)
             bd.rollback()
+
+        # Saneamiento idempotente: anular asientos contables de ventas ya anuladas
+        try:
+            from app.modelos_contabilidad import AsientoContable as _AsntV
+            from app.modelos_finanzas import EstadoVenta as _EstV, Venta as _VtaAn
+
+            _vtas_anuladas = (
+                bd.query(_VtaAn.id, _VtaAn.numero_venta)
+                .filter(_VtaAn.estado == _EstV.ANULADA.value)
+                .all()
+            )
+            if _vtas_anuladas:
+                _claves_an = set()
+                for _vid, _vnum in _vtas_anuladas:
+                    _claves_an.add(str(_vid))
+                    if _vnum:
+                        _claves_an.add(str(_vnum))
+                _asnts_colgados = (
+                    bd.query(_AsntV)
+                    .filter(
+                        _AsntV.origen_tipo == "VENTA",
+                        _AsntV.estado != "ANULADO",
+                        _AsntV.origen_id.in_(list(_claves_an)),
+                    )
+                    .all()
+                )
+                if _asnts_colgados:
+                    for _a in _asnts_colgados:
+                        _a.estado = "ANULADO"
+                    bd.commit()
+                    print(
+                        f"[SYNC-FIX-ASIENTOS-VENTAS-ANULADAS] Anulados {len(_asnts_colgados)} asientos de ventas anuladas",
+                        flush=True,
+                    )
+        except Exception as _exc_av:
+            print(f"[SYNC-FIX-ASIENTOS-VENTAS-ANULADAS] ERROR {_exc_av}", flush=True)
+            bd.rollback()
     finally:
         bd.close()
     yield
