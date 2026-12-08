@@ -57,6 +57,8 @@ ROLES_CIERRE_DIARIO = (
     RolUsuario.DIRECTOR.value,
     RolUsuario.ENCARGADO_TIENDA.value,
     RolUsuario.LIDER.value,
+    RolUsuario.LIDER_VENTAS.value,
+    RolUsuario.ASESORA.value,
 )
 
 ROLES_EJECUTIVOS_CIERRE = (
@@ -113,6 +115,8 @@ def calcular_snapshot_cierre_diario(
                 [
                     RolUsuario.ENCARGADO_TIENDA.value,
                     RolUsuario.LIDER.value,
+                    RolUsuario.LIDER_VENTAS.value,
+                    RolUsuario.ASESORA.value,
                     RolUsuario.DIRECCION.value,
                     RolUsuario.ADMINISTRACION.value,
                 ]

@@ -232,6 +232,7 @@ PERMISOS_POR_ROL: dict[str, list[str]] = {
             "demanda_sin_stock",
             "cotizaciones",
             "garantias",
+            "cierre_diario",
             "traslados",
             "taller_recepcion",
             "exportar_reportes",
@@ -304,6 +305,7 @@ PERMISOS_POR_ROL: dict[str, list[str]] = {
             "demanda_sin_stock",
             "cotizaciones",
             "garantias",
+            "cierre_diario",
             "taller_recepcion",
         ],
         solo_ver=[

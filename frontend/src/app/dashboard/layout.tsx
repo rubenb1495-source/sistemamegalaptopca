@@ -291,7 +291,11 @@ export default function DisenoDashboard({
           icono: <CheckSquare className="w-4 h-4 shrink-0" />,
           visible: tieneMod(
             "cierre_diario",
-            esAdmin || usuario.rol === "ENCARGADO_TIENDA" || usuario.rol === "LIDER"
+            esAdmin ||
+              usuario.rol === "ENCARGADO_TIENDA" ||
+              usuario.rol === "LIDER" ||
+              usuario.rol === "LIDER_VENTAS" ||
+              usuario.rol === "ASESORA"
           ),
         },
         {
