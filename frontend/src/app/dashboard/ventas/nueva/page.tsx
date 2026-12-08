@@ -260,7 +260,7 @@ export default function PaginaNuevaVentaPOS() {
         await Promise.all([
           solicitarApi<Sucursal[]>("/api/sucursales"),
           solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
-          solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=100"),
+          solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=1000"),
           solicitarApi<UsuarioOperativo[]>("/api/usuarios/operativos").catch(
             () => []
           ),
@@ -415,7 +415,7 @@ export default function PaginaNuevaVentaPOS() {
         solicitarApi<EquipoInventario[]>(
           `/api/logistica/inventario/equipos?sucursal_id=${sucursalId}&estado=LISTO`
         ),
-        solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=100").catch(
+        solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=1000").catch(
           () => null
         ),
         solicitarApi<TasaHoy>("/api/tasas/hoy").catch(() => null),

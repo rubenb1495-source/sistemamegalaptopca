@@ -149,7 +149,7 @@ export default function PaginaComprasIngresos() {
       const [respIng, respSuc, respCat, respInst] = await Promise.all([
         solicitarApi<IngresoResumen[]>(`/api/logistica/ingresos?tipo_ingreso=${tab}`),
         solicitarApi<Sucursal[]>("/api/sucursales"),
-        solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=200"),
+        solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=1000"),
         solicitarApi<{ id: number; nombre: string; moneda: string; activo?: boolean }[]>(
           "/api/finanzas/instrumentos?solo_liquidos=true"
         ).catch(() => []),

@@ -49,7 +49,7 @@ export default function ModalFichaPreparacion({
     setResultado("LISTO");
     setNota("");
     setError(null);
-    solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=200")
+    solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=1000")
       .then((res) =>
         setCatalogo(res.elementos.filter((a) => a.tipo !== "SERVICIO" && a.tipo !== "EQUIPO"))
       )
