@@ -191,17 +191,7 @@ INSTRUMENTOS_INICIALES: list[
         None,
     ),
     (
-        "Punto de venta Bancamiga",
-        MonedaInstrumento.BS.value,
-        TipoPrecioInstrumento.REGULAR.value,
-        True,
-        True,
-        "Punto",
-        "Bancos nacionales en bolívares",
-        None,
-    ),
-    (
-        "Pago móvil Bancamiga",
+        "Bancamiga (Pago Móvil / Punto de Venta)",
         MonedaInstrumento.BS.value,
         TipoPrecioInstrumento.REGULAR.value,
         True,
@@ -264,8 +254,80 @@ INSTRUMENTOS_INICIALES: list[
 ]
 
 
+def _unificar_bancamiga_pm_pos(bd: Session) -> None:
+    """Unifica idempotentemente 'Punto de venta Bancamiga' y 'Pago móvil Bancamiga' en un solo instrumento."""
+    nombre_unificado = "Bancamiga (Pago Móvil / Punto de Venta)"
+    unif = (
+        bd.query(InstrumentoFinanciero)
+        .filter(InstrumentoFinanciero.nombre == nombre_unificado)
+        .first()
+    )
+    pm = (
+        bd.query(InstrumentoFinanciero)
+        .filter(InstrumentoFinanciero.nombre == "Pago móvil Bancamiga")
+        .first()
+    )
+    pos = (
+        bd.query(InstrumentoFinanciero)
+        .filter(InstrumentoFinanciero.nombre == "Punto de venta Bancamiga")
+        .first()
+    )
+
+    if unif is None and pm is not None:
+        pm.nombre = nombre_unificado
+        unif = pm
+        bd.flush()
+    elif unif is None and pos is not None:
+        pos.nombre = nombre_unificado
+        unif = pos
+        bd.flush()
+
+    if unif is None:
+        return
+
+    from app.modelos_admin import ConciliacionBancaria
+    from app.modelos_finanzas import (
+        ExtractoBancario,
+        Pago,
+        VentaCasheaFinanzas,
+        VueltoPagoMovil,
+    )
+
+    for origen in (pm, pos):
+        if origen is None or origen.id == unif.id:
+            continue
+        bd.query(Pago).filter(Pago.instrumento_id == origen.id).update(
+            {Pago.instrumento_id: unif.id}, synchronize_session=False
+        )
+        bd.query(ExtractoBancario).filter(ExtractoBancario.instrumento_id == origen.id).update(
+            {ExtractoBancario.instrumento_id: unif.id}, synchronize_session=False
+        )
+        bd.query(VentaCasheaFinanzas).filter(
+            VentaCasheaFinanzas.instrumento_cobro_id == origen.id
+        ).update({VentaCasheaFinanzas.instrumento_cobro_id: unif.id}, synchronize_session=False)
+        bd.query(ConciliacionBancaria).filter(
+            ConciliacionBancaria.instrumento_id == origen.id
+        ).update({ConciliacionBancaria.instrumento_id: unif.id}, synchronize_session=False)
+        if hasattr(VueltoPagoMovil, "instrumento_origen_id"):
+            bd.query(VueltoPagoMovil).filter(
+                VueltoPagoMovil.instrumento_origen_id == origen.id
+            ).update({VueltoPagoMovil.instrumento_origen_id: unif.id}, synchronize_session=False)
+        if hasattr(VueltoPagoMovil, "instrumento_bs_id"):
+            bd.query(VueltoPagoMovil).filter(
+                VueltoPagoMovil.instrumento_bs_id == origen.id
+            ).update({VueltoPagoMovil.instrumento_bs_id: unif.id}, synchronize_session=False)
+
+        saldo_origen = Decimal(origen.saldo_inicial or 0)
+        if saldo_origen != Decimal("0"):
+            unif.saldo_inicial = Decimal(unif.saldo_inicial or 0) + saldo_origen
+            origen.saldo_inicial = Decimal("0")
+        origen.activo = False
+    bd.flush()
+
+
 def ejecutar_semilla_finanzas(bd: Session) -> None:
-    """Sincroniza de forma idempotente los 17 instrumentos oficiales de MegaLaptop C.A. (saldo inicial 0)."""
+    """Sincroniza de forma idempotente los instrumentos oficiales de MegaLaptop C.A. (saldo inicial 0)."""
+    _unificar_bancamiga_pm_pos(bd)
     for nombre_viejo, nombre_nuevo in RENOMBRES_INSTRUMENTOS.items():
         viejo = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.nombre == nombre_viejo).first()
         nuevo = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.nombre == nombre_nuevo).first()
