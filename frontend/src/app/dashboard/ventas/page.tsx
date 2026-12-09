@@ -280,13 +280,19 @@ export default function PaginaHistorialVentas() {
         </button>
         <button
           type="button"
-          onClick={() =>
-            void descargarExcelApi("/api/ventas/reporte-excel", "Ventas_MegaLaptop.xlsx")
-          }
+          onClick={() => {
+            const params = new URLSearchParams();
+            if (busqueda.trim()) params.set("busqueda", busqueda.trim());
+            const qs = params.toString() ? `?${params.toString()}` : "";
+            void descargarExcelApi(
+              `/api/ventas/reporte-excel${qs}`,
+              "Ventas_Detallado_MegaLaptop.xlsx"
+            );
+          }}
           className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-600 hover:text-white text-xs font-bold transition cursor-pointer"
         >
           <FileSpreadsheet className="w-3.5 h-3.5" />
-          Exportar Excel
+          Exportar Excel Detallado
         </button>
         <Link
           href="/dashboard/lider/demanda"

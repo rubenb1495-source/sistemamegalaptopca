@@ -8,9 +8,10 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.base_datos import obtener_bd
 from app.modelos import RolUsuario, Sucursal, TasaDiaria, Usuario
@@ -577,15 +578,119 @@ def dashboard_ventas_en_vivo(
     }
 
 
+ROLES_EXPORTAR_VENTAS = (
+    RolUsuario.DIRECCION,
+    RolUsuario.ADMINISTRACION,
+    RolUsuario.DIRECTOR,
+    RolUsuario.LIDER_VENTAS,
+    RolUsuario.LIDER,
+    RolUsuario.ENCARGADO_TIENDA,
+)
+
+
+def _aplicar_estilo_hoja_ventas(
+    ws: Any,
+    encabezados: list[str],
+    cols_usd: set[int],
+    cols_monto: set[int] | None = None,
+    cols_tasa: set[int] | None = None,
+    cols_pct: set[int] | None = None,
+    cols_sumar: set[int] | None = None,
+    etiqueta_total_col: int = 1,
+) -> None:
+    """Aplica estilo corporativo MegaLaptop, formatos numéricos, autofiltro y fila de totales."""
+    cols_monto = cols_monto or set()
+    cols_tasa = cols_tasa or set()
+    cols_pct = cols_pct or set()
+    cols_sumar = cols_sumar or set()
+
+    header_fill = PatternFill(start_color="1F3673", end_color="1F3673", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF", size=10)
+    zebra_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    total_fill = PatternFill(start_color="EEF4FB", end_color="EEF4FB", fill_type="solid")
+    total_font = Font(bold=True, color="1F3673", size=10)
+    thin_side = Side(style="thin", color="E2E8F0")
+    med_navy = Side(style="medium", color="1F3673")
+    cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+    total_border = Border(left=thin_side, right=thin_side, top=med_navy, bottom=med_navy)
+
+    ws.row_dimensions[1].height = 28
+    for col_idx, cell in enumerate(ws[1], start=1):
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = cell_border
+
+    ultima_fila_datos = ws.max_row
+    for r_idx in range(2, ultima_fila_datos + 1):
+        es_par = r_idx % 2 == 0
+        for c_idx in range(1, len(encabezados) + 1):
+            cell = ws.cell(row=r_idx, column=c_idx)
+            cell.border = cell_border
+            if es_par:
+                cell.fill = zebra_fill
+            if c_idx in cols_usd:
+                cell.number_format = "$#,##0.00"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            elif c_idx in cols_monto:
+                cell.number_format = "#,##0.00"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            elif c_idx in cols_tasa:
+                cell.number_format = "#,##0.0000"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            elif c_idx in cols_pct:
+                cell.number_format = "0.0%"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            else:
+                cell.alignment = Alignment(vertical="center", wrap_text=False)
+
+    if ultima_fila_datos >= 2 and cols_sumar:
+        fila_tot = ultima_fila_datos + 1
+        ws.row_dimensions[fila_tot].height = 24
+        for c_idx in range(1, len(encabezados) + 1):
+            cell = ws.cell(row=fila_tot, column=c_idx)
+            cell.fill = total_fill
+            cell.font = total_font
+            cell.border = total_border
+            if c_idx == etiqueta_total_col:
+                cell.value = f"TOTALES ({ultima_fila_datos - 1})"
+                cell.alignment = Alignment(horizontal="left", vertical="center")
+            elif c_idx in cols_sumar:
+                col_ltr = get_column_letter(c_idx)
+                cell.value = f"=SUM({col_ltr}2:{col_ltr}{ultima_fila_datos})"
+                if c_idx in cols_usd:
+                    cell.number_format = "$#,##0.00"
+                elif c_idx in cols_monto:
+                    cell.number_format = "#,##0.00"
+                else:
+                    cell.number_format = "#,##0"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+
+    ws.freeze_panes = "A2"
+    if ws.max_row >= 1 and len(encabezados) >= 1:
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(encabezados))}{ultima_fila_datos}"
+
+    for c_idx in range(1, len(encabezados) + 1):
+        col_ltr = get_column_letter(c_idx)
+        max_len = len(str(encabezados[c_idx - 1]))
+        for r_idx in range(2, ultima_fila_datos + 1):
+            val = ws.cell(row=r_idx, column=c_idx).value
+            if val is not None:
+                max_len = max(max_len, len(str(val)))
+        ws.column_dimensions[col_ltr].width = min(max(max_len + 3, 12), 46)
+
+
 @enrutador.get("/api/ventas/reporte-excel")
 def exportar_reporte_ventas_excel(
     fecha_inicio: date | None = Query(default=None),
     fecha_fin: date | None = Query(default=None),
     sucursal_id: int | None = Query(default=None),
-    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_VENTAS_VIVO)),
+    busqueda: str | None = Query(default=None),
+    incluir_anuladas: bool = Query(default=False),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_EXPORTAR_VENTAS)),
     bd: Session = Depends(obtener_bd),
 ) -> StreamingResponse:
-    """Exporta reporte Excel (.xlsx) de ventas del período. Oculta costos para roles sin permiso de costos."""
+    """Exporta reporte Excel (.xlsx) completo de ventas en 3 hojas: Resumen, Detalle de Ítems y Detalle de Pagos."""
     hoy = obtener_fecha_hoy()
     f_ini = fecha_inicio or date(hoy.year, hoy.month, 1)
     f_fin = fecha_fin or hoy
@@ -597,74 +702,337 @@ def exportar_reporte_ventas_excel(
             joinedload(Venta.sucursal),
             joinedload(Venta.cliente),
             joinedload(Venta.asesor),
-            joinedload(Venta.detalles),
+            joinedload(Venta.tecnico),
+            selectinload(Venta.detalles).joinedload(VentaDetalle.equipo),
+            selectinload(Venta.detalles).joinedload(VentaDetalle.articulo),
+            selectinload(Venta.pagos).joinedload(Pago.instrumento),
+            selectinload(Venta.cuentas_por_cobrar),
         )
         .filter(
-            Venta.estado != EstadoVenta.ANULADA.value,
             Venta.fecha >= f_ini,
             Venta.fecha <= f_fin,
         )
     )
+    if not incluir_anuladas:
+        q = q.filter(Venta.estado != EstadoVenta.ANULADA.value)
     if sucursal_id is not None:
         q = q.filter(Venta.sucursal_id == sucursal_id)
+
     ventas = q.order_by(Venta.fecha.desc(), Venta.id.desc()).all()
 
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Ventas MegaLaptop"
+    if busqueda and busqueda.strip():
+        needle = busqueda.strip().lower()
+        ventas = [
+            v
+            for v in ventas
+            if needle in (v.numero_venta or "").lower()
+            or needle in (v.cliente.nombre if v.cliente else "").lower()
+            or needle in (v.asesor.nombre if v.asesor else "").lower()
+            or needle in (v.sucursal.nombre if v.sucursal else "").lower()
+            or any(
+                needle in (d.descripcion or "").lower()
+                or needle in (d.equipo.serial if d.equipo else "").lower()
+                or needle in (d.articulo.sku if d.articulo else "").lower()
+                for d in (v.detalles or [])
+            )
+        ]
 
-    encabezados = [
+    wb = Workbook()
+
+    # ==========================================================================
+    # HOJA 1: RESUMEN DE VENTAS (1 fila por nota de venta)
+    # ==========================================================================
+    ws_res = wb.active
+    ws_res.title = "Resumen de Ventas"
+
+    enc_res = [
+        "Fecha",
+        "N° Nota",
+        "Sede",
+        "Estado",
+        "Tipo Doc.",
+        "N° Control",
+        "Cliente",
+        "Cédula / RIF",
+        "Teléfono",
+        "Asesor",
+        "Técnico",
+        "Canal / Origen",
+        "Tipo Entrega",
+        "Cant. Ítems",
+        "Productos / Seriales (Resumen)",
+        "Métodos de Pago (Resumen)",
+        "Total Promo (USD)",
+        "Total Regular (USD)",
+        "Cobrado (USD Real)",
+        "Saldo CxC (USD)",
+        "Cashea",
+        "Cashea Inicial (USD)",
+        "Cashea Financiado (USD)",
+        "Vuelto Caja Chica (USD)",
+        "Tasa BCV",
+        "Tasa USDT",
+        "Sin Cargador",
+        "Observaciones / Nota",
+    ]
+    if ver_costos:
+        enc_res.extend(["Costo Total (USD)", "Margen Bruto (USD)", "% Margen"])
+
+    ws_res.append(enc_res)
+
+    # ==========================================================================
+    # HOJA 2: DETALLE DE ÍTEMS (1 fila por equipo / componente / servicio)
+    # ==========================================================================
+    ws_items = wb.create_sheet(title="Detalle de Ítems")
+    enc_items = [
         "Fecha",
         "N° Nota",
         "Sede",
         "Asesor",
         "Cliente",
-        "Origen",
-        "Cashea",
-        "Sin Cargador",
-        "Total Promo (USD)",
-        "Total Regular (USD)",
-        "Estado",
+        "Estado Venta",
+        "Tipo Ítem",
+        "Serial / SKU",
+        "Descripción / Modelo",
+        "Especificaciones",
+        "Cantidad",
+        "Precio Promo Unit. (USD)",
+        "Precio Regular Unit. (USD)",
+        "Precio Pactado (USD)",
+        "Subtotal Promo (USD)",
     ]
     if ver_costos:
-        encabezados.extend(["Costo Total (USD)", "Margen Bruto (USD)"])
+        enc_items.extend(["Costo Total Ítem (USD)", "Margen Ítem (USD)"])
 
-    ws.append(encabezados)
-    header_fill = PatternFill(start_color="1F3673", end_color="1F3673", fill_type="solid")
-    header_font = Font(bold=True, color="FFFFFF")
-    for cell in ws[1]:
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(horizontal="center")
+    ws_items.append(enc_items)
+
+    # ==========================================================================
+    # HOJA 3: DETALLE DE PAGOS (1 fila por pago registrado)
+    # ==========================================================================
+    ws_pagos = wb.create_sheet(title="Detalle de Pagos")
+    enc_pagos = [
+        "Fecha Venta",
+        "Fecha Pago",
+        "N° Nota",
+        "Sede",
+        "Cliente",
+        "Instrumento / Banco / Caja",
+        "Moneda",
+        "Monto Original",
+        "Tasa BCV",
+        "Tasa USDT",
+        "USD Nominal (USD)",
+        "USD Real (USD)",
+        "Cubre Promo (USD)",
+        "Referencia",
+        "Estado Verificación",
+        "Conciliado",
+        "Nota Pago",
+    ]
+    ws_pagos.append(enc_pagos)
 
     for v in ventas:
-        fila: list[Any] = [
+        detalles = list(v.detalles or [])
+        pagos_activos = [p for p in (v.pagos or []) if not getattr(p, "anulado", False)]
+        cxc_pend = sum(
+            (Decimal(c.saldo_pendiente_usd or 0) for c in (v.cuentas_por_cobrar or []) if c.estado != "ANULADA"),
+            Decimal("0.00"),
+        )
+        cobrado_real = sum((Decimal(p.usd_real or 0) for p in pagos_activos), Decimal("0.00"))
+        cant_items = sum(int(d.cantidad or 1) for d in detalles)
+
+        # Resumen legible de productos / seriales
+        resumen_prods: list[str] = []
+        for d in detalles:
+            qty = int(d.cantidad or 1)
+            desc = (d.descripcion or d.descripcion_servicio or "").strip()
+            if d.equipo is not None:
+                ident = f"SN: {d.equipo.serial}"
+                desc = desc or d.equipo.modelo or "Equipo"
+            elif d.articulo is not None:
+                ident = f"SKU: {d.articulo.sku}"
+                desc = desc or d.articulo.nombre or "Componente"
+            else:
+                ident = "Servicio"
+            pref = f"{qty}x " if qty > 1 else ""
+            resumen_prods.append(f"{pref}{desc} ({ident})")
+
+        # Resumen legible de métodos de pago
+        resumen_pagos: list[str] = []
+        for p in pagos_activos:
+            inst_nom = p.instrumento.nombre if p.instrumento else "Pago"
+            ref_txt = f" Ref:{p.referencia}" if (p.referencia or "").strip() else ""
+            resumen_pagos.append(f"{inst_nom}: {p.moneda} {_r2(p.monto_moneda_origen):,.2f}{ref_txt}")
+        if not resumen_pagos and cxc_pend > Decimal("0.00"):
+            resumen_pagos.append(f"Crédito / CxC (${_r2(cxc_pend):,.2f})")
+
+        cliente_nom = v.cliente.nombre if v.cliente else "Cliente general"
+        cliente_doc = ""
+        cliente_tel = ""
+        if v.cliente:
+            cliente_doc = (v.cliente.rif_cedula or v.cliente.documento or "").strip()
+            cliente_tel = (v.cliente.telefono or "").strip()
+
+        tasa_bcv = float(v.tasa_bcv_aplicada or v.tasa_bcv_snapshot or 0)
+        tasa_usdt = float(v.tasa_usdt_aplicada or v.tasa_usdt_snapshot or 0)
+        canal_origen = f"{v.canal_visita or 'Tienda'} / {getattr(v, 'origen_venta', 'PASILLO') or 'PASILLO'}"
+
+        fila_res: list[Any] = [
             v.fecha.isoformat(),
             v.numero_venta,
             v.sucursal.nombre if v.sucursal else "",
+            v.estado,
+            "Factura" if getattr(v, "es_factura", False) else "Nota",
+            getattr(v, "numero_control", "") or "",
+            cliente_nom,
+            cliente_doc,
+            cliente_tel,
             v.asesor.nombre if v.asesor else "Tienda",
-            v.cliente.nombre if v.cliente else "Cliente general",
-            getattr(v, "origen_venta", "PASILLO") or "PASILLO",
-            "Sí" if getattr(v, "es_cashea", False) else "No",
-            "Sí" if getattr(v, "sin_cargador", False) else "No",
+            v.tecnico.nombre if v.tecnico else "",
+            canal_origen,
+            v.tipo_entrega or "Tienda",
+            cant_items,
+            " | ".join(resumen_prods),
+            " | ".join(resumen_pagos),
             _r2(v.total_promo_usd),
             _r2(v.total_regular_usd),
-            v.estado,
+            _r2(cobrado_real),
+            _r2(cxc_pend),
+            "Sí" if getattr(v, "es_cashea", False) else "No",
+            _r2(getattr(v, "cashea_inicial_usd", 0)),
+            _r2(getattr(v, "cashea_financiado_usd", 0)),
+            _r2(getattr(v, "vuelto_caja_chica_usd", 0)),
+            tasa_bcv,
+            tasa_usdt,
+            "Sí" if getattr(v, "sin_cargador", False) else "No",
+            (v.nota or "").strip(),
         ]
         if ver_costos:
-            costo = sum((Decimal(d.costo_total_snapshot_usd or 0) for d in (v.detalles or [])), Decimal("0.00"))
-            margen = Decimal(v.total_promo_usd or 0) - costo
-            fila.extend([_r2(costo), _r2(margen)])
-        ws.append(fila)
+            costo = sum((Decimal(d.costo_total_snapshot_usd or 0) for d in detalles), Decimal("0.00"))
+            total_promo = Decimal(v.total_promo_usd or 0)
+            margen = total_promo - costo
+            pct_margen = float(margen / total_promo) if total_promo > Decimal("0.00") else 0.0
+            fila_res.extend([_r2(costo), _r2(margen), pct_margen])
+        ws_res.append(fila_res)
 
-    for col in ws.columns:
-        max_len = max(len(str(c.value or "")) for c in col)
-        ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 36)
+        # Poblar Hoja 2: Detalle de Ítems
+        for d in detalles:
+            qty = int(d.cantidad or 1)
+            if d.equipo is not None:
+                tipo_item = "Equipo"
+                ident = d.equipo.serial or ""
+                desc = (d.descripcion or d.equipo.modelo or "").strip()
+                espec = " · ".join(
+                    p for p in [d.equipo.configuracion, d.equipo.ram_detectada, d.equipo.disco_detectado] if (p or "").strip()
+                )
+            elif d.articulo is not None:
+                tipo_item = "Componente / Accesorio"
+                ident = d.articulo.sku or ""
+                desc = (d.descripcion or d.articulo.nombre or "").strip()
+                espec = ""
+            else:
+                tipo_item = "Servicio"
+                ident = ""
+                desc = (d.descripcion or d.descripcion_servicio or "Servicio").strip()
+                espec = (d.descripcion_servicio or "").strip()
+
+            p_promo_unit = Decimal(d.precio_promo_usd or 0)
+            p_reg_unit = Decimal(d.precio_regular_usd or 0)
+            p_pactado = Decimal(d.precio_pactado_usd) if d.precio_pactado_usd is not None else p_promo_unit
+            subtotal_promo = p_pactado * Decimal(qty)
+
+            fila_item: list[Any] = [
+                v.fecha.isoformat(),
+                v.numero_venta,
+                v.sucursal.nombre if v.sucursal else "",
+                v.asesor.nombre if v.asesor else "Tienda",
+                cliente_nom,
+                v.estado,
+                tipo_item,
+                ident,
+                desc,
+                espec,
+                qty,
+                _r2(p_promo_unit),
+                _r2(p_reg_unit),
+                _r2(p_pactado),
+                _r2(subtotal_promo),
+            ]
+            if ver_costos:
+                c_item = Decimal(d.costo_total_snapshot_usd or 0)
+                m_item = subtotal_promo - c_item
+                fila_item.extend([_r2(c_item), _r2(m_item)])
+            ws_items.append(fila_item)
+
+        # Poblar Hoja 3: Detalle de Pagos
+        for p in pagos_activos:
+            ws_pagos.append(
+                [
+                    v.fecha.isoformat(),
+                    p.fecha.isoformat() if p.fecha else v.fecha.isoformat(),
+                    v.numero_venta,
+                    v.sucursal.nombre if v.sucursal else "",
+                    cliente_nom,
+                    p.instrumento.nombre if p.instrumento else "",
+                    p.moneda,
+                    _r2(p.monto_moneda_origen),
+                    float(p.tasa_bcv_dia or 0),
+                    float(p.tasa_usdt_dia or 0),
+                    _r2(p.usd_nominal),
+                    _r2(p.usd_real),
+                    _r2(p.cubre_promo_usd),
+                    (p.referencia or "").strip(),
+                    p.estado_verificacion,
+                    "Sí" if p.conciliado else "No",
+                    (p.nota or "").strip(),
+                ]
+            )
+
+    # Aplicar estilos, formatos numéricos y totales por hoja
+    cols_usd_res = {17, 18, 19, 20, 22, 23, 24}
+    cols_sum_res = {14, 17, 18, 19, 20, 22, 23, 24}
+    cols_pct_res: set[int] = set()
+    if ver_costos:
+        cols_usd_res.update({29, 30})
+        cols_sum_res.update({29, 30})
+        cols_pct_res.add(31)
+    _aplicar_estilo_hoja_ventas(
+        ws_res,
+        enc_res,
+        cols_usd=cols_usd_res,
+        cols_tasa={25, 26},
+        cols_pct=cols_pct_res,
+        cols_sumar=cols_sum_res,
+        etiqueta_total_col=1,
+    )
+
+    cols_usd_items = {12, 13, 14, 15}
+    cols_sum_items = {11, 15}
+    if ver_costos:
+        cols_usd_items.update({16, 17})
+        cols_sum_items.update({16, 17})
+    _aplicar_estilo_hoja_ventas(
+        ws_items,
+        enc_items,
+        cols_usd=cols_usd_items,
+        cols_sumar=cols_sum_items,
+        etiqueta_total_col=1,
+    )
+
+    _aplicar_estilo_hoja_ventas(
+        ws_pagos,
+        enc_pagos,
+        cols_usd={11, 12, 13},
+        cols_monto={8},
+        cols_tasa={9, 10},
+        cols_sumar={11, 12, 13},
+        etiqueta_total_col=1,
+    )
 
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
-    nombre_archivo = f"MegaLaptop_Ventas_{f_ini.isoformat()}_{f_fin.isoformat()}.xlsx"
+    nombre_archivo = f"MegaLaptop_Ventas_Detallado_{f_ini.isoformat()}_{f_fin.isoformat()}.xlsx"
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
