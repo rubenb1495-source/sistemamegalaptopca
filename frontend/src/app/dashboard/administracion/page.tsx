@@ -27,7 +27,11 @@ import ModalCargaMasiva, {
   type TipoCargaMasiva,
 } from "@/components/ModalCargaMasiva";
 import ModalResumenEjecutivoPL from "@/components/ModalResumenEjecutivoPL";
+import PanelGastosOperativos, {
+  type GastoAdminItem,
+} from "@/components/PanelGastosOperativos";
 import PanelNominaPagoRapido from "@/components/PanelNominaPagoRapido";
+import type { Sucursal } from "@/tipos/dominio";
 import PanelVueltosBs from "@/components/PanelVueltosBs";
 import TarjetaRespaldoBD from "@/components/TarjetaRespaldoBD";
 import { usarSesion } from "@/contexto/SesionContexto";
@@ -239,12 +243,13 @@ export default function PaginaAdministracionFinanzas() {
   const [libros, setLibros] = useState<LibrosIva | null>(null);
   const [retenciones, setRetenciones] = useState<RetencionItem[]>([]);
   const [obligaciones, setObligaciones] = useState<ObligacionItem[]>([]);
-  const [gastos, setGastos] = useState<GastoItem[]>([]);
+  const [gastos, setGastos] = useState<GastoAdminItem[]>([]);
   const [nominas, setNominas] = useState<NominaItem[]>([]);
   const [activos, setActivos] = useState<ActivoItem[]>([]);
   const [contratos, setContratos] = useState<ContratoItem[]>([]);
   const [auditoria, setAuditoria] = useState<AuditItem[]>([]);
   const [instrumentos, setInstrumentos] = useState<InstrumentoSimple[]>([]);
+  const [sucursales, setSucursales] = useState<Sucursal[]>([]);
 
   // Modal carga masiva reutilizable
   const [modalMasivo, setModalMasivo] = useState<{
@@ -267,17 +272,19 @@ export default function PaginaAdministracionFinanzas() {
         rCon,
         rAud,
         rInst,
+        rSuc,
       ] = await Promise.all([
         solicitarApi<EstadoResultados>("/api/admin/estado-resultados"),
         solicitarApi<LibrosIva>("/api/admin/fiscal/libros"),
         solicitarApi<RetencionItem[]>("/api/admin/fiscal/retenciones"),
         solicitarApi<ObligacionItem[]>("/api/admin/fiscal/obligaciones"),
-        solicitarApi<GastoItem[]>("/api/admin/gastos"),
+        solicitarApi<GastoAdminItem[]>("/api/admin/gastos"),
         solicitarApi<NominaItem[]>("/api/admin/nominas"),
         solicitarApi<ActivoItem[]>("/api/admin/activos"),
         solicitarApi<ContratoItem[]>("/api/admin/contratos"),
         solicitarApi<AuditItem[]>("/api/admin/auditoria"),
         solicitarApi<InstrumentoSimple[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
+        solicitarApi<Sucursal[]>("/api/sucursales").catch(() => []),
       ]);
       setPnl(rPnl);
       setLibros(rLib);
@@ -289,6 +296,7 @@ export default function PaginaAdministracionFinanzas() {
       setContratos(rCon);
       setAuditoria(rAud);
       setInstrumentos(rInst);
+      setSucursales(rSuc.filter((s) => s.estado === "ACTIVA"));
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -329,7 +337,7 @@ export default function PaginaAdministracionFinanzas() {
     }
   };
 
-  const pagarGastoRapido = async (g: GastoItem) => {
+  const pagarGastoRapido = async (g: GastoAdminItem) => {
     if (!instrumentos.length) return;
     const ref = window.prompt(
       `Referencia de pago para ${g.razon_social} (Saldo: $${g.saldo_pendiente_usd}):`,
@@ -669,153 +677,28 @@ export default function PaginaAdministracionFinanzas() {
             </div>
           )}
 
-          {/* TAB 3: GASTOS Y CXP */}
+          {/* TAB 3: GASTOS Y CXP (Paridad Tekio) */}
           {tab === "gastos" && (
-            <div className="space-y-4">
-              {esAdmin && (
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void descargarPlantillaLogistica(
-                        "FACTURAS_GASTOS_CXP",
-                        "/api/admin"
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 cursor-pointer"
-                  >
-                    <Download className="h-4 w-4 text-[#003566]" />
-                    Descargar Plantilla (.xlsx)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      abrirMasivo(
-                        "FACTURAS_GASTOS_CXP",
-                        "Carga Masiva — Facturas de Gastos y CxP"
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-sky-50 border border-[#003566]/30 px-3.5 py-2 text-xs font-bold text-[#003566] cursor-pointer"
-                  >
-                    <FileSpreadsheet className="h-4 w-4" />
-                    Carga Masiva Facturas
-                  </button>
-                </div>
-              )}
-
-              <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 text-slate-500 uppercase">
-                    <tr>
-                      <th className="px-4 py-3">Proveedor / Factura</th>
-                      <th className="px-4 py-3">Categoría</th>
-                      <th className="px-4 py-3">Emisión / Venc.</th>
-                      <th className="px-4 py-3 text-right">Total USD</th>
-                      <th className="px-4 py-3 text-right">Pendiente</th>
-                      <th className="px-4 py-3">Estado</th>
-                      {esAdmin && <th className="px-4 py-3 text-right">Acción</th>}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {gastos.map((g) => (
-                      <tr key={g.id}>
-                        <td className="px-4 py-2.5">
-                          <div className="font-bold text-slate-800">{g.razon_social}</div>
-                          <div className="text-[11px] text-slate-500">
-                            {g.rif_proveedor} · {g.numero_factura || "Sin factura"}
-                            {g.referencia_pago ? ` · Ref: ${g.referencia_pago}` : ""}
-                          </div>
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <div>{g.categoria}</div>
-                          {g.subcategoria_servicio && (
-                            <span className="inline-block mt-0.5 rounded-full bg-sky-50 text-[#1F3673] border border-[#1F3673]/20 px-2 py-0.5 text-[10px] font-bold">
-                              {g.subcategoria_servicio}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-2.5 font-mono text-[11px]">{g.fecha_emision} / {g.fecha_vencimiento || "—"}</td>
-                        <td className="px-4 py-2.5 text-right font-bold">{formatearUsd(g.monto_total_usd)}</td>
-                        <td className="px-4 py-2.5 text-right font-bold text-red-700">{formatearUsd(g.saldo_pendiente_usd)}</td>
-                        <td className="px-4 py-2.5">
-                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${g.estado === "PAGADA" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                            {g.estado}
-                          </span>
-                        </td>
-                        {esAdmin && (
-                          <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                            {g.estado !== "PAGADA" && (
-                              <button
-                                type="button"
-                                onClick={() => void pagarGastoRapido(g)}
-                                className="rounded-lg bg-[#1F3673] hover:bg-[#152652] px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
-                              >
-                                Pagar
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const nuevoMonto = window.prompt(
-                                  `Editar monto USD para ${g.razon_social} (actual: $${g.monto_total_usd}):`,
-                                  String(g.monto_total_usd)
-                                );
-                                if (nuevoMonto === null) return;
-                                const val = Number(nuevoMonto);
-                                if (!Number.isFinite(val) || val <= 0) return;
-                                try {
-                                  await solicitarApi(`/api/admin/gastos/${g.id}`, {
-                                    method: "PATCH",
-                                    body: JSON.stringify({ monto_total_usd: val }),
-                                  });
-                                  setExito(`Gasto #${g.id} actualizado.`);
-                                  await cargarTodo();
-                                } catch (err) {
-                                  setError(
-                                    err instanceof ErrorApi
-                                      ? err.message
-                                      : "No se pudo actualizar el gasto."
-                                  );
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#1F3673]/30 bg-[#EEF4FB] px-2 py-1 text-[11px] font-bold text-[#1F3673] hover:bg-[#1F3673] hover:text-white cursor-pointer"
-                            >
-                              <Pencil className="w-3 h-3" />
-                              Editar
-                            </button>
-                            {usuario?.rol === "DIRECCION" && (
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  if (!window.confirm(`¿Eliminar permanentemente el gasto #${g.id} (${g.razon_social})?`)) return;
-                                  try {
-                                    await solicitarApi(`/api/admin/gastos/${g.id}`, {
-                                      method: "DELETE",
-                                    });
-                                    setExito(`Gasto #${g.id} eliminado.`);
-                                    await cargarTodo();
-                                  } catch (err) {
-                                    setError(
-                                      err instanceof ErrorApi
-                                        ? err.message
-                                        : "No se pudo eliminar el gasto."
-                                    );
-                                  }
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100 cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                Eliminar
-                              </button>
-                            )}
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <PanelGastosOperativos
+              gastos={gastos}
+              instrumentos={instrumentos}
+              sucursales={sucursales}
+              esAdmin={esAdmin}
+              esDireccion={usuario?.rol === "DIRECCION"}
+              alRecargar={cargarTodo}
+              alPagarGasto={pagarGastoRapido}
+              alDescargarPlantilla={() =>
+                void descargarPlantillaLogistica("FACTURAS_GASTOS_CXP", "/api/admin")
+              }
+              alAbrirMasivo={() =>
+                abrirMasivo(
+                  "FACTURAS_GASTOS_CXP",
+                  "Carga Masiva — Facturas de Gastos y CxP"
+                )
+              }
+              alError={setError}
+              alExito={setExito}
+            />
           )}
 
           {/* TAB 4: NÓMINA Y PARAFISCALES */}

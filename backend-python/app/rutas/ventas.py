@@ -1323,6 +1323,7 @@ def anular_venta(
 
     # Anular también los asientos contables y registros Cashea vinculados a esta venta
     from app.modelos_contabilidad import AsientoContable
+    from app.modelos_finanzas import VentaCasheaFinanzas
 
     asientos_vta = (
         bd.query(AsientoContable)

@@ -134,6 +134,7 @@ def _descontar_en_tesoreria(
     origen_id: int,
     referencia: str,
     nota: str,
+    monto_origen_explicito: Decimal | None = None,
 ) -> Pago:
     from app.servicios.tesoreria_guard import exigir_instrumento_liquido
 
@@ -145,7 +146,10 @@ def _descontar_en_tesoreria(
     exigir_instrumento_liquido(inst, f"egreso de tesorería ({categoria})")
 
     tasa_bcv = _tasa_bcv_fecha(bd, fecha_op)
-    monto_origen = _q2(monto_usd * tasa_bcv) if inst.moneda == MonedaInstrumento.BS.value else _q2(monto_usd)
+    if monto_origen_explicito is not None:
+        monto_origen = _q2(monto_origen_explicito)
+    else:
+        monto_origen = _q2(monto_usd * tasa_bcv) if inst.moneda == MonedaInstrumento.BS.value else _q2(monto_usd)
 
     pago = Pago(
         instrumento_id=inst.id,
@@ -219,6 +223,22 @@ class PagarGastoEntrada(BaseModel):
     nota: str = Field(default="", max_length=255)
 
 
+class GastoOperativoCrearEntrada(BaseModel):
+    fecha: date | None = None
+    categoria: str = Field(default="OTROS", min_length=2, max_length=80)
+    subcategoria_servicio: str | None = Field(default=None, max_length=120)
+    sucursal_id: int | None = None
+    proveedor: str = Field(default="", max_length=180)
+    rif_proveedor: str = Field(default="", max_length=40)
+    factura_comprobante: str = Field(default="", max_length=60)
+    referencia_pago: str | None = Field(default=None, max_length=120)
+    descripcion: str = Field(default="", max_length=500)
+    moneda: Literal["USD", "USDT", "BS"] = "USD"
+    monto_origen: Decimal = Field(gt=Decimal("0"))
+    instrumento_id: int | None = None
+    pagar_inmediato: bool = True
+
+
 @enrutador.get("/gastos")
 def listar_gastos(
     estado: str | None = Query(default=None),
@@ -234,10 +254,30 @@ def listar_gastos(
         q = q.filter(FacturaGastoFiscal.categoria == categoria)
     if subcategoria_servicio:
         q = q.filter(FacturaGastoFiscal.subcategoria_servicio == subcategoria_servicio.strip())
-    filas = q.limit(200).all()
+    filas = q.limit(300).all()
+
+    gasto_ids = [f.id for f in filas]
+    pagos_por_gasto: dict[int, Pago] = {}
+    if gasto_ids:
+        pagos_q = (
+            bd.query(Pago)
+            .options(joinedload(Pago.instrumento))
+            .filter(
+                Pago.origen_tipo.in_(("FACTURA_GASTO", "GASTO", "PAGO_GASTO")),
+                Pago.origen_id.in_(gasto_ids),
+                Pago.anulado.is_(False),
+            )
+            .order_by(Pago.id.desc())
+            .all()
+        )
+        for p in pagos_q:
+            if p.origen_id is not None and p.origen_id not in pagos_por_gasto:
+                pagos_por_gasto[p.origen_id] = p
+
     return [
         {
             "id": f.id,
+            "codigo": f"GAS-{f.id:05d}",
             "rif_proveedor": f.rif_proveedor,
             "razon_social": f.razon_social,
             "numero_factura": f.numero_factura,
@@ -261,9 +301,169 @@ def listar_gastos(
             "saldo_pendiente_usd": _r2(max(Decimal("0"), f.monto_total_usd - f.monto_pagado_usd)),
             "estado": f.estado,
             "observaciones": f.observaciones,
+            "instrumento_id": pagos_por_gasto[f.id].instrumento_id if f.id in pagos_por_gasto else None,
+            "instrumento": (
+                pagos_por_gasto[f.id].instrumento.nombre
+                if f.id in pagos_por_gasto and pagos_por_gasto[f.id].instrumento
+                else ""
+            ),
+            "moneda_pago": pagos_por_gasto[f.id].moneda if f.id in pagos_por_gasto else "USD",
+            "monto_origen_pago": (
+                _r2(pagos_por_gasto[f.id].monto_moneda_origen)
+                if f.id in pagos_por_gasto
+                else _r2(f.monto_total_usd)
+            ),
         }
         for f in filas
     ]
+
+
+@enrutador.post("/gastos/operativo", status_code=status.HTTP_201_CREATED)
+def crear_gasto_operativo_directo(
+    datos: GastoOperativoCrearEntrada,
+    usuario_actual: Usuario = Depends(require_permission("gastos", modo="editar")),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Registra un gasto operativo estilo Tekio en 1 paso (USD/USDT/BS), descontando de tesorería y contabilizando."""
+    if datos.pagar_inmediato and not datos.instrumento_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Debes seleccionar la cuenta / banco / caja desde donde sale el pago.",
+        )
+
+    fecha_op = datos.fecha or obtener_fecha_hoy()
+    tasa_bcv = _tasa_bcv_fecha(bd, fecha_op)
+
+    if datos.moneda == "BS":
+        if tasa_bcv <= Decimal("0"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No hay tasa BCV registrada para convertir el gasto en Bs.",
+            )
+        monto_total_bs = _q2(datos.monto_origen)
+        monto_total_usd = _q2(datos.monto_origen / tasa_bcv)
+    else:
+        monto_total_usd = _q2(datos.monto_origen)
+        monto_total_bs = _q2(monto_total_usd * tasa_bcv) if tasa_bcv > Decimal("0") else Decimal("0.00")
+
+    cat_norm = datos.categoria.strip().upper()
+    subcat_serv = (datos.subcategoria_servicio or "").strip() or None
+    ref_pago = (datos.referencia_pago or "").strip() or None
+    proveedor_txt = datos.proveedor.strip() or f"Gasto {cat_norm.replace('_', ' ').title()}"
+    desc_txt = datos.descripcion.strip()
+
+    sede_txt = ""
+    if datos.sucursal_id is not None:
+        from app.modelos import Sucursal
+
+        suc = bd.query(Sucursal).filter(Sucursal.id == datos.sucursal_id).first()
+        if suc is not None:
+            sede_txt = f"[Sede: {suc.nombre}]"
+
+    obs_final = " · ".join(p for p in [sede_txt, desc_txt] if p)
+
+    gasto = FacturaGastoFiscal(
+        rif_proveedor=datos.rif_proveedor.strip().upper(),
+        razon_social=proveedor_txt,
+        numero_factura=datos.factura_comprobante.strip(),
+        numero_control="",
+        fecha_emision=fecha_op,
+        fecha_vencimiento=fecha_op,
+        categoria=cat_norm,
+        subcategoria_servicio=subcat_serv,
+        referencia_pago=ref_pago,
+        es_deducible=True,
+        es_recurrente=False,
+        base_imponible_bs=Decimal("0"),
+        monto_exento_bs=monto_total_bs,
+        alicuota_iva=Decimal("0"),
+        monto_iva_bs=Decimal("0"),
+        igtf_bs=Decimal("0"),
+        monto_total_bs=monto_total_bs,
+        tasa_bcv_fecha=tasa_bcv,
+        monto_total_usd=monto_total_usd,
+        monto_pagado_usd=monto_total_usd if datos.pagar_inmediato else Decimal("0"),
+        estado="PAGADA" if datos.pagar_inmediato else "PENDIENTE",
+        observaciones=obs_final,
+        registrado_por_id=usuario_actual.id,
+    )
+    bd.add(gasto)
+    bd.flush()
+
+    codigo = f"GAS-{gasto.id:05d}"
+    if not gasto.numero_factura:
+        gasto.numero_factura = codigo
+
+    pago_id: int | None = None
+    if datos.pagar_inmediato and datos.instrumento_id is not None:
+        etiqueta_cat = f"{cat_norm} ({subcat_serv})" if subcat_serv else cat_norm
+        pago = _descontar_en_tesoreria(
+            bd=bd,
+            usuario=usuario_actual,
+            instrumento_id=datos.instrumento_id,
+            monto_usd=monto_total_usd,
+            fecha_op=fecha_op,
+            categoria=f"Gasto · {etiqueta_cat}",
+            origen_tipo="FACTURA_GASTO",
+            origen_id=gasto.id,
+            referencia=ref_pago or gasto.numero_factura or codigo,
+            nota=f"{codigo} · {etiqueta_cat} · {proveedor_txt} · {obs_final}".strip(" ·"),
+            monto_origen_explicito=datos.monto_origen if datos.moneda == "BS" else None,
+        )
+        pago_id = pago.id
+
+        cta_gasto = _cuenta_gasto_por_categoria(gasto.categoria, gasto.observaciones)
+        crear_asiento_contable(
+            bd=bd,
+            usuario=usuario_actual,
+            fecha_op=fecha_op,
+            descripcion=f"Gasto ({etiqueta_cat}): {proveedor_txt} - {obs_final[:80]}".strip(" -"),
+            origen_tipo="FACTURA_GASTO",
+            origen_id=gasto.id,
+            lineas=[
+                {
+                    "cuenta_codigo": cta_gasto,
+                    "debe_usd": monto_total_usd,
+                    "haber_usd": 0,
+                    "nota": (obs_final or proveedor_txt)[:120],
+                },
+                {
+                    "cuenta_codigo": "1.1.01",
+                    "debe_usd": 0,
+                    "haber_usd": monto_total_usd,
+                    "nota": f"Egreso {codigo} ({ref_pago or gasto.numero_factura})",
+                },
+            ],
+        )
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "GASTOS_CXP",
+        "REGISTRAR_GASTO_OPERATIVO",
+        codigo,
+        datos_nuevos={
+            "id": gasto.id,
+            "categoria": gasto.categoria,
+            "subcategoria_servicio": gasto.subcategoria_servicio or "",
+            "razon_social": gasto.razon_social,
+            "monto_total_usd": float(monto_total_usd),
+            "pagado": datos.pagar_inmediato,
+            "pago_id": pago_id,
+        },
+    )
+    bd.commit()
+    return {
+        "id": gasto.id,
+        "codigo": codigo,
+        "categoria": gasto.categoria,
+        "subcategoria_servicio": gasto.subcategoria_servicio or "",
+        "razon_social": gasto.razon_social,
+        "monto_total_bs": _r2(monto_total_bs),
+        "monto_total_usd": _r2(monto_total_usd),
+        "estado": gasto.estado,
+        "pago_id": pago_id,
+    }
 
 
 @enrutador.post("/gastos", status_code=status.HTTP_201_CREATED)

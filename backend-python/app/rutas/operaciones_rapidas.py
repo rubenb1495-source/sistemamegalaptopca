@@ -755,6 +755,8 @@ class GastoEditarEntrada(BaseModel):
     rif_proveedor: str | None = Field(default=None, max_length=40)
     numero_factura: str | None = Field(default=None, max_length=60)
     categoria: str | None = Field(default=None, max_length=80)
+    subcategoria_servicio: str | None = Field(default=None, max_length=120)
+    referencia_pago: str | None = Field(default=None, max_length=120)
     fecha_emision: date | None = None
     fecha_vencimiento: date | None = None
     monto_total_usd: Decimal | None = Field(default=None, gt=Decimal("0"))
@@ -788,6 +790,10 @@ def _editar_gasto_impl(
         gasto.numero_factura = datos.numero_factura.strip()
     if datos.categoria is not None:
         gasto.categoria = datos.categoria.strip()
+    if datos.subcategoria_servicio is not None:
+        gasto.subcategoria_servicio = datos.subcategoria_servicio.strip() or None
+    if datos.referencia_pago is not None:
+        gasto.referencia_pago = datos.referencia_pago.strip() or None
     if datos.fecha_emision is not None:
         gasto.fecha_emision = datos.fecha_emision
     if datos.fecha_vencimiento is not None:
@@ -798,6 +804,28 @@ def _editar_gasto_impl(
         tasa_bcv = Decimal(gasto.tasa_bcv_fecha or 1)
         if tasa_bcv > 0:
             gasto.monto_total_bs = _r2(nuevo_usd * tasa_bcv)
+        if gasto.estado == "PAGADA":
+            gasto.monto_pagado_usd = nuevo_usd
+            pagos_g = (
+                bd.query(Pago)
+                .filter(
+                    Pago.origen_tipo.in_(("GASTO", "FACTURA_GASTO", "PAGO_GASTO")),
+                    Pago.origen_id == gasto.id,
+                    Pago.anulado.is_(False),
+                )
+                .all()
+            )
+            if len(pagos_g) == 1:
+                pg = pagos_g[0]
+                pg.usd_nominal = nuevo_usd
+                pg.usd_real = nuevo_usd
+                pg.cubre_promo_usd = nuevo_usd
+                if pg.moneda == MonedaInstrumento.BS.value and tasa_bcv > 0:
+                    pg.monto_moneda_origen = _r2(nuevo_usd * tasa_bcv)
+                else:
+                    pg.monto_moneda_origen = nuevo_usd
+                if datos.referencia_pago is not None:
+                    pg.referencia = datos.referencia_pago.strip()
     if datos.estado is not None:
         gasto.estado = datos.estado
     if datos.observaciones is not None:
@@ -842,6 +870,20 @@ def _eliminar_gasto_impl(
     for p in pagos_asoc:
         p.anulado = True
         p.nota = f"{p.nota} | [GASTO ELIMINADO #{gasto.id}]".strip(" |")
+
+    from app.modelos_contabilidad import AsientoContable
+
+    asientos_g = (
+        bd.query(AsientoContable)
+        .filter(
+            AsientoContable.origen_tipo == "FACTURA_GASTO",
+            AsientoContable.origen_id == str(gasto.id),
+            AsientoContable.estado != "ANULADO",
+        )
+        .all()
+    )
+    for asnt in asientos_g:
+        asnt.estado = "ANULADO"
 
     bd.query(RetencionFiscal).filter(RetencionFiscal.factura_gasto_id == gasto.id).update(
         {RetencionFiscal.factura_gasto_id: None}, synchronize_session=False
