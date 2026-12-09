@@ -599,7 +599,7 @@ export default function PaginaCierreDiario() {
 
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-bold uppercase text-[#003566] mb-1">
-                  Encargado de Tienda de turno *
+                  Asesora / Encargada de Tienda *
                 </label>
                 <select
                   required
@@ -607,10 +607,10 @@ export default function PaginaCierreDiario() {
                   onChange={(e) => setEncargadoId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-[#003566]/35 text-xs font-bold bg-[#EDF3FA]/40 text-[#000814]"
                 >
-                  <option value="">Selecciona el encargado...</option>
+                  <option value="">Selecciona la encargada...</option>
                   {(cierre?.jornada.encargados_disponibles ?? []).map((e) => (
                     <option key={e.id} value={String(e.id)}>
-                      {e.nombre} ({e.rol})
+                      {e.nombre}
                     </option>
                   ))}
                 </select>

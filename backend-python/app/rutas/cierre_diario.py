@@ -90,6 +90,7 @@ def calcular_snapshot_cierre_diario(
     sucursal_id: int | None = None,
     alcance: str = "TIENDA",
     es_vista_ejecutiva: bool = False,
+    usuario_actual: Usuario | None = None,
 ) -> dict[str, Any]:
     """Calcula en vivo el movimiento operativo y comercial de tienda del día (SIN liquidaciones ni pagos de comisiones)."""
     sucursal_obj = (
@@ -107,32 +108,59 @@ def calcular_snapshot_cierre_diario(
     tasa_usdt = float(tasa.tasa_usdt) if tasa else 0.0
     pct_recargo = float(tasa.recargo_porcentaje) if tasa else 0.0
 
-    encargados = (
-        bd.query(Usuario)
-        .filter(
-            Usuario.activo.is_(True),
-            Usuario.rol.in_(
-                [
-                    RolUsuario.ENCARGADO_TIENDA.value,
-                    RolUsuario.LIDER.value,
-                    RolUsuario.LIDER_VENTAS.value,
-                    RolUsuario.ASESORA.value,
-                    RolUsuario.DIRECCION.value,
-                    RolUsuario.ADMINISTRACION.value,
-                ]
-            ),
-        )
-        .order_by(Usuario.nombre.asc())
-        .all()
+    roles_tienda = [
+        RolUsuario.ENCARGADO_TIENDA.value,
+        RolUsuario.LIDER.value,
+        RolUsuario.LIDER_VENTAS.value,
+        RolUsuario.ASESORA.value,
+    ]
+    q_enc = bd.query(Usuario).filter(
+        Usuario.activo.is_(True),
+        Usuario.rol.in_(roles_tienda),
     )
-    encargado_sug = next(
-        (
-            u
-            for u in encargados
-            if u.rol in (RolUsuario.ENCARGADO_TIENDA.value, RolUsuario.LIDER.value)
-            and (sucursal_id is None or u.sucursal_id == sucursal_id)
-        ),
-        encargados[0] if encargados else None,
+    if sucursal_id is not None:
+        encargados = (
+            q_enc.filter(Usuario.sucursal_id == sucursal_id)
+            .order_by(Usuario.nombre.asc())
+            .all()
+        )
+        if not encargados:
+            encargados = q_enc.order_by(Usuario.nombre.asc()).all()
+    else:
+        encargados = q_enc.order_by(Usuario.nombre.asc()).all()
+
+    if not encargados:
+        encargados = (
+            bd.query(Usuario)
+            .filter(
+                Usuario.activo.is_(True),
+                Usuario.rol.in_(
+                    [RolUsuario.DIRECCION.value, RolUsuario.ADMINISTRACION.value]
+                ),
+            )
+            .order_by(Usuario.nombre.asc())
+            .all()
+        )
+
+    encargado_sug = (
+        next((u for u in encargados if usuario_actual is not None and u.id == usuario_actual.id), None)
+        or next(
+            (
+                u
+                for u in encargados
+                if u.rol in (RolUsuario.ENCARGADO_TIENDA.value, RolUsuario.LIDER.value)
+                and (sucursal_id is None or u.sucursal_id == sucursal_id)
+            ),
+            None,
+        )
+        or next(
+            (
+                u
+                for u in encargados
+                if (sucursal_id is None or u.sucursal_id == sucursal_id)
+            ),
+            encargados[0] if encargados else None,
+        )
     )
 
     cierre_prev = (
@@ -759,6 +787,7 @@ def obtener_cierre_diario_en_vivo(
         sucursal_id=sucursal_efectiva,
         alcance=alcance_efectivo,
         es_vista_ejecutiva=es_ejecutivo,
+        usuario_actual=usuario_actual,
     )
 
 
