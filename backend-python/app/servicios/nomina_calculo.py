@@ -19,7 +19,7 @@ ORIGENES_VENTA_LEADS: frozenset[str] = frozenset({"LEAD", "WHATSAPP", "INSTAGRAM
 def resolver_porcentaje_comision_venta(
     emp: Any | None,
     origen_venta_norm: str,
-    default_pct: Decimal = Decimal("2.00"),
+    default_pct: Decimal = Decimal("1.00"),
 ) -> Decimal:
     """
     Resuelve dinámicamente el % de comisión desde la ficha del empleado:
@@ -208,10 +208,10 @@ def obtener_porcentaje_comision_empleado(asesor: Any, origen_venta: str | None) 
         return pct_leads if es_lead else pct_pasillo
 
     rol = (getattr(asesor, "rol", "") or "").upper()
+    if rol == "ASESORA":
+        return Decimal("1.00")
     if es_lead:
         return Decimal("8.00")
     if rol in ("ENCARGADO_TIENDA", "ENCARGADO", "LIDER", "LIDER_VENTAS", "LIDER_COMERCIAL"):
         return Decimal("5.00")
-    if rol == "ASESORA":
-        return Decimal("1.00")
     return Decimal("0.00")

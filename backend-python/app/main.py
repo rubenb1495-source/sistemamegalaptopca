@@ -640,23 +640,30 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 existentes_lower.add(candidato.lower())
             bd.commit()
 
-        # Nivelación idempotente de comisiones comerciales de 1% -> 2%
+        # Nivelación idempotente de comisiones de asesores MegaLaptop al 1%
         try:
-            from decimal import Decimal as _D2pct
+            from decimal import Decimal as _D1pct
 
-            _roles_com = {"ASESORA", "LIDER", "LIDER_VENTAS", "ENCARGADO_TIENDA", "ENCARGADO"}
-            _actualizados_2pct = 0
+            _actualizados_1pct = 0
             for _u in bd.query(Usuario).all():
-                if (_u.rol or "").upper() not in _roles_com:
+                if (_u.rol or "").upper() != "ASESORA":
                     continue
-                if getattr(_u, "comision_pasillo_pct", None) is not None and _D2pct(str(_u.comision_pasillo_pct)) == _D2pct("1"):
-                    _u.comision_pasillo_pct = _D2pct("2.00")
-                    _actualizados_2pct += 1
-            if _actualizados_2pct:
+                _pas = _D1pct(str(getattr(_u, "comision_pasillo_pct", 0) or 0))
+                _lea = _D1pct(str(getattr(_u, "comision_leads_pct", 0) or 0))
+                _cambio = False
+                if _pas in (_D1pct("0"), _D1pct("2"), _D1pct("2.00")):
+                    _u.comision_pasillo_pct = _D1pct("1.00")
+                    _cambio = True
+                if _lea in (_D1pct("0"), _D1pct("8"), _D1pct("8.00")):
+                    _u.comision_leads_pct = _D1pct("1.00")
+                    _cambio = True
+                if _cambio:
+                    _actualizados_1pct += 1
+            if _actualizados_1pct:
                 bd.commit()
-                print(f"[SYNC-COMISIONES-2PCT] Actualizados {_actualizados_2pct} colaboradores de 1% a 2%", flush=True)
-        except Exception as _exc_2pct:
-            print(f"[SYNC-COMISIONES-2PCT] ERROR {_exc_2pct}", flush=True)
+                print(f"[SYNC-COMISIONES-1PCT] Nivelados {_actualizados_1pct} asesores al 1%", flush=True)
+        except Exception as _exc_1pct:
+            print(f"[SYNC-COMISIONES-1PCT] ERROR {_exc_1pct}", flush=True)
             bd.rollback()
 
         # Saneamiento idempotente: corregir saldo negativo en "Efectivo Tienda"
