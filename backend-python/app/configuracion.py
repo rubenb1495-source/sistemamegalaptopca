@@ -73,7 +73,11 @@ class Configuracion(BaseSettings):
     @property
     def url_frontend_efectiva(self) -> str:
         raw = (self.APP_WEB_URL or os.getenv("APP_WEB_URL", "")).strip().rstrip("/")
-        if raw:
+        if self.es_vercel_serverless:
+            if not raw or "localhost" in raw or "127.0.0.1" in raw or "megalaptop-admin-web" in raw:
+                return "https://megalaptop-web.vercel.app"
+            return raw
+        if raw and "megalaptop-admin-web" not in raw:
             return raw
         return "http://localhost:3000"
 

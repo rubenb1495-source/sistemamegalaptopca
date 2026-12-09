@@ -132,10 +132,16 @@ export default function PaginaPersonalYUsuarios() {
     clave_temporal: string;
     url_app: string;
   }) => {
+    const urlSegura =
+      c.url_app && !c.url_app.includes("megalaptop-admin-web")
+        ? c.url_app
+        : typeof window !== "undefined"
+        ? window.location.origin
+        : "https://megalaptop-web.vercel.app";
     return [
       `Hola ${c.nombre}, aquí tienes tu acceso a *MegaLaptop Admin*:`,
       ``,
-      `🔗 *Enlace:* ${c.url_app}`,
+      `🔗 *Enlace:* ${urlSegura}`,
       `📧 *Correo:* ${c.correo}`,
       `🔑 *Clave temporal:* ${c.clave_temporal}`,
       `🛡️ *Rol asignado:* ${ETIQUETA_CORTA_ROL[c.rol] || c.rol}`,

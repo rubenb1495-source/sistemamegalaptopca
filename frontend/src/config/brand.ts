@@ -22,7 +22,7 @@ export const MARCA_MEGALAPTOP = {
     telefono_administracion: "0424-2576444",
     telefono_almacen_taller: "0424-6251263",
   },
-  urlApp: "https://megalaptop-admin-web.vercel.app",
+  urlApp: "https://megalaptop-web.vercel.app",
   sucursales: [
     "MegaLaptop Free Market",
     "MegaLaptop Gran Bazar",

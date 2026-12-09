@@ -29,7 +29,7 @@ MARCA_MEGALAPTOP: dict[str, Any] = {
     "telefono_administracion": "0424-2576444",
     "telefono_almacen_taller": "0424-6251263",
     "telefono_principal": "0424-2576444",
-    "url_app": os.getenv("APP_WEB_URL", "https://megalaptop-admin-web.vercel.app"),
+    "url_app": os.getenv("APP_WEB_URL", "https://megalaptop-web.vercel.app"),
     "sucursales": [
         "MegaLaptop Free Market",
         "MegaLaptop Gran Bazar",

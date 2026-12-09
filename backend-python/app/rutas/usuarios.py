@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
+from app.configuracion import configuracion
 from app.esquemas import (
     SucursalSalida,
     UsuarioActualizarEntrada,
@@ -503,7 +504,7 @@ def restablecer_clave_usuario(
         "clave_temporal": clave_temporal,
         "debe_cambiar_clave": True,
         "debe_cambiar_password": True,
-        "url_app": "https://megalaptop-admin-web.vercel.app",
+        "url_app": configuracion.url_frontend_efectiva,
     }
 
 
