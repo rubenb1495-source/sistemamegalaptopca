@@ -107,6 +107,15 @@ class RecepcionCompraEntrada(BaseModel):
     componentes: list[ComponenteRecepcionEntrada] = Field(default_factory=list)
 
 
+class RecepcionParcialCompraEntrada(BaseModel):
+    sucursal_destino_id: int
+    cerrar_compra: bool = False
+    envio_adicional_usd: Decimal = Field(default=Decimal("0.00"), ge=0)
+    nota_recepcion: str = Field(default="", max_length=500)
+    equipos: list[EquipoRecepcionEntrada] = Field(default_factory=list)
+    seriales_descartar: list[str] = Field(default_factory=list)
+
+
 @enrutador.get("/compras/pendientes-recepcion")
 def listar_compras_pendientes_recepcion(
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_LOGISTICA)),
@@ -128,20 +137,42 @@ def listar_compras_pendientes_recepcion(
     ver_costos = puede_ver_costos(usuario_actual.rol)
     salida: list[dict[str, Any]] = []
     for c in compras:
+        eqs = list(c.equipos or [])
+        en_transito = [e for e in eqs if e.estado == EstadoEquipo.EN_TRANSITO.value]
+        recibidos = [e for e in eqs if e.estado != EstadoEquipo.EN_TRANSITO.value]
+        esperados = int(getattr(c, "cantidad_equipos_esperados", 0) or 0)
+        pendientes = max(len(en_transito), max(esperados - len(recibidos), 0))
         fila: dict[str, Any] = {
             "id": c.id,
             "numero_compra": c.numero_compra,
             "origen": c.origen,
-            "proveedor": c.proveedor.nombre if c.proveedor else "Sin proveedor",
+            "proveedor": c.proveedor.nombre if c.proveedor else (c.proveedor_nombre or "Sin proveedor"),
             "fecha": c.fecha.isoformat(),
-            "factura_orden": c.factura_orden,
+            "factura_orden": c.factura_orden or "",
             "estado": c.estado,
-            "equipos_recibidos": len(c.equipos or []),
+            "cantidad_equipos_esperados": esperados,
+            "equipos_recibidos": len(recibidos),
+            "equipos_pendientes": pendientes,
+            "equipos_en_transito": [
+                {
+                    "id": e.id,
+                    "serial": e.serial,
+                    "modelo": e.modelo or "",
+                    "configuracion": e.configuracion or "",
+                    "categoria": e.categoria or "Laptop",
+                    "precio_promo_usd": _r2(e.precio_promo_usd or 0),
+                    **({"costo_compra_usd": _r2(e.costo_compra_usd or 0)} if ver_costos else {}),
+                }
+                for e in en_transito
+            ],
             "nota": c.nota or "",
         }
         if ver_costos:
             fila["monto_mercancia_usd"] = _r2(c.monto_mercancia_usd or 0)
             fila["envio_usd"] = _r2(c.envio_usd or 0)
+            fila["envio_miami_usd"] = _r2(getattr(c, "envio_miami_usd", 0) or 0)
+            fila["envio_venezuela_usd"] = _r2(getattr(c, "envio_venezuela_usd", 0) or 0)
+            fila["taxes_usd"] = _r2(getattr(c, "taxes_usd", 0) or 0)
             fila["otros_gastos_usd"] = _r2(c.otros_gastos_usd or 0)
         salida.append(fila)
     return salida
@@ -529,4 +560,241 @@ def confirmar_recepcion_masiva_compra(
         "equipos_recibidos": len(equipos_creados),
         "componentes_recibidos": comp_recibidos,
         "seriales": [e.serial for e in equipos_creados],
+    }
+
+
+@enrutador.post("/compras/{compra_id}/recibir", status_code=status.HTTP_201_CREATED)
+def recibir_compra_uno_a_uno(
+    compra_id: int,
+    datos: RecepcionParcialCompraEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_LOGISTICA)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Recepción parcial o total de compra por escáner (1 a 1):
+    - Confirma equipos precargados EN_TRANSITO o crea seriales nuevos/distintos.
+    - Permite descartar seriales EN_TRANSITO no recibidos de esta compra.
+    - Suma envíos progresivos (envio_adicional_usd) y prorratea flete entre todos los equipos recibidos.
+    - Mantiene la compra en RECIBIDA_PARCIAL mientras queden equipos EN_TRANSITO.
+    """
+    if not datos.equipos and not datos.seriales_descartar:
+        raise HTTPException(
+            status_code=400,
+            detail="Escanea o agrega al menos un equipo para recibir (o indica seriales EN_TRANSITO a descartar).",
+        )
+
+    compra = (
+        bd.query(Compra)
+        .options(joinedload(Compra.equipos))
+        .filter(Compra.id == compra_id)
+        .first()
+    )
+    if compra is None:
+        raise HTTPException(status_code=404, detail="Compra no encontrada.")
+    sucursal = bd.query(Sucursal).filter(Sucursal.id == datos.sucursal_destino_id).first()
+    if sucursal is None:
+        raise HTTPException(status_code=404, detail="Sucursal destino no encontrada.")
+
+    hoy = obtener_fecha_hoy()
+    if datos.envio_adicional_usd > Decimal("0.00"):
+        compra.envio_usd = _d2(Decimal(compra.envio_usd or 0) + _d2(datos.envio_adicional_usd))
+
+    mapa_en_transito: dict[str, Equipo] = {
+        e.serial.strip().upper(): e
+        for e in (compra.equipos or [])
+        if e.estado == EstadoEquipo.EN_TRANSITO.value
+    }
+
+    descartados: list[str] = []
+    for raw_sn in datos.seriales_descartar:
+        sn_d = normalizar_serial(raw_sn)
+        eq_d = mapa_en_transito.pop(sn_d, None)
+        if eq_d is not None:
+            bd.delete(eq_d)
+            descartados.append(sn_d)
+
+    vistos: set[str] = set()
+    seriales_procesados: list[str] = []
+    equipos_lote: list[Equipo] = []
+
+    for eq_in in datos.equipos:
+        sn = normalizar_serial(eq_in.serial)
+        if sn in vistos:
+            raise HTTPException(status_code=409, detail=f"Serial duplicado en esta recepción: '{sn}'.")
+        vistos.add(sn)
+
+        specs = " / ".join([p for p in [eq_in.ram.strip(), eq_in.almacenamiento.strip()] if p])
+        est = (eq_in.estado_inicial or EstadoEquipo.POR_PREPARAR.value).strip().upper()
+        if est == "DISPONIBLE":
+            est = EstadoEquipo.LISTO.value
+        if est not in ESTADOS_INICIALES_VALIDOS:
+            est = EstadoEquipo.POR_PREPARAR.value
+
+        eq_existente = mapa_en_transito.pop(sn, None)
+        if eq_existente is not None:
+            eq_existente.ubicacion_id = sucursal.id
+            eq_existente.estado = est
+            eq_existente.fecha_recepcion = hoy
+            eq_existente.recibido_por_id = usuario_actual.id
+            if eq_in.modelo.strip():
+                eq_existente.modelo = eq_in.modelo.strip()
+            if specs:
+                eq_existente.configuracion = specs
+            if eq_in.categoria.strip():
+                eq_existente.categoria = eq_in.categoria.strip()
+            if eq_in.costo_compra_usd is not None:
+                eq_existente.costo_compra_usd = _d2(eq_in.costo_compra_usd)
+            if eq_in.precio_promo_usd is not None and eq_in.precio_promo_usd > 0:
+                eq_existente.precio_promo_usd = _d2(eq_in.precio_promo_usd)
+            if eq_in.observaciones_llegada.strip():
+                eq_existente.nota = eq_in.observaciones_llegada.strip()
+            eq_obj = eq_existente
+        else:
+            dup_global = (
+                bd.query(Equipo)
+                .filter(func.upper(Equipo.serial) == sn)
+                .first()
+            )
+            if dup_global is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"El serial '{sn}' ya existe en inventario (estado: {dup_global.estado}).",
+                )
+            total_esperado = max(int(getattr(compra, "cantidad_equipos_esperados", 0) or 0), len(compra.equipos or []) + 1)
+            costo_default = _d2(Decimal(compra.monto_mercancia_usd or 0) / Decimal(total_esperado))
+            costo_c = _d2(eq_in.costo_compra_usd) if eq_in.costo_compra_usd is not None else costo_default
+            eq_obj = Equipo(
+                serial=sn,
+                articulo_id=eq_in.articulo_id,
+                compra_id=compra.id,
+                modelo=eq_in.modelo.strip() or sn,
+                configuracion=specs,
+                categoria=eq_in.categoria.strip() or "Laptop",
+                ubicacion_id=sucursal.id,
+                estado=est,
+                fecha_recepcion=hoy,
+                recibido_por_id=usuario_actual.id,
+                costo_compra_usd=costo_c,
+                costo_flete_usd=Decimal("0.00"),
+                costo_taller_usd=Decimal("0.00"),
+                precio_promo_usd=_d2(eq_in.precio_promo_usd or 0),
+                nota=eq_in.observaciones_llegada.strip(),
+            )
+            bd.add(eq_obj)
+            bd.flush()
+
+        equipos_lote.append(eq_obj)
+        seriales_procesados.append(sn)
+
+    bd.flush()
+
+    # Recalcular flete prorrateado entre todos los equipos recibidos de la compra
+    todos_eq_compra = bd.query(Equipo).filter(Equipo.compra_id == compra.id).all()
+    recibidos_compra = [e for e in todos_eq_compra if e.estado != EstadoEquipo.EN_TRANSITO.value]
+    restantes_en_transito = [e for e in todos_eq_compra if e.estado == EstadoEquipo.EN_TRANSITO.value]
+
+    gastos_log_total = _d2(
+        Decimal(compra.envio_usd or 0)
+        + Decimal(getattr(compra, "envio_miami_usd", 0) or 0)
+        + Decimal(getattr(compra, "envio_venezuela_usd", 0) or 0)
+        + Decimal(getattr(compra, "taxes_usd", 0) or 0)
+        + Decimal(compra.otros_gastos_usd or 0)
+    )
+    divisor_flete = max(len(recibidos_compra), 1)
+    flete_unitario = _d2(gastos_log_total / Decimal(divisor_flete)) if gastos_log_total > Decimal("0.00") else Decimal("0.00")
+
+    for e in recibidos_compra:
+        e.costo_flete_usd = flete_unitario
+        primer_costo = _d2(Decimal(e.costo_compra_usd or 0) + flete_unitario)
+        e.primer_costo_usd = primer_costo
+        costo_final = _d2(
+            primer_costo
+            + Decimal(e.costo_taller_usd or 0)
+            + Decimal(getattr(e, "costo_componentes_usd", 0) or 0)
+            + Decimal(getattr(e, "comision_preparacion_usd", 0) or 0)
+        )
+        e.costo_final_usd = costo_final
+
+    valor_lote = Decimal("0.00")
+    for eq_obj in equipos_lote:
+        costo_ing = _d2(Decimal(eq_obj.costo_compra_usd or 0) + Decimal(eq_obj.costo_flete_usd or 0))
+        valor_lote += costo_ing
+        bd.add(
+            MovimientoInventario(
+                tipo=TipoMovimientoInventario.COMPRA.value,
+                equipo_id=eq_obj.id,
+                articulo_id=eq_obj.articulo_id,
+                cantidad=1,
+                costo_unitario_usd=costo_ing,
+                sucursal_id=sucursal.id,
+                documento_ref=compra.numero_compra,
+                usuario_id=usuario_actual.id,
+                motivo=(
+                    f"Recepción compra {compra.numero_compra}"
+                    + (f" · {datos.nota_recepcion.strip()}" if datos.nota_recepcion.strip() else "")
+                ),
+            )
+        )
+
+    compra.costo_total_aterrizado_usd = _d2(Decimal(compra.monto_mercancia_usd or 0) + gastos_log_total)
+
+    if len(restantes_en_transito) > 0:
+        compra.estado = EstadoCompra.RECIBIDA_PARCIAL.value
+    elif datos.cerrar_compra:
+        compra.estado = EstadoCompra.RECIBIDA.value
+    else:
+        esperados = int(getattr(compra, "cantidad_equipos_esperados", 0) or 0)
+        if esperados > 0 and len(recibidos_compra) < esperados:
+            compra.estado = EstadoCompra.RECIBIDA_PARCIAL.value
+        else:
+            compra.estado = EstadoCompra.RECIBIDA.value
+
+    if valor_lote > Decimal("0.00"):
+        crear_asiento_contable(
+            bd=bd,
+            usuario=usuario_actual,
+            fecha_op=hoy,
+            descripcion=f"Recepción escáner compra {compra.numero_compra} ({len(equipos_lote)} uds.)",
+            origen_tipo="RECEPCION_COMPRA",
+            origen_id=compra.id,
+            lineas=[
+                {
+                    "cuenta_codigo": "1.1.04",
+                    "debe_usd": valor_lote,
+                    "haber_usd": Decimal("0"),
+                    "nota": f"Ingreso equipos {compra.numero_compra}",
+                },
+                {
+                    "cuenta_codigo": "1.1.04",
+                    "debe_usd": Decimal("0"),
+                    "haber_usd": valor_lote,
+                    "nota": f"Reclasificación tránsito {compra.numero_compra}",
+                },
+            ],
+        )
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "LOGISTICA",
+        "RECEPCION_PARCIAL_COMPRA",
+        compra.numero_compra,
+        datos_nuevos={
+            "equipos_recibidos_lote": len(equipos_lote),
+            "descartados_en_transito": descartados,
+            "envio_adicional_usd": _r2(datos.envio_adicional_usd),
+            "flete_unitario_usd": _r2(flete_unitario),
+            "restantes_en_transito": len(restantes_en_transito),
+            "estado_compra": compra.estado,
+        },
+    )
+    bd.commit()
+    return {
+        "compra_id": compra.id,
+        "numero_compra": compra.numero_compra,
+        "estado_compra": compra.estado,
+        "equipos_recibidos": len(equipos_lote),
+        "equipos_descartados": len(descartados),
+        "restantes_en_transito": len(restantes_en_transito),
+        "flete_prorrateado_usd": _r2(flete_unitario),
+        "seriales": seriales_procesados,
     }

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { ErrorApi, fechaHoyCaracas, formatearUsd, solicitarApi } from "@/servicios/api";
 import PanelLotesTransito from "@/components/PanelLotesTransito";
+import PanelRecepcionCompras from "@/components/PanelRecepcionCompras";
 import type {
   GuiaResumen,
   ResultadoRecepcionGuia,
@@ -18,7 +19,7 @@ import type {
 
 import { usarAutoRefresco } from "@/lib/autoSync";
 export default function PaginaRecepcion() {
-  const [modoRecepcion, setModoRecepcion] = useState<"lotes" | "guias">("lotes");
+  const [modoRecepcion, setModoRecepcion] = useState<"compras" | "lotes" | "guias">("compras");
   const [guias, setGuias] = useState<GuiaResumen[]>([]);
   const [verificadores, setVerificadores] = useState<Verificador[]>([]);
   const [cargando, setCargando] = useState(true);
@@ -140,13 +141,24 @@ export default function PaginaRecepcion() {
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 self-start">
+        <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100 p-1 self-start gap-1">
+          <button
+            type="button"
+            onClick={() => setModoRecepcion("compras")}
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              modoRecepcion === "compras"
+                ? "bg-[#1F3673] text-white shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Recepción de Compras (Escáner / Parcial)
+          </button>
           <button
             type="button"
             onClick={() => setModoRecepcion("lotes")}
             className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               modoRecepcion === "lotes"
-                ? "bg-[#001D3D] text-white shadow-sm"
+                ? "bg-[#1F3673] text-white shadow-sm"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
@@ -157,7 +169,7 @@ export default function PaginaRecepcion() {
             onClick={() => setModoRecepcion("guias")}
             className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               modoRecepcion === "guias"
-                ? "bg-[#001D3D] text-white shadow-sm"
+                ? "bg-[#1F3673] text-white shadow-sm"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
@@ -166,7 +178,9 @@ export default function PaginaRecepcion() {
         </div>
       </div>
 
-      {modoRecepcion === "lotes" ? (
+      {modoRecepcion === "compras" ? (
+        <PanelRecepcionCompras />
+      ) : modoRecepcion === "lotes" ? (
         <PanelLotesTransito />
       ) : (
         <div className="space-y-6">

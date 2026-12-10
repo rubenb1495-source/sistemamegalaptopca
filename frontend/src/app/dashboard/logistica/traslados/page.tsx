@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   Plus,
   Printer,
+  QrCode,
   Search,
   Truck,
   X,
@@ -27,6 +28,7 @@ import {
 } from "@/lib/whatsapp";
 import {
   ErrorApi,
+  abrirPdfEnPestanaApi,
   descargarPdfApi,
   solicitarApi,
 } from "@/servicios/api";
@@ -322,6 +324,24 @@ export default function PaginaTraslados() {
     }
   };
 
+  const abrirEtiquetasTraslado = async (
+    t: { id: number; numero_traslado: string },
+    formato: "termica" | "carta" = "termica"
+  ) => {
+    setError(null);
+    try {
+      await abrirPdfEnPestanaApi(
+        `/api/logistica/traslados/${t.id}/etiquetas-pdf?formato=${formato}`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudieron generar las etiquetas del traslado."
+      );
+    }
+  };
+
   const miSucursalId = usuario?.sucursal?.id ?? null;
   const trasladosBase = useMemo(
     () =>
@@ -584,6 +604,17 @@ export default function PaginaTraslados() {
                         <Printer className="w-3.5 h-3.5" />
                         Nota de Despacho PDF
                       </button>
+                      {t.detalles.some((d) => Boolean(d.serial)) && (
+                        <button
+                          type="button"
+                          onClick={() => void abrirEtiquetasTraslado(t, "termica")}
+                          title="Imprimir etiquetas térmicas 50×30mm de los equipos de este traslado"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#1F3673]/30 bg-white hover:bg-[#EEF4FB] text-[#1F3673] text-xs font-bold cursor-pointer"
+                        >
+                          <QrCode className="w-3.5 h-3.5" />
+                          Etiquetas 50×30
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void copiarTrasladoWa(t)}

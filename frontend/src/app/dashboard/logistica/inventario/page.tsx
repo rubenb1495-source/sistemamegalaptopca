@@ -10,6 +10,8 @@ import {
   FileSpreadsheet,
   Pencil,
   Plus,
+  Printer,
+  QrCode,
   Search,
   ShieldCheck,
   Truck,
@@ -18,8 +20,11 @@ import {
 import { usarSesion } from "@/contexto/SesionContexto";
 import { puedeEditarModulo, usePermisos } from "@/lib/permisos";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
+import PanelReporteDiarioEquipos from "@/components/PanelReporteDiarioEquipos";
+import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 import {
   ErrorApi,
+  abrirPdfEnPestanaApi,
   descargarExcelApi,
   formatearUsd,
   solicitarApi,
@@ -82,7 +87,7 @@ export default function PaginaInventario() {
   );
 
   const [pestana, setPestana] = useState<
-    "equipos" | "kardex" | "trazabilidad" | "ajustes"
+    "equipos" | "kardex" | "trazabilidad" | "reporte_diario" | "ajustes"
   >("equipos");
   const [seleccionadosEstado, setSeleccionadosEstado] = useState<number[]>([]);
   const [estadoLote, setEstadoLote] = useState("DISPONIBLE");
@@ -173,6 +178,62 @@ export default function PaginaInventario() {
   }, [cargarTodo]);
 
   usarAutoRefresco(cargarTodo);
+
+  // Escáner QR Móvil -> Windows: al escanear un serial lo busca automáticamente
+  useEffect(() => {
+    return suscribirEscaneoMovil((serial) => {
+      if (pestana === "trazabilidad") {
+        setSerialBuscar(serial);
+        void buscarTrazabilidad(serial);
+      } else {
+        setPestana("equipos");
+        setBusqueda(serial);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pestana]);
+
+  const imprimirEtiquetaEquipo = async (serial: string, formato: "termica" | "carta" = "termica") => {
+    setError(null);
+    try {
+      await abrirPdfEnPestanaApi(
+        `/api/inventario/equipos/${encodeURIComponent(serial)}/etiqueta-pdf?formato=${formato}`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo generar la etiqueta PDF del equipo."
+      );
+    }
+  };
+
+  const imprimirEtiquetasLote = async (
+    formato: "termica" | "carta" = "termica",
+    idsEspecificos?: number[]
+  ) => {
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      params.set("formato", formato);
+      if (idsEspecificos && idsEspecificos.length > 0) {
+        params.set("ids", idsEspecificos.join(","));
+      } else {
+        if (filtroSucursal) params.set("sucursal_id", filtroSucursal);
+        if (filtroEstado) params.set("estado", filtroEstado);
+        if (busqueda.trim()) params.set("modelo", busqueda.trim());
+      }
+      await abrirPdfEnPestanaApi(
+        `/api/inventario/equipos/etiquetas-lote-pdf?${params.toString()}`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudieron generar las etiquetas en serie."
+      );
+    }
+  };
 
   const buscarTrazabilidad = async (serialParam?: string) => {
     const objetivo = (serialParam ?? serialBuscar).trim();
@@ -400,6 +461,7 @@ export default function PaginaInventario() {
             label: `Componentes y Accesorios (${totalUnidadesComponentes} uds.)`,
           },
           { id: "trazabilidad", label: "Trazabilidad" },
+          { id: "reporte_diario", label: "Reporte Diario" },
           {
             id: "ajustes",
             label: `Ajustes (${ajustes.filter((a) => a.estado === "PENDIENTE").length} pendientes)`,
@@ -410,12 +472,17 @@ export default function PaginaInventario() {
             type="button"
             onClick={() =>
               setPestana(
-                tab.id as "equipos" | "kardex" | "trazabilidad" | "ajustes"
+                tab.id as
+                  | "equipos"
+                  | "kardex"
+                  | "trazabilidad"
+                  | "reporte_diario"
+                  | "ajustes"
               )
             }
             className={`px-4 py-2 rounded-xl text-sm font-bold cursor-pointer ${
               pestana === tab.id
-                ? "bg-[#003566] text-white"
+                ? "bg-[#1F3673] text-white"
                 : "bg-white border border-slate-200 text-slate-700"
             }`}
           >
@@ -435,6 +502,11 @@ export default function PaginaInventario() {
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{exito}</span>
         </div>
+      )}
+
+      {/* Pestaña: Reporte Diario de Equipos Recibidos y Preparados */}
+      {pestana === "reporte_diario" && (
+        <PanelReporteDiarioEquipos sucursales={sucursales} />
       )}
 
       {/* Pestaña 1: Equipos por serial */}
@@ -478,11 +550,27 @@ export default function PaginaInventario() {
           </div>
 
           {puedeCambiarEstado && seleccionadosEstado.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#003566]/30 bg-[#EDF3FA] px-4 py-3 text-xs">
-              <span className="font-bold text-[#001D3D]">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1F3673]/30 bg-[#EDF3FA] px-4 py-3 text-xs">
+              <span className="font-bold text-[#1F3673]">
                 {seleccionadosEstado.length} equipo(s) seleccionado(s)
               </span>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void imprimirEtiquetasLote("termica", seleccionadosEstado)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F3673] px-3 py-1.5 font-bold text-white hover:bg-[#152652] cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  Etiquetas 50×30mm ({seleccionadosEstado.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void imprimirEtiquetasLote("carta", seleccionadosEstado)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#1F3673]/40 bg-white px-3 py-1.5 font-bold text-[#1F3673] hover:bg-slate-50 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Etiquetas Carta
+                </button>
                 <select
                   value={estadoLote}
                   onChange={(e) => setEstadoLote(e.target.value)}
@@ -503,6 +591,27 @@ export default function PaginaInventario() {
                   {cambiandoEstado ? "Aplicando..." : "Aplicar Cambio Masivo"}
                 </button>
               </div>
+            </div>
+          )}
+
+          {equipos.length > 0 && seleccionadosEstado.length === 0 && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => void imprimirEtiquetasLote("termica")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#1F3673]/30 bg-white px-3.5 py-2 text-xs font-bold text-[#1F3673] hover:bg-[#EEF4FB] cursor-pointer"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                Imprimir Etiquetas 50×30mm (filtrados)
+              </button>
+              <button
+                type="button"
+                onClick={() => void imprimirEtiquetasLote("carta")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Hoja Carta (filtrados)
+              </button>
             </div>
           )}
 
@@ -622,6 +731,15 @@ export default function PaginaInventario() {
                           </>
                         )}
                         <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => void imprimirEtiquetaEquipo(eq.serial, "termica")}
+                            title="Imprimir etiqueta térmica 50×30mm (QR + Code128)"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-[#1F3673] hover:text-white hover:border-[#1F3673] text-xs font-bold cursor-pointer"
+                          >
+                            <QrCode className="w-3 h-3" />
+                            50×30
+                          </button>
                           {puedeCambiarEstado && (
                             <button
                               type="button"
