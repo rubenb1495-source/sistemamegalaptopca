@@ -92,7 +92,7 @@ export default function GestionLaboralPage() {
       const [usrs, sucs, insts, dds, coms] = await Promise.all([
         solicitarApi<Usuario[]>("/api/usuarios").catch(() => []),
         solicitarApi<Sucursal[]>("/api/sucursales").catch(() => []),
-        solicitarApi<InstrumentoSimple[]>("/api/instrumentos?solo_liquidos=true").catch(() => []),
+        solicitarApi<InstrumentoSimple[]>("/api/finanzas/instrumentos?solo_liquidos=true").catch(() => []),
         solicitarApi<DeudaResumen[]>("/api/admin/nominas/deudas-empleados").catch(() => []),
         solicitarApi<ComisionesResp>(`/api/ventas/lider/comisiones?${qs.toString()}`).catch(
           () => ({} as ComisionesResp)
