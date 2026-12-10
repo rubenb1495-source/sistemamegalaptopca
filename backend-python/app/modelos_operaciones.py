@@ -131,3 +131,21 @@ class DemandaSinStock(Base):
 
     usuario = relationship("Usuario")
     sucursal_rel = relationship("Sucursal")
+
+
+class EscanerSesion(Base):
+    """Sesión puente en tiempo real para escanear códigos QR desde un móvil y cargarlos en Windows."""
+
+    __tablename__ = "escaner_sesiones"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    codigo: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), index=True, nullable=False)
+    sucursal_id: Mapped[int | None] = mapped_column(ForeignKey("sucursales.id"), nullable=True)
+    ultimo_serial: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    ultimo_evento_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    actualizado_en: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    usuario = relationship("Usuario")
+    sucursal = relationship("Sucursal")

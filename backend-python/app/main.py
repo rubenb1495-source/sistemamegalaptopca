@@ -17,7 +17,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, finanzas, flujo_importacion, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, escaner_etiquetas, finanzas, flujo_importacion, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -617,6 +617,32 @@ def asegurar_columnas_compatibles() -> None:
                     conexion.execute(
                         text(f"ALTER TABLE ordenes_recepcion_tecnica ADD COLUMN {nombre_col} {ddl_col}")
                     )
+    if inspector.has_table("equipos"):
+        columnas_eq_et = {col["name"] for col in inspector.get_columns("equipos")}
+        for col_et, ddl_et in (
+            ("version_etiqueta", "INTEGER NOT NULL DEFAULT 1"),
+            ("etiqueta_impresa_en", "TIMESTAMP NULL"),
+        ):
+            if col_et not in columnas_eq_et:
+                with motor.begin() as conexion:
+                    conexion.execute(text(f"ALTER TABLE equipos ADD COLUMN {col_et} {ddl_et}"))
+    with motor.begin() as conexion:
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS escaner_sesiones (
+                    id {tipo_pk},
+                    codigo VARCHAR(32) NOT NULL UNIQUE,
+                    usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
+                    sucursal_id INTEGER NULL REFERENCES sucursales(id),
+                    ultimo_serial VARCHAR(120) NOT NULL DEFAULT '',
+                    ultimo_evento_id INTEGER NOT NULL DEFAULT 0,
+                    actualizado_en TIMESTAMP NULL,
+                    creado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+        )
 
 
 @asynccontextmanager
@@ -936,3 +962,4 @@ app.include_router(recepcion_compras.enrutador)
 app.include_router(activos_fijos.enrutador)
 app.include_router(auditoria_inventario.enrutador)
 app.include_router(operaciones_rapidas.enrutador)
+app.include_router(escaner_etiquetas.enrutador)

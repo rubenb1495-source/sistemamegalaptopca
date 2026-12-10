@@ -33,6 +33,15 @@ export class ErrorApi extends Error {
   }
 }
 
+export function extraerMensajeError(
+  err: unknown,
+  fallback = "Ocurrió un error inesperado."
+): string {
+  if (err instanceof ErrorApi) return err.message;
+  if (err instanceof Error) return err.message;
+  return fallback;
+}
+
 export function obtenerToken(): string | null {
   if (typeof window === "undefined") return null;
   try {

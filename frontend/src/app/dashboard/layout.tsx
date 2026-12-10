@@ -47,6 +47,7 @@ import CampanaAlertas from "@/components/CampanaAlertas";
 import LogoMarca from "@/components/LogoMarca";
 import { MARCA_MEGALAPTOP } from "@/config/brand";
 import ModalAperturaDiaria from "@/components/ModalAperturaDiaria";
+import EscanerGlobalTopbar from "@/components/EscanerGlobalTopbar";
 import ModalCambiarClave from "@/components/ModalCambiarClave";
 import PantallaCambioClaveObligatorio from "@/components/PantallaCambioClaveObligatorio";
 import { usarSesion } from "@/contexto/SesionContexto";
@@ -790,8 +791,9 @@ export default function DisenoDashboard({
               </button>
             </div>
 
-            {/* Derecha: Acción Rápida + En vivo + Instalar PWA + Sucursal + Perfil + Campanita de Alertas */}
+            {/* Derecha: Escáner QR + Acción Rápida + En vivo + Instalar PWA + Sucursal + Perfil + Campanita de Alertas */}
             <div className="flex items-center gap-2 text-xs ml-auto">
+              <EscanerGlobalTopbar />
               <div className="relative">
                 <button
                   type="button"
