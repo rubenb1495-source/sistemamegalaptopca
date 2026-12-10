@@ -686,15 +686,30 @@ async def confirmar_carga_masiva_preparacion(
                     )
                 )
 
-            if costo_comps_fila > 0:
-                eq.costo_taller_usd = _q2(Decimal(eq.costo_taller_usd or 0) + costo_comps_fila)
+            # Sumar comisión de preparación ($1.00 si aún no tenía) + componentes al costo final del equipo
+            comision_nueva = (
+                Decimal("1.00")
+                if Decimal(eq.comision_preparacion_usd or 0) <= Decimal("0.00")
+                else Decimal("0.00")
+            )
+            if comision_nueva > Decimal("0.00"):
+                eq.comision_preparacion_usd = _q2(
+                    Decimal(eq.comision_preparacion_usd or 0) + comision_nueva
+                )
+            if costo_comps_fila > Decimal("0"):
                 eq.costo_componentes_usd = _q2(Decimal(eq.costo_componentes_usd or 0) + costo_comps_fila)
-                base_primer = Decimal(eq.primer_costo_usd or 0) or (
-                    Decimal(eq.costo_compra_usd or 0) + Decimal(eq.costo_flete_usd or 0)
-                )
-                eq.costo_final_usd = _q2(
-                    base_primer + Decimal(eq.costo_componentes_usd or 0) + Decimal(eq.comision_preparacion_usd or 0)
-                )
+            incremento_taller = _q2(costo_comps_fila + comision_nueva)
+            if incremento_taller > Decimal("0"):
+                eq.costo_taller_usd = _q2(Decimal(eq.costo_taller_usd or 0) + incremento_taller)
+            base_primer = Decimal(eq.primer_costo_usd or 0) or (
+                Decimal(eq.costo_compra_usd or 0) + Decimal(eq.costo_flete_usd or 0)
+            )
+            if Decimal(eq.primer_costo_usd or 0) <= Decimal("0") and base_primer > Decimal("0"):
+                eq.primer_costo_usd = _q2(base_primer)
+            eq.costo_final_usd = _q2(
+                base_primer + Decimal(eq.costo_componentes_usd or 0) + Decimal(eq.comision_preparacion_usd or 0)
+            )
+            if costo_comps_fila > Decimal("0"):
                 cuenta_destino = "1.1.03" if f["estado_destino"] == EstadoEquipo.LISTO.value else "1.1.04"
                 crear_asiento_contable(
                     bd=bd,
@@ -763,6 +778,45 @@ async def confirmar_carga_masiva_preparacion(
                     estado_nuevo=eq.estado,
                     usuario_id=usuario_actual.id,
                     nota_tecnica=nota_hist,
+                )
+            )
+
+            # Registrar Preparacion y MovimientoInventario del equipo para trazabilidad completa
+            from app.modelos_taller import Preparacion, ResultadoPreparacion, TipoPreparacion
+
+            tec_nom = (f.get("tecnico") or "").strip()
+            tec_obj = (
+                bd.query(Usuario).filter(Usuario.nombre.ilike(f"%{tec_nom}%")).first()
+                if tec_nom
+                else None
+            )
+            tec_id_final = tec_obj.id if tec_obj else usuario_actual.id
+            res_prep = (
+                ResultadoPreparacion.HOSPITAL.value
+                if f["estado_destino"] == EstadoEquipo.POR_INCIDENCIA.value
+                else ResultadoPreparacion.LISTO.value
+            )
+            bd.add(
+                Preparacion(
+                    equipo_id=eq.id,
+                    tecnico_id=tec_id_final,
+                    tipo=TipoPreparacion.ESTANDAR.value,
+                    pago_tecnico_usd=Decimal("1.00"),
+                    resultado=res_prep,
+                    nota=nota_hist[:500],
+                )
+            )
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.TALLER.value,
+                    articulo_id=eq.articulo_id,
+                    equipo_id=eq.id,
+                    sucursal_id=eq.ubicacion_id,
+                    cantidad=0,
+                    costo_unitario_usd=costo_comps_fila,
+                    documento_ref="CARGA-MASIVA-PREP",
+                    motivo=f"Preparación técnica (Carga Masiva) por {tec_nom or usuario_actual.nombre} -> {eq.estado}",
+                    usuario_id=tec_id_final,
                 )
             )
             bd.add(

@@ -602,6 +602,21 @@ def asegurar_columnas_compatibles() -> None:
                     "INSERT OR IGNORE INTO sistema_sync_estado (id, version, ultimo_modulo) VALUES (1, 1, 'inicio')"
                 )
             )
+    if inspector.has_table("ordenes_recepcion_tecnica"):
+        columnas_ort = {col["name"] for col in inspector.get_columns("ordenes_recepcion_tecnica")}
+        nuevas_ort = [
+            ("monto_pagado_ingreso_usd", "NUMERIC(10, 2) NOT NULL DEFAULT 0"),
+            ("tipo_pago_ingreso", "VARCHAR(30) NOT NULL DEFAULT ''"),
+            ("instrumento_pago_id", "INTEGER NULL"),
+            ("referencia_pago_ingreso", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("pago_ingreso_id", "INTEGER NULL"),
+        ]
+        for nombre_col, ddl_col in nuevas_ort:
+            if nombre_col not in columnas_ort:
+                with motor.begin() as conexion:
+                    conexion.execute(
+                        text(f"ALTER TABLE ordenes_recepcion_tecnica ADD COLUMN {nombre_col} {ddl_col}")
+                    )
 
 
 @asynccontextmanager

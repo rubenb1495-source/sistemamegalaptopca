@@ -312,8 +312,35 @@ def calcular_snapshot_cierre_diario(
         )
     )
     pagos_dia = q_pagos.all()
+    from app.modelos_taller import OrdenRecepcionTecnica
+
+    tipos_st = {"ABONO_ST", "REVISION_ST"}
+    ids_pagos_st = [p.id for p in pagos_dia if (p.tipo_documento or "").upper() in tipos_st]
+    ordenes_st_por_pago: dict[int, OrdenRecepcionTecnica] = {}
+    if ids_pagos_st:
+        for ord_st in (
+            bd.query(OrdenRecepcionTecnica)
+            .filter(OrdenRecepcionTecnica.pago_ingreso_id.in_(ids_pagos_st))
+            .all()
+        ):
+            if ord_st.pago_ingreso_id is not None:
+                ordenes_st_por_pago[ord_st.pago_ingreso_id] = ord_st
+
     if sucursal_id is not None:
-        pagos_dia = [p for p in pagos_dia if p.venta is not None and p.venta.sucursal_id == sucursal_id]
+        pagos_filtrados: list[Pago] = []
+        for p in pagos_dia:
+            if p.venta is not None and p.venta.sucursal_id == sucursal_id:
+                pagos_filtrados.append(p)
+            elif (p.tipo_documento or "").upper() in tipos_st:
+                ord_st = ordenes_st_por_pago.get(p.id)
+                suc_st = (
+                    ord_st.sucursal_id
+                    if ord_st is not None and ord_st.sucursal_id is not None
+                    else (p.instrumento.sucursal_id if p.instrumento is not None else None)
+                )
+                if suc_st == sucursal_id or suc_st is None:
+                    pagos_filtrados.append(p)
+        pagos_dia = pagos_filtrados
 
     from app.servicios.tesoreria_guard import es_instrumento_liquido
 

@@ -543,11 +543,28 @@ def serializar_venta(venta: Venta, incluir_costos: bool) -> dict[str, Any]:
         ],
     }
     if incluir_costos:
+        from app.servicios.nomina_calculo import obtener_porcentaje_comision_empleado
+
         total_costo = sum((d.costo_total_snapshot_usd for d in venta.detalles), Decimal("0"))
         total_real = sum((p.usd_real for p in venta.pagos if not p.anulado), Decimal("0"))
         cargos_c = Decimal(getattr(venta, "cashea_total_cargos_usd", 0) or 0)
+        pct_com = (
+            obtener_porcentaje_comision_empleado(
+                venta.asesor, getattr(venta, "origen_venta", "PASILLO") or "PASILLO"
+            )
+            if venta.asesor is not None
+            else Decimal("0.00")
+        )
+        com_asesor = (
+            (Decimal(venta.total_promo_usd or 0) * pct_com / Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if pct_com > Decimal("0")
+            else Decimal("0.00")
+        )
         datos["costo_total_usd"] = redondear_usd(total_costo)
-        datos["utilidad_real_usd"] = redondear_usd(total_real - total_costo - cargos_c)
+        datos["comision_asesora_usd"] = redondear_usd(com_asesor)
+        datos["utilidad_real_usd"] = redondear_usd(total_real - total_costo - cargos_c - com_asesor)
         if getattr(venta, "es_cashea", False):
             datos["es_cashea"] = True
             datos["desglose_cashea"] = {

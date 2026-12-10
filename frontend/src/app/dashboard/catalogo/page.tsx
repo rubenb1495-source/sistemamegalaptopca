@@ -14,6 +14,7 @@ import {
 import { usarSesion } from "@/contexto/SesionContexto";
 import { usePermisos } from "@/lib/permisos";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
+import PanelPreciosPorModelo from "@/components/PanelPreciosPorModelo";
 import {
   ErrorApi,
   descargarExcelApi,
@@ -31,6 +32,7 @@ import type {
   ArticuloCatalogo,
   CatalogoPaginado,
   PrecioHistorial,
+  Sucursal,
   TipoArticulo,
 } from "@/tipos/dominio";
 
@@ -57,6 +59,13 @@ export default function PaginaCatalogo() {
   const [busqueda, setBusqueda] = useState("");
   const [filtroTipo, setFiltroTipo] = useState("");
   const [filtroCategoria, setFiltroCategoria] = useState("");
+  const [sucursales, setSucursales] = useState<Sucursal[]>([]);
+
+  useEffect(() => {
+    solicitarApi<Sucursal[]>("/api/sucursales")
+      .then((res) => setSucursales(res))
+      .catch(() => {});
+  }, []);
 
   // Modal crear artículo
   const [modalCrear, setModalCrear] = useState(false);
@@ -368,6 +377,13 @@ export default function PaginaCatalogo() {
       )}
 
       {/* Tabla */}
+      {filtroTipo === "EQUIPO" ? (
+        <PanelPreciosPorModelo
+          sucursales={sucursales}
+          verCostos={verCostos}
+          soloLectura={!gestionar}
+        />
+      ) : (
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
         {cargando ? (
           <div className="p-6 space-y-3">
@@ -479,6 +495,7 @@ export default function PaginaCatalogo() {
           </div>
         )}
       </div>
+      )}
 
       {/* Modal editar artículo */}
       {articuloEditando && (

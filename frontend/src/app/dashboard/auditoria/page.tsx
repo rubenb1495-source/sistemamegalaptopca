@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  AlertTriangle,
+  CheckCircle2,
   Database,
   FileSearch,
   ShieldAlert,
@@ -14,10 +16,58 @@ import {
   ErrorApi,
   esRolAdministrativo,
   fechaHoyCaracas,
+  formatearUsd,
   obtenerToken,
   solicitarApi,
   URL_BASE_API,
 } from "@/servicios/api";
+
+interface IntegridadMensualRespuesta {
+  fecha_inicio: string;
+  fecha_fin: string;
+  verificado_en: string;
+  estado_general: "INTEGRO" | "CON_OBSERVACIONES";
+  checks: { nombre: string; estado: "OK" | "ALERTA"; detalle: string }[];
+  resumen: {
+    ventas_activas: number;
+    ventas_anuladas: number;
+    ventas_total_promo_usd: number;
+    primera_nota: string;
+    ultima_nota: string;
+    pagos_total: number;
+    pagos_ingresos: number;
+    pagos_egresos: number;
+    instrumentos_activos: number;
+    compras_mes: number;
+    compras_total_usd: number;
+    compras_por_estado: Record<string, number>;
+    equipos_total_bd: number;
+    equipos_por_estado: Record<string, number>;
+    equipos_recibidos_mes: number;
+    preparaciones_mes: number;
+    catalogo_skus_activos: number;
+    traslados_mes: number;
+    traslados_por_estado: Record<string, number>;
+    gastos_mes: number;
+    gastos_total_usd: number;
+    activos_fijos_total: number;
+    cxc_pendientes: number;
+    cxc_pagadas: number;
+    cxc_saldo_pendiente_usd: number;
+    ordenes_st_mes: number;
+    casos_postventa_total: number;
+    auditoria_eventos_mes: number;
+  };
+  eventos_criticos: {
+    id: number;
+    fecha: string;
+    usuario: string;
+    rol: string;
+    modulo: string;
+    accion: string;
+    entidad_id: string;
+  }[];
+}
 
 interface AuditItem {
   id: number;
@@ -44,7 +94,7 @@ const FILTROS_OPERATIVOS = [
 export default function AuditoriaUnificadaPage() {
   const { usuario } = usarSesion();
   const hoy = fechaHoyCaracas();
-  const [tab, setTab] = useState("seguridad");
+  const [tab, setTab] = useState("integridad");
   const [desde, setDesde] = useState(`${hoy.slice(0, 7)}-01`);
   const [hasta, setHasta] = useState(hoy);
   const [busqueda, setBusqueda] = useState("");
@@ -52,6 +102,7 @@ export default function AuditoriaUnificadaPage() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [logs, setLogs] = useState<AuditItem[]>([]);
+  const [integridad, setIntegridad] = useState<IntegridadMensualRespuesta | null>(null);
 
   const permitido = usuario
     ? esRolAdministrativo(usuario.rol) || usuario.rol === "DIRECTOR"
@@ -65,15 +116,24 @@ export default function AuditoriaUnificadaPage() {
     setCargando(true);
     setError(null);
     try {
-      const resp = await solicitarApi<AuditItem[] | { items?: AuditItem[] }>("/api/admin/auditoria");
+      const qs = new URLSearchParams();
+      if (desde) qs.set("fecha_inicio", desde);
+      if (hasta) qs.set("fecha_fin", hasta);
+      const [resp, integ] = await Promise.all([
+        solicitarApi<AuditItem[] | { items?: AuditItem[] }>("/api/admin/auditoria"),
+        solicitarApi<IntegridadMensualRespuesta>(
+          `/api/finanzas/auditoria/integridad-mensual?${qs.toString()}`
+        ).catch(() => null),
+      ]);
       const arr = Array.isArray(resp) ? resp : resp?.items || [];
       setLogs(arr);
+      setIntegridad(integ);
     } catch (err) {
       setError(err instanceof ErrorApi ? err.message : "Error cargando Auditoría.");
     } finally {
       setCargando(false);
     }
-  }, [permitido]);
+  }, [permitido, desde, hasta]);
 
   useEffect(() => {
     void cargar();
@@ -150,6 +210,7 @@ export default function AuditoriaUnificadaPage() {
         { label: "Respaldos BD", value: "ACTIVO", sublabel: "Descarga manual verificada", tone: "success" },
       ]}
       tabs={[
+        { id: "integridad", label: "Integridad del Mes", icon: <ShieldCheck className="w-3.5 h-3.5" /> },
         { id: "seguridad", label: "Actividad y Accesos", icon: <ShieldAlert className="w-3.5 h-3.5" />, badge: logsSeguridad.length },
         { id: "operativa", label: "Auditoría Operativa", icon: <FileSearch className="w-3.5 h-3.5" />, badge: logsOperativos.length },
         { id: "respaldos", label: "Respaldos BD", icon: <Database className="w-3.5 h-3.5" /> },
@@ -157,7 +218,140 @@ export default function AuditoriaUnificadaPage() {
       tabActiva={tab}
       onCambiarTab={setTab}
     >
-      {tab === "respaldos" ? (
+      {tab === "integridad" ? (
+        <div className="space-y-4">
+          {!integridad ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+              Cargando verificación de integridad mensual...
+            </div>
+          ) : (
+            <>
+              <div
+                className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                  integridad.estado_general === "INTEGRO"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : "bg-amber-50 border-amber-200 text-amber-900"
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  {integridad.estado_general === "INTEGRO" ? (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+                  )}
+                  <div>
+                    <p className="text-sm font-black">
+                      {integridad.estado_general === "INTEGRO"
+                        ? "Base de datos íntegra — 0 inconsistencias detectadas"
+                        : "Verificación con observaciones — revisa los controles en alerta"}
+                    </p>
+                    <p className="text-[11px] opacity-80">
+                      Período {integridad.fecha_inicio} al {integridad.fecha_fin} · Verificado: {integridad.verificado_en}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                {integridad.checks.map((ck) => (
+                  <div
+                    key={ck.nombre}
+                    className={`rounded-2xl border p-3.5 bg-white ${
+                      ck.estado === "OK" ? "border-emerald-200" : "border-amber-300"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="text-xs font-black text-[#152652]">{ck.nombre}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          ck.estado === "OK"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {ck.estado}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600">{ck.detalle}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 tabular-nums">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-1.5 text-xs">
+                  <p className="font-black uppercase text-[11px] text-[#1F3673]">Ventas y Tesorería</p>
+                  <p>Ventas activas: <strong>{integridad.resumen.ventas_activas}</strong> ({formatearUsd(integridad.resumen.ventas_total_promo_usd)}) · Anuladas: {integridad.resumen.ventas_anuladas}</p>
+                  <p>Rango de notas: <strong className="font-mono">{integridad.resumen.primera_nota}</strong> a <strong className="font-mono">{integridad.resumen.ultima_nota}</strong></p>
+                  <p>Pagos / movimientos: <strong>{integridad.resumen.pagos_total}</strong> ({integridad.resumen.pagos_ingresos} ingresos · {integridad.resumen.pagos_egresos} egresos)</p>
+                  <p>Cajas y bancos activos: <strong>{integridad.resumen.instrumentos_activos}</strong></p>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-1.5 text-xs">
+                  <p className="font-black uppercase text-[11px] text-[#1F3673]">Inventario, Compras y Traslados</p>
+                  <p>Total equipos en BD: <strong>{integridad.resumen.equipos_total_bd}</strong> (SKUs catálogo: {integridad.resumen.catalogo_skus_activos})</p>
+                  <p>Recibidos en período: <strong>{integridad.resumen.equipos_recibidos_mes}</strong> · Preparaciones: <strong>{integridad.resumen.preparaciones_mes}</strong></p>
+                  <p>Compras del período: <strong>{integridad.resumen.compras_mes}</strong> ({formatearUsd(integridad.resumen.compras_total_usd)})</p>
+                  <p>Traslados del período: <strong>{integridad.resumen.traslados_mes}</strong></p>
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {Object.entries(integridad.resumen.equipos_por_estado).map(([k, v]) => (
+                      <span key={k} className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold text-slate-700">
+                        {k}: {v}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-1.5 text-xs">
+                  <p className="font-black uppercase text-[11px] text-[#1F3673]">Finanzas, Activos y Taller</p>
+                  <p>Gastos operativos del período: <strong>{integridad.resumen.gastos_mes}</strong> ({formatearUsd(integridad.resumen.gastos_total_usd)})</p>
+                  <p>Activos fijos registrados: <strong>{integridad.resumen.activos_fijos_total}</strong></p>
+                  <p>CxC pendientes: <strong>{integridad.resumen.cxc_pendientes}</strong> ({formatearUsd(integridad.resumen.cxc_saldo_pendiente_usd)}) · Pagadas: {integridad.resumen.cxc_pagadas}</p>
+                  <p>Órdenes Servicio Técnico: <strong>{integridad.resumen.ordenes_st_mes}</strong> · Casos postventa: {integridad.resumen.casos_postventa_total}</p>
+                  <p>Eventos en bitácora del mes: <strong>{integridad.resumen.auditoria_eventos_mes}</strong></p>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-100 bg-slate-50">
+                  <h4 className="text-xs font-black uppercase text-[#152652]">
+                    Anulaciones, Eliminaciones y Correcciones en el Período ({integridad.eventos_criticos.length})
+                  </h4>
+                </div>
+                {integridad.eventos_criticos.length === 0 ? (
+                  <p className="p-5 text-center text-xs text-slate-500">
+                    No se registró ninguna anulación ni eliminación en este período.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs tabular-nums text-left">
+                      <thead className="bg-slate-50 text-[10px] uppercase text-slate-500 font-bold border-b border-slate-100">
+                        <tr>
+                          <th className="px-3 py-2">Fecha / Hora</th>
+                          <th className="px-3 py-2">Usuario</th>
+                          <th className="px-3 py-2">Módulo</th>
+                          <th className="px-3 py-2">Acción</th>
+                          <th className="px-3 py-2">Referencia</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {integridad.eventos_criticos.map((ev) => (
+                          <tr key={ev.id} className="hover:bg-slate-50">
+                            <td className="px-3 py-2 text-slate-600">{ev.fecha}</td>
+                            <td className="px-3 py-2 font-bold text-[#152652]">{ev.usuario}</td>
+                            <td className="px-3 py-2 font-semibold text-slate-700">{ev.modulo}</td>
+                            <td className="px-3 py-2 font-bold text-[#1F3673]">{ev.accion}</td>
+                            <td className="px-3 py-2 font-mono text-slate-600">{ev.entidad_id}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      ) : tab === "respaldos" ? (
         <TarjetaRespaldoBD />
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
