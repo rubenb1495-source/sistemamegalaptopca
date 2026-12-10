@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
@@ -290,7 +291,7 @@ def _construir_respuesta_serial_pos(bd: Session, serial_raw: str) -> dict[str, A
     eq = (
         bd.query(Equipo)
         .options(joinedload(Equipo.ubicacion), joinedload(Equipo.articulo))
-        .filter(Equipo.serial == sn)
+        .filter(func.upper(Equipo.serial) == sn)
         .first()
     )
     if eq is None:

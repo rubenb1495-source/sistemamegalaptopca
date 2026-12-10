@@ -18,6 +18,7 @@ import ModalCargaMasivaPreparacion, {
 } from "@/components/ModalCargaMasivaPreparacion";
 import ModalFichaPreparacion from "@/components/ModalFichaPreparacion";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
+import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 import type { Sucursal } from "@/tipos/dominio";
 import type { EquipoInventario } from "@/tipos/logistica";
 
@@ -66,6 +67,16 @@ export default function PaginaPreparaciones() {
   const [busqueda, setBusqueda] = useState("");
   const [filtroSucursal, setFiltroSucursal] = useState("");
   const [filtroEstado, setFiltroEstado] = useState("");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const s = new URLSearchParams(window.location.search).get("serial");
+      if (s && s.trim()) setBusqueda(s.trim().toUpperCase());
+    }
+    return suscribirEscaneoMovil((sn) => {
+      setBusqueda(sn);
+    });
+  }, []);
 
   // Selección masiva
   const [seleccionados, setSeleccionados] = useState<number[]>([]);

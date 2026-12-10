@@ -18,6 +18,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
+import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 
 interface TrazabilidadRespuesta {
   equipo: {
@@ -184,6 +185,13 @@ export default function PaginaTrazabilidadSerial() {
       setSerialInput(s);
       void consultarSerial(s);
     }
+  }, [consultarSerial]);
+
+  useEffect(() => {
+    return suscribirEscaneoMovil((sn) => {
+      setSerialInput(sn);
+      void consultarSerial(sn);
+    });
   }, [consultarSerial]);
 
   const manejarSubmit = (e: React.FormEvent<HTMLFormElement>) => {

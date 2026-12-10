@@ -15,6 +15,7 @@ import {
   MessageSquare,
   Plus,
   Printer,
+  QrCode,
   Search,
   ShieldCheck,
   ShoppingCart,
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { usarAutoRefresco } from "@/lib/autoSync";
+import { abrirModalEscanerGlobal, suscribirEscaneoMovil } from "@/lib/escanerBus";
 import {
   copiarTextoPortapapeles,
   formatearWhatsAppVenta,
@@ -184,6 +186,17 @@ export default function PaginaNuevaVentaPOS() {
   const [envModalidad, setEnvModalidad] = useState("Cobro en destino");
 
   const [carrito, setCarrito] = useState<ItemCarrito[]>([]);
+  const [inputQrSerial, setInputQrSerial] = useState("");
+  const [buscandoQr, setBuscandoQr] = useState(false);
+  const [avisoQrOk, setAvisoQrOk] = useState<string | null>(null);
+  const [alertaEquipoNoListo, setAlertaEquipoNoListo] = useState<{
+    serial: string;
+    modelo: string;
+    estado: string;
+    ubicacion: string;
+    motivo_bloqueo: string;
+  } | null>(null);
+  const serialQueryProcesadoRef = useRef(false);
   const [equipoSel, setEquipoSel] = useState("");
   const [busquedaEquipo, setBusquedaEquipo] = useState("");
   const [menuEquiposAbierto, setMenuEquiposAbierto] = useState(false);
@@ -721,6 +734,100 @@ export default function PaginaNuevaVentaPOS() {
     if (!equipoSeleccionadoObj) return;
     agregarEquipoPorObj(equipoSeleccionadoObj);
   };
+
+  const procesarSerialEscaneado = useCallback(async (valorCrudo: string) => {
+    const raw = (valorCrudo || "").trim();
+    if (!raw) return;
+    let limpio = raw;
+    if (raw.toLowerCase().includes("serial=")) {
+      const m = raw.match(/serial=([^&\s]+)/i);
+      if (m && m[1]) limpio = decodeURIComponent(m[1]).trim();
+    }
+    limpio = limpio.replace(/\s+/g, "").toUpperCase();
+    if (!limpio) return;
+
+    setBuscandoQr(true);
+    setError(null);
+    setAvisoQrOk(null);
+    setAlertaEquipoNoListo(null);
+    try {
+      const resp = await solicitarApi<{
+        encontrado: boolean;
+        serial: string;
+        listo_para_venta: boolean;
+        estado: string;
+        motivo_bloqueo: string;
+        equipo: {
+          id: number;
+          serial: string;
+          modelo: string;
+          configuracion: string;
+          ubicacion_id: number;
+          ubicacion: string;
+          estado: string;
+          precio_promo_usd: number;
+        } | null;
+      }>(`/api/ventas/buscar-serial/${encodeURIComponent(limpio)}`);
+
+      if (resp.listo_para_venta && resp.equipo) {
+        const eq = resp.equipo;
+        setCarrito((prev) => {
+          if (prev.some((c) => c.equipo_id === eq.id)) return prev;
+          return [
+            ...prev,
+            {
+              tipo: "EQUIPO",
+              equipo_id: eq.id,
+              etiqueta: `${eq.serial} — ${eq.modelo || "Equipo"}`,
+              cantidad: 1,
+              precio_promo_usd: eq.precio_promo_usd,
+            },
+          ];
+        });
+        setAvisoQrOk(
+          `Equipo ${eq.serial} (${eq.modelo || "Equipo"}) verificado LISTO y cargado al carrito.`
+        );
+      } else {
+        setAlertaEquipoNoListo({
+          serial: resp.serial || limpio,
+          modelo: resp.equipo?.modelo || "Equipo no identificado",
+          estado: resp.estado || "NO_LISTO",
+          ubicacion: resp.equipo?.ubicacion || "",
+          motivo_bloqueo:
+            resp.motivo_bloqueo ||
+            "Este equipo NO está listo para venta. Verifica su estatus en inventario/taller.",
+        });
+      }
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo verificar el serial escaneado."
+      );
+    } finally {
+      setBuscandoQr(false);
+      setInputQrSerial("");
+    }
+  }, []);
+
+  // Leer ?serial=... al llegar desde un QR o enlace directo
+  useEffect(() => {
+    if (cargando || serialQueryProcesadoRef.current) return;
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const serialParam = params.get("serial");
+    if (serialParam && serialParam.trim()) {
+      serialQueryProcesadoRef.current = true;
+      void procesarSerialEscaneado(serialParam.trim());
+    }
+  }, [cargando, procesarSerialEscaneado]);
+
+  // Escucha en tiempo real del Escáner QR Móvil -> Windows
+  useEffect(() => {
+    return suscribirEscaneoMovil((sn) => {
+      void procesarSerialEscaneado(sn);
+    });
+  }, [procesarSerialEscaneado]);
 
   const agregarArticulo = () => {
     const art = catalogo.find((a) => String(a.id) === articuloSel);
@@ -1653,6 +1760,77 @@ export default function PaginaNuevaVentaPOS() {
             <span className="px-2.5 py-1 rounded-lg bg-[#EDF3FA] text-[#003566] font-black text-sm cifra-tabular">
               {formatearUsd(vistaPreviaComision.montoUsd)}
             </span>
+          </div>
+
+          {/* Escáner QR / Lector de Serial rápido */}
+          <div className="rounded-xl border border-[#1F3673]/25 bg-[#EEF4FB]/60 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1F3673]">
+                <QrCode className="w-4 h-4" />
+                Escanear QR / Serial para cargar producto
+              </span>
+              <button
+                type="button"
+                onClick={() => abrirModalEscanerGlobal()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1F3673] hover:bg-[#152652] text-white text-[11px] font-bold cursor-pointer"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                Vincular Escáner Móvil
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={inputQrSerial}
+                onChange={(e) => setInputQrSerial(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void procesarSerialEscaneado(inputQrSerial);
+                  }
+                }}
+                placeholder="Escanea el QR/código o pega el serial y presiona Enter..."
+                className="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-[#1F3673]/30"
+              />
+              <button
+                type="button"
+                disabled={buscandoQr || !inputQrSerial.trim()}
+                onClick={() => void procesarSerialEscaneado(inputQrSerial)}
+                className="px-3.5 py-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                {buscandoQr ? "Buscando..." : "Cargar QR"}
+              </button>
+            </div>
+            {avisoQrOk && (
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-800 font-semibold">
+                <span>{avisoQrOk}</span>
+                <button
+                  type="button"
+                  onClick={() => setAvisoQrOk(null)}
+                  className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+            {alertaEquipoNoListo && (
+              <div className="flex items-start justify-between gap-2 rounded-lg bg-amber-50 border border-amber-300 px-3 py-2 text-xs text-amber-900">
+                <div>
+                  <p className="font-bold">
+                    {alertaEquipoNoListo.serial} · {alertaEquipoNoListo.modelo} (
+                    {alertaEquipoNoListo.estado})
+                  </p>
+                  <p>{alertaEquipoNoListo.motivo_bloqueo}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAlertaEquipoNoListo(null)}
+                  className="text-amber-700 hover:text-amber-950 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Agregar equipo LISTO por serial (desplegable con búsqueda y z-50) */}
