@@ -586,7 +586,11 @@ def actualizar_ficha_tecnica_equipo(
             not modelo_anterior
             or modelo_anterior.lower() in ("sin modelo", "equipo", "equipo sin modelo", "generico", "genérico", "n/a")
         )
-        if modelo_nuevo != modelo_anterior and (es_vacio_o_generico or datos.confirmar_cambio_modelo):
+        if modelo_nuevo != modelo_anterior and (
+            es_vacio_o_generico
+            or datos.confirmar_cambio_modelo
+            or usuario_actual.rol == RolUsuario.DIRECCION.value
+        ):
             equipo.modelo = modelo_nuevo
             modelo_cambio = True
     if datos.configuracion is not None:

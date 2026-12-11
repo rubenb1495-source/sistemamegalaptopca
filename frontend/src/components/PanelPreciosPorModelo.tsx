@@ -5,11 +5,13 @@ import {
   AlertCircle,
   CheckCircle2,
   DollarSign,
+  Pencil,
   RefreshCw,
   Save,
   Search,
   Tag,
 } from "lucide-react";
+import { usarSesion } from "@/contexto/SesionContexto";
 import {
   ErrorApi,
   formatearUsd,
@@ -66,6 +68,8 @@ export default function PanelPreciosPorModelo({
   soloLectura = false,
   alActualizar,
 }: Props) {
+  const { usuario } = usarSesion();
+  const esDireccion = usuario?.rol === "DIRECCION";
   const [grupos, setGrupos] = useState<GrupoPrecioEquipo[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -497,6 +501,44 @@ export default function PanelPreciosPorModelo({
                           <span className="font-bold text-[#152652]">
                             {g.modelo}
                           </span>
+                          {esDireccion && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nuevoNombre = window.prompt(
+                                  `Nuevo nombre de modelo para los ${g.cantidad} equipo(s) de este grupo:`,
+                                  g.modelo
+                                );
+                                if (!nuevoNombre || !nuevoNombre.trim() || nuevoNombre.trim() === g.modelo) {
+                                  return;
+                                }
+                                setError(null);
+                                setExito(null);
+                                try {
+                                  const resp = await solicitarApi<{ mensaje: string }>(
+                                    "/api/inventario/equipos/renombrar-modelo",
+                                    {
+                                      method: "PATCH",
+                                      body: JSON.stringify({
+                                        equipo_ids: g.equipo_ids,
+                                        nuevo_modelo: nuevoNombre.trim(),
+                                      }),
+                                    }
+                                  );
+                                  setExito(resp.mensaje);
+                                  await cargarGrupos();
+                                  alActualizar?.();
+                                } catch (err) {
+                                  setError(extraerMensajeError(err, "No se pudo renombrar el modelo."));
+                                }
+                              }}
+                              title="Editar nombre de este modelo en lote (Dirección)"
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white hover:bg-[#1F3673] hover:text-white text-[10px] font-bold text-[#1F3673] transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-2.5 h-2.5" />
+                              Editar nombre
+                            </button>
+                          )}
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold text-slate-600">
                             {g.categoria}
                           </span>

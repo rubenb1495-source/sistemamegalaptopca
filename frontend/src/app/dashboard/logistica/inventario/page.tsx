@@ -133,6 +133,8 @@ export default function PaginaInventario() {
   const [filtroTipoComp, setFiltroTipoComp] = useState("");
   const [soloConStockComp, setSoloConStockComp] = useState(true);
   const [compEditar, setCompEditar] = useState<SaldoComponente | null>(null);
+  const [editNombreComp, setEditNombreComp] = useState("");
+  const [editSkuComp, setEditSkuComp] = useState("");
   const [nuevoStockComp, setNuevoStockComp] = useState("");
   const [equipoEditando, setEquipoEditando] = useState<EquipoInventario | null>(null);
   const [editEqModelo, setEditEqModelo] = useState("");
@@ -470,23 +472,49 @@ export default function PaginaInventario() {
     setExito(null);
     setGuardandoStockComp(true);
     try {
-      const resp = await solicitarApi<{ mensaje: string }>(
-        "/api/logistica/inventario/componentes/stock",
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            articulo_id: compEditar.articulo_id,
-            sucursal_id: compEditar.sucursal_id,
-            nuevo_stock: Math.max(0, Math.floor(Number(nuevoStockComp) || 0)),
-            motivo:
-              motivoStockComp.trim() ||
-              "Ajuste manual de stock desde Inventario",
-          }),
-        }
-      );
+      const mensajes: string[] = [];
+      const nombreLimpio = editNombreComp.trim();
+      const skuLimpio = editSkuComp.trim().toUpperCase();
+      const cambioCatalogo =
+        (nombreLimpio && nombreLimpio !== (compEditar.descripcion || "").trim()) ||
+        (skuLimpio && skuLimpio !== (compEditar.sku || "").trim().toUpperCase());
+
+      if (cambioCatalogo) {
+        const respCat = await solicitarApi<{ mensaje?: string }>(
+          `/api/catalogo/${compEditar.articulo_id}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              descripcion: nombreLimpio || compEditar.descripcion,
+              sku: skuLimpio || compEditar.sku,
+            }),
+          }
+        );
+        mensajes.push(respCat.mensaje || "Nombre/SKU actualizado.");
+      }
+
+      const nuevoStockNum = Math.max(0, Math.floor(Number(nuevoStockComp) || 0));
+      if (nuevoStockNum !== compEditar.stock_actual || !cambioCatalogo) {
+        const resp = await solicitarApi<{ mensaje: string }>(
+          "/api/logistica/inventario/componentes/stock",
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              articulo_id: compEditar.articulo_id,
+              sucursal_id: compEditar.sucursal_id,
+              nuevo_stock: nuevoStockNum,
+              motivo:
+                motivoStockComp.trim() ||
+                "Ajuste manual desde Inventario",
+            }),
+          }
+        );
+        mensajes.push(resp.mensaje);
+      }
+
       setCompEditar(null);
       setMotivoStockComp("");
-      setExito(resp.mensaje);
+      setExito(mensajes.join(" · "));
       await cargarTodo();
     } catch (err) {
       setError(
@@ -1222,13 +1250,15 @@ export default function PaginaInventario() {
                               type="button"
                               onClick={() => {
                                 setCompEditar(s);
+                                setEditNombreComp(s.descripcion || "");
+                                setEditSkuComp(s.sku || "");
                                 setNuevoStockComp(String(s.stock_actual));
                                 setMotivoStockComp("");
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 hover:border-[#0FA8E0] text-xs font-bold text-slate-700 cursor-pointer"
                             >
                               <Pencil className="w-3.5 h-3.5 text-[#0FA8E0]" />
-                              Editar Stock
+                              Editar
                             </button>
                           )}
                           {permisos.puedeRegistrarTraslados && s.stock_actual > 0 && (
@@ -1254,16 +1284,40 @@ export default function PaginaInventario() {
               <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
                 <div>
                   <h3 className="text-lg font-black text-slate-900">
-                    Editar Stock de Componente / Accesorio
+                    Editar Componente / Accesorio
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    <strong>{compEditar.sku}</strong> · {compEditar.descripcion} ({compEditar.sucursal})
+                    <strong>{compEditar.sku}</strong> · {compEditar.sucursal}
                   </p>
                 </div>
                 <form
                   onSubmit={manejarGuardarStockComponente}
                   className="space-y-3"
                 >
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Nombre / Descripción del producto
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editNombreComp}
+                      onChange={(e) => setEditNombreComp(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      SKU (código único)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editSkuComp}
+                      onChange={(e) => setEditSkuComp(e.target.value.toUpperCase())}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono font-bold uppercase text-slate-800"
+                    />
+                  </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                       <p className="text-[11px] font-bold text-slate-500">
@@ -1289,15 +1343,14 @@ export default function PaginaInventario() {
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Motivo del ajuste (auditable)
+                      Motivo del ajuste (obligatorio si cambias el stock)
                     </label>
                     <input
                       type="text"
-                      required
-                      minLength={3}
+                      required={Number(nuevoStockComp) !== compEditar.stock_actual}
                       value={motivoStockComp}
                       onChange={(e) => setMotivoStockComp(e.target.value)}
-                      placeholder="Ej. Conteo físico semanal, ingreso de cargadores..."
+                      placeholder="Ej. Corrección de nombre, conteo físico..."
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                     />
                   </div>
@@ -1314,7 +1367,7 @@ export default function PaginaInventario() {
                       disabled={guardandoStockComp}
                       className="px-4 py-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-sm font-bold disabled:opacity-60 cursor-pointer"
                     >
-                      {guardandoStockComp ? "Guardando..." : "Guardar Stock"}
+                      {guardandoStockComp ? "Guardando..." : "Guardar cambios"}
                     </button>
                   </div>
                 </form>

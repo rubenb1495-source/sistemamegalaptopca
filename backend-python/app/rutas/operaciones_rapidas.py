@@ -1566,6 +1566,53 @@ def actualizar_precio_masivo_equipos(
     }
 
 
+class RenombrarModeloLoteEntrada(BaseModel):
+    equipo_ids: list[int] = Field(..., min_length=1)
+    nuevo_modelo: str = Field(..., min_length=1, max_length=200)
+    nueva_configuracion: str | None = Field(default=None, max_length=255)
+
+
+@enrutador.patch("/inventario/equipos/renombrar-modelo")
+def renombrar_modelo_equipos_lote(
+    datos: RenombrarModeloLoteEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION.value)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Permite a DIRECCION renombrar el modelo (y opcionalmente specs) de uno o varios equipos en lote."""
+    nuevo_mod = datos.nuevo_modelo.strip()
+    if not nuevo_mod:
+        raise HTTPException(status_code=400, detail="El nuevo nombre de modelo no puede estar vacío.")
+
+    equipos = bd.query(Equipo).filter(Equipo.id.in_(datos.equipo_ids)).all()
+    if not equipos:
+        raise HTTPException(status_code=404, detail="No se encontraron equipos para renombrar.")
+
+    actualizados: list[str] = []
+    for eq in equipos:
+        ant = {"modelo": eq.modelo, "configuracion": eq.configuracion}
+        eq.modelo = nuevo_mod
+        if datos.nueva_configuracion is not None:
+            eq.configuracion = datos.nueva_configuracion.strip()
+        registrar_auditoria(
+            bd,
+            usuario_actual,
+            "INVENTARIO",
+            "RENOMBRAR_MODELO_LOTE",
+            eq.serial,
+            ant,
+            {"modelo": eq.modelo, "configuracion": eq.configuracion},
+        )
+        actualizados.append(eq.serial)
+
+    bd.commit()
+    return {
+        "ok": True,
+        "actualizados": len(actualizados),
+        "nuevo_modelo": nuevo_mod,
+        "mensaje": f"Se actualizó el nombre a '{nuevo_mod}' en {len(actualizados)} equipo(s).",
+    }
+
+
 @enrutador.patch("/inventario/equipos/{equipo_id}")
 @enrutador.patch("/logistica/equipos/{equipo_id}")
 def editar_equipo_rapido(
