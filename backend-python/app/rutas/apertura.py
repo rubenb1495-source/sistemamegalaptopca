@@ -2112,7 +2112,7 @@ def regularizar_comisiones_preparacion_jorvys(
 
 @enrutador.post("/registrar-comisiones-nov-2026")
 def registrar_comisiones_pendientes_nov_2026(
-    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION.value)),
+    usuario_actual: Usuario = Depends(requerir_admin),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     """Registra de forma idempotente el pasivo de apertura por Comisiones 2da Quincena Nov 2026 ($85.61).
