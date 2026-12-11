@@ -21,6 +21,7 @@ import {
 import { usarSesion } from "@/contexto/SesionContexto";
 import { puedeEditarModulo, usePermisos } from "@/lib/permisos";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
+import PanelPreciosPorModelo from "@/components/PanelPreciosPorModelo";
 import PanelReporteDiarioEquipos from "@/components/PanelReporteDiarioEquipos";
 import PanelComponentesDanados from "@/components/PanelComponentesDanados";
 import ModalEstantesCristal from "@/components/ModalEstantesCristal";
@@ -90,7 +91,7 @@ export default function PaginaInventario() {
   );
 
   const [pestana, setPestana] = useState<
-    "equipos" | "kardex" | "trazabilidad" | "reporte_diario" | "danados" | "ajustes"
+    "equipos" | "precios_modelo" | "kardex" | "trazabilidad" | "reporte_diario" | "danados" | "ajustes"
   >("equipos");
   const [seleccionadosEstado, setSeleccionadosEstado] = useState<number[]>([]);
   const [estadoLote, setEstadoLote] = useState("DISPONIBLE");
@@ -544,6 +545,9 @@ export default function PaginaInventario() {
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
         {[
           { id: "equipos", label: `Equipos por Serial (${equipos.length})` },
+          ...(puedeEditarInventario
+            ? [{ id: "precios_modelo", label: "Precios por Modelo" }]
+            : []),
           {
             id: "kardex",
             label: `Componentes y Accesorios (${totalUnidadesComponentes} uds.)`,
@@ -563,6 +567,7 @@ export default function PaginaInventario() {
               setPestana(
                 tab.id as
                   | "equipos"
+                  | "precios_modelo"
                   | "kardex"
                   | "trazabilidad"
                   | "reporte_diario"
@@ -580,6 +585,14 @@ export default function PaginaInventario() {
           </button>
         ))}
       </div>
+
+      {pestana === "precios_modelo" && puedeEditarInventario && (
+        <PanelPreciosPorModelo
+          sucursales={sucursales}
+          verCostos={verCostos}
+          alActualizar={() => void cargarTodo()}
+        />
+      )}
 
       {error && (
         <div className="flex items-center gap-2.5 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">

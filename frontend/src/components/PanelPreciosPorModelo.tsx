@@ -423,7 +423,7 @@ export default function PanelPreciosPorModelo({
             type="button"
             disabled={guardandoTodos}
             onClick={() => void aplicarTodosLosBorradores()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1F3673] hover:bg-[#C9461A] disabled:opacity-50 text-white text-xs font-black cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] disabled:opacity-50 text-white text-xs font-black cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
             {guardandoTodos
@@ -617,7 +617,7 @@ export default function PanelPreciosPorModelo({
                                 guardandoTodos
                               }
                               onClick={() => void aplicarPrecioGrupo(g)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1F3673] hover:bg-[#C9461A] disabled:opacity-40 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1F3673] hover:bg-[#152652] disabled:opacity-40 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
                             >
                               <Save className="w-3.5 h-3.5" />
                               {guardandoClave === g.clave
