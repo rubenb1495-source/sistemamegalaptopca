@@ -147,6 +147,7 @@ def serializar_equipo(equipo: Equipo, incluir_costos: bool) -> dict[str, Any]:
         "categoria": equipo.categoria,
         "ubicacion_id": equipo.ubicacion_id,
         "ubicacion": equipo.ubicacion.nombre if equipo.ubicacion else None,
+        "estante_ubicacion": getattr(equipo, "estante_ubicacion", None) or None,
         "estado": equipo.estado,
         "precio_promo_usd": redondear_usd(equipo.precio_promo_usd),
         "recibido_por": equipo.recibido_por.nombre if equipo.recibido_por else None,

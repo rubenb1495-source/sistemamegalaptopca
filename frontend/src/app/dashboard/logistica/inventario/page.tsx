@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   FileSpreadsheet,
+  MapPin,
   Pencil,
   Plus,
   Printer,
@@ -22,6 +23,7 @@ import { puedeEditarModulo, usePermisos } from "@/lib/permisos";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
 import PanelReporteDiarioEquipos from "@/components/PanelReporteDiarioEquipos";
 import PanelComponentesDanados from "@/components/PanelComponentesDanados";
+import ModalEstantesCristal from "@/components/ModalEstantesCristal";
 import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 import {
   ErrorApi,
@@ -106,6 +108,9 @@ export default function PaginaInventario() {
   const [busqueda, setBusqueda] = useState("");
   const [filtroSucursal, setFiltroSucursal] = useState("");
   const [filtroEstado, setFiltroEstado] = useState("");
+  const [filtroEstante, setFiltroEstante] = useState("");
+  const [ordenarPorEstante, setOrdenarPorEstante] = useState(false);
+  const [modalEstantesCristal, setModalEstantesCristal] = useState(false);
 
   // Trazabilidad
   const [serialBuscar, setSerialBuscar] = useState("");
@@ -193,6 +198,32 @@ export default function PaginaInventario() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pestana]);
+
+  const estantesUnicos = useMemo(() => {
+    const set = new Set<string>();
+    equipos.forEach((e) => {
+      if (e.estante_ubicacion) set.add(e.estante_ubicacion);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [equipos]);
+
+  const equiposVisibles = useMemo(() => {
+    let lista = equipos;
+    if (filtroEstante === "__SIN_ASIGNAR__") {
+      lista = lista.filter((e) => !e.estante_ubicacion);
+    } else if (filtroEstante) {
+      lista = lista.filter((e) => (e.estante_ubicacion || "") === filtroEstante);
+    }
+    if (ordenarPorEstante) {
+      lista = [...lista].sort((a, b) => {
+        const ea = a.estante_ubicacion || "ZZZZ";
+        const eb = b.estante_ubicacion || "ZZZZ";
+        const cmp = ea.localeCompare(eb);
+        return cmp !== 0 ? cmp : a.serial.localeCompare(b.serial);
+      });
+    }
+    return lista;
+  }, [equipos, filtroEstante, ordenarPorEstante]);
 
   const imprimirEtiquetaEquipo = async (serial: string, formato: "termica" | "carta" = "termica") => {
     setError(null);
@@ -532,41 +563,91 @@ export default function PaginaInventario() {
       {/* Pestaña 1: Equipos por serial */}
       {pestana === "equipos" && (
         <div className="space-y-4">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 grid grid-cols-1 md:grid-cols-4 gap-3">
-            <div className="md:col-span-2 relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={busqueda}
-                onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="Buscar por serial, modelo o configuración..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-sm"
-              />
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+              <div className="md:col-span-2 relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={busqueda}
+                  onChange={(e) => setBusqueda(e.target.value)}
+                  placeholder="Buscar por serial, modelo o configuración..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <select
+                value={filtroSucursal}
+                onChange={(e) => setFiltroSucursal(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                <option value="">Todas las sucursales</option>
+                {sucursales.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.nombre}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={filtroEstado}
+                onChange={(e) => setFiltroEstado(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                <option value="">Todos los estados</option>
+                {ESTADOS_EQUIPO.map((e) => (
+                  <option key={e} value={e}>
+                    {e}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={filtroEstante}
+                onChange={(e) => setFiltroEstante(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                <option value="">Todos los estantes</option>
+                <option value="__SIN_ASIGNAR__">Sin asignar</option>
+                {estantesUnicos.map((est) => (
+                  <option key={est} value={est}>
+                    Estante {est}
+                  </option>
+                ))}
+              </select>
             </div>
-            <select
-              value={filtroSucursal}
-              onChange={(e) => setFiltroSucursal(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-            >
-              <option value="">Todas las sucursales</option>
-              {sucursales.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nombre}
-                </option>
-              ))}
-            </select>
-            <select
-              value={filtroEstado}
-              onChange={(e) => setFiltroEstado(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-            >
-              <option value="">Todos los estados</option>
-              {ESTADOS_EQUIPO.map((e) => (
-                <option key={e} value={e}>
-                  {e}
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ordenarPorEstante}
+                  onChange={(e) => setOrdenarPorEstante(e.target.checked)}
+                />
+                Ordenar por ubicación física (Estante)
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void descargarExcelApi(
+                      "/api/inventario/almacen-cristal/plantilla-estantes",
+                      "MegaLaptop_Plantilla_Estantes_Almacen_Cristal.xlsx"
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Descargar Planilla de Estantes (.xlsx)
+                </button>
+                {puedeCambiarEstado && (
+                  <button
+                    type="button"
+                    onClick={() => setModalEstantesCristal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    Reubicar Estantes — Almacén Cristal
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
           {puedeCambiarEstado && seleccionadosEstado.length > 0 && (
@@ -661,6 +742,7 @@ export default function PaginaInventario() {
                       <th className="px-4 py-3">Serial</th>
                       <th className="px-4 py-3">Modelo</th>
                       <th className="px-4 py-3">Ubicación</th>
+                      <th className="px-4 py-3">Estante</th>
                       <th className="px-4 py-3">Estado</th>
                       <th className="px-4 py-3 text-right">Promo USD</th>
                       {verCostos && (
@@ -674,7 +756,7 @@ export default function PaginaInventario() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {equipos.map((eq) => {
+                    {equiposVisibles.map((eq) => {
                       const bloqueadoEstado =
                         eq.estado === "VENDIDO" || eq.estado === "EN_TRANSITO";
                       const valorSelect =
@@ -712,6 +794,16 @@ export default function PaginaInventario() {
                           </p>
                         </td>
                         <td className="px-4 py-3">{eq.ubicacion}</td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {eq.estante_ubicacion ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-mono text-xs font-bold text-emerald-800">
+                              <MapPin className="w-3 h-3" />
+                              {eq.estante_ubicacion}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">Sin asignar</span>
+                          )}
+                        </td>
                         <td className="px-4 py-3">
                           {puedeCambiarEstado && !bloqueadoEstado ? (
                             <select
@@ -795,6 +887,15 @@ export default function PaginaInventario() {
           </div>
         </div>
       )}
+
+      <ModalEstantesCristal
+        abierto={modalEstantesCristal}
+        alCerrar={() => setModalEstantesCristal(false)}
+        alCompletar={(msg) => {
+          setExito(msg);
+          void cargarTodo();
+        }}
+      />
 
       {equipoEditando && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">

@@ -214,6 +214,7 @@ class Equipo(Base):
     configuracion: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     categoria: Mapped[str] = mapped_column(String(100), default="Laptop", nullable=False)
     ubicacion_id: Mapped[int] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=False)
+    estante_ubicacion: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
     estado: Mapped[str] = mapped_column(String(25), default=EstadoEquipo.EN_TRANSITO.value, nullable=False, index=True)
     estado_previo_traslado: Mapped[str | None] = mapped_column(String(25), nullable=True)
     costo_compra_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)

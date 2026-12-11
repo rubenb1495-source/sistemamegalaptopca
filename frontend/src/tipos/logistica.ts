@@ -142,6 +142,7 @@ export interface EquipoInventario {
   categoria: string;
   ubicacion_id: number;
   ubicacion: string | null;
+  estante_ubicacion?: string | null;
   estado: EstadoEquipo;
   precio_promo_usd: number;
   recibido_por: string | null;

@@ -868,11 +868,12 @@ def trazabilidad_total_serial(
         }
     )
     for h in historial_procesos:
+        es_estante = (h.get("nota") or "").startswith("Reestructuración Almacén Cristal")
         linea_tiempo.append(
             {
                 "fecha": h["fecha"],
-                "categoria": "PROCESO",
-                "titulo": f"Proceso: {h['estado_anterior']} → {h['estado_nuevo']}",
+                "categoria": "ESTANTE" if es_estante else "PROCESO",
+                "titulo": "Reubicación de Estante (Almacén Cristal)" if es_estante else f"Proceso: {h['estado_anterior']} → {h['estado_nuevo']}",
                 "detalle": f"{h['nota']}" + (f" ({h['usuario']})" if h["usuario"] else ""),
             }
         )
@@ -924,6 +925,7 @@ def trazabilidad_total_serial(
         "estado": equipo.estado,
         "estado_etiqueta": ETIQUETA_PROCESO.get(equipo.estado, equipo.estado),
         "ubicacion": equipo.ubicacion.nombre if equipo.ubicacion else None,
+        "estante_ubicacion": getattr(equipo, "estante_ubicacion", None) or None,
         "precio_promo_usd": _r2(equipo.precio_promo_usd),
     }
     if incluir_costos:

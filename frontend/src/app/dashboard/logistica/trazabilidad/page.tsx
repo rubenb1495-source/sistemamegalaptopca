@@ -31,6 +31,7 @@ interface TrazabilidadRespuesta {
     estado: string;
     estado_etiqueta: string;
     ubicacion: string | null;
+    estante_ubicacion?: string | null;
     precio_promo_usd: number;
     primer_costo_usd?: number;
     costo_componentes_usd?: number;
@@ -258,6 +259,9 @@ export default function PaginaTrazabilidadSerial() {
                   </span>
                   <span className="px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 text-[#1F3673] text-xs font-bold">
                     {datos.equipo.estado_etiqueta}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-xs font-bold">
+                    Estante: {datos.equipo.estante_ubicacion || "Sin asignar"}
                   </span>
                   {datos.equipo.grado_estetico && (
                     <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-bold">
