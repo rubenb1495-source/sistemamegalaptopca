@@ -1718,7 +1718,7 @@ def ejecutar_ajuste_controlado_apertura_dic_2026(
         if nom is None:
             nom = Nomina(
                 codigo=cod_nom,
-                tipo_periodo="AJUSTE_DIAS_PENDIENTES",
+                tipo_periodo="DIAS_PENDIENTES",
                 fecha_inicio=date(2026, 11, 27),
                 fecha_fin=date(2026, 11, 30),
                 tasa_bcv_aplicada=tasa_bcv,

@@ -584,7 +584,7 @@ def obtener_balance_general(
         (
             Decimal(n.total_neto_usd or 0)
             for n in bd.query(Nomina)
-            .filter(Nomina.estado == "BORRADOR", Nomina.tipo_periodo == "AJUSTE_DIAS_PENDIENTES")
+            .filter(Nomina.estado == "BORRADOR", Nomina.tipo_periodo == "DIAS_PENDIENTES")
             .all()
         ),
         Decimal("0"),
