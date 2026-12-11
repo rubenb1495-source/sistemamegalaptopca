@@ -2200,3 +2200,350 @@ def registrar_comisiones_pendientes_nov_2026(
             "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
         },
     }
+
+
+@enrutador.post("/conciliar-efectivo-dic-2026")
+def conciliar_efectivo_dic_2026(
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Conciliación idempotente de Efectivo USD (01/12 al 11/12/2026):
+    1. Traslado efectivo ya recibido de Free Market -> Administración ($1,120.00: 01/12 $500 + 02/12 $405 + 03/12 $145 + 10/12 $70).
+       Deja $25.00 en Free Market (venta hoy 11/12 N-0059).
+    2. Gasto 04/12: Consumo/uso Cristal pagado por Joel ($20.00 Cash Admin).
+    3. Liquidación Danielis Jiménez 05/12 ($240.00 = $240 Cash salida + $100 Cash canje USDT ref 843328 + $100 Binance salida).
+    4. Canje Cash -> PayPal 05/12 ($370.00 Cash Admin salida -> $357.00 PayPal neto + $13.00 comisión cambio).
+    5. Adelanto sueldo ene27 Yeremy 05/12 ($300.00 Cash Admin, PrestamoPersonal).
+    6. Gasto 11/12: Compra rollo térmico NIIMBOT ($10.00 Cash Admin).
+    Resultado exacto: Efectivo Admin = $1,210.00 | Free Market = $25.00 | PayPal = +$357.00 | Binance = -$100.00.
+    """
+    from app.modelos_admin import FacturaGastoFiscal, PrestamoPersonal
+    from app.modelos_finanzas import DireccionPago, EstadoVerificacionPago, Pago
+    from app.rutas.contabilidad import obtener_balance_general
+
+    inst_fm = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == 1).first()
+    inst_admin = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == 5).first()
+    inst_binance = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == 7).first()
+    inst_paypal = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == 10).first()
+    if not all([inst_fm, inst_admin, inst_binance, inst_paypal]):
+        raise HTTPException(status_code=404, detail="Falta alguno de los instrumentos financieros base (1, 5, 7, 10).")
+
+    tasa_ref = Decimal("938.4037")
+    aplicados: list[str] = []
+
+    def _existe_pago(ref: str, direccion: str, inst_id: int) -> bool:
+        return (
+            bd.query(Pago)
+            .filter(
+                Pago.referencia == ref,
+                Pago.direccion == direccion,
+                Pago.instrumento_id == inst_id,
+                Pago.anulado.is_(False),
+            )
+            .first()
+            is not None
+        )
+
+    def _crear_pago(
+        inst: InstrumentoFinanciero,
+        fecha_p: date,
+        direccion: str,
+        monto_usd: Decimal,
+        origen_tipo: str,
+        origen_id: int | None,
+        categoria: str,
+        ref: str,
+        nota: str,
+    ) -> Pago:
+        p = Pago(
+            venta_id=None,
+            compra_id=None,
+            instrumento_id=inst.id,
+            direccion=direccion,
+            fecha=fecha_p,
+            monto_moneda_origen=_q2(monto_usd),
+            moneda_origen=inst.moneda,
+            tasa_bcv=tasa_ref,
+            tasa_usdt=tasa_ref,
+            usd_nominal=_q2(monto_usd),
+            usd_real=_q2(monto_usd),
+            cubre_promo_usd=_q2(monto_usd),
+            referencia=ref,
+            origen_tipo=origen_tipo,
+            origen_id=origen_id,
+            categoria=categoria,
+            nota=nota,
+            estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
+            creado_por_id=usuario_actual.id,
+            anulado=False,
+        )
+        bd.add(p)
+        bd.flush()
+        return p
+
+    # 1. Traslado Free Market -> Administración ($1,120.00: 01/12 $500 + 02/12 $405 + 03/12 $145 + 10/12 $70)
+    ref_tras = "TRAS-FM-ADMIN-DIC26"
+    if not _existe_pago(ref_tras, DireccionPago.SALIDA.value, inst_fm.id):
+        _crear_pago(
+            inst_fm,
+            date(2026, 12, 10),
+            DireccionPago.SALIDA.value,
+            Decimal("1120.00"),
+            "TRASLADO_CAJA_ADMIN",
+            None,
+            "Traslado Caja Tienda -> Administración",
+            ref_tras,
+            "Recepción en Administración de efectivo Free Market (01/12 $500 + 02/12 $405 + 03/12 $145 + 10/12 $70)",
+        )
+        _crear_pago(
+            inst_admin,
+            date(2026, 12, 10),
+            DireccionPago.ENTRADA.value,
+            Decimal("1120.00"),
+            "TRASLADO_CAJA_ADMIN",
+            None,
+            "Traslado Caja Tienda -> Administración",
+            ref_tras,
+            "Recepción en Administración de efectivo Free Market (01/12 $500 + 02/12 $405 + 03/12 $145 + 10/12 $70)",
+        )
+        aplicados.append("Traslado FM -> Admin $1,120.00")
+
+    # 2. Gasto 04/12: Consumo/uso Cristal pagado por Joel ($20.00 Cash Admin)
+    ref_g1 = "CASH-CRISTAL-041226"
+    if not _existe_pago(ref_g1, DireccionPago.SALIDA.value, inst_admin.id):
+        g1 = FacturaGastoFiscal(
+            razon_social="GASTOS CONSUMO Y USO CRISTAL (REEMBOLSO JOEL)",
+            numero_factura=ref_g1,
+            fecha_emision=date(2026, 12, 4),
+            fecha_vencimiento=date(2026, 12, 4),
+            categoria="OTROS",
+            referencia_pago=ref_g1,
+            es_deducible=True,
+            monto_exento_bs=_q2(Decimal("20.00") * tasa_ref),
+            alicuota_iva=Decimal("0.00"),
+            monto_total_bs=_q2(Decimal("20.00") * tasa_ref),
+            tasa_bcv_fecha=tasa_ref,
+            monto_total_usd=Decimal("20.00"),
+            monto_pagado_usd=Decimal("20.00"),
+            estado="PAGADA",
+            observaciones="[Sede: Almacén Cristal] · Gastos 01/12 pagados por Joel: embalaje/vasos/bolsas/ligas $8 + cena Arelis/Jorvys/Joel $12",
+            registrado_por_id=usuario_actual.id,
+        )
+        bd.add(g1)
+        bd.flush()
+        _crear_pago(
+            inst_admin,
+            date(2026, 12, 4),
+            DireccionPago.SALIDA.value,
+            Decimal("20.00"),
+            "GASTO",
+            g1.id,
+            "OTROS",
+            ref_g1,
+            g1.observaciones,
+        )
+        aplicados.append("Gasto Cristal $20.00")
+
+    # 3. Liquidación Danielis Jiménez 05/12 ($240.00 = $240 Cash salida + $100 Cash canje USDT ref 843328 + $100 Binance salida)
+    ref_liq = "CASH-LIQ-DANIELIS-051226"
+    if not _existe_pago(ref_liq, DireccionPago.SALIDA.value, inst_admin.id):
+        g_liq = FacturaGastoFiscal(
+            razon_social="DANIELIS JIMENEZ",
+            numero_factura=ref_liq,
+            fecha_emision=date(2026, 12, 5),
+            fecha_vencimiento=date(2026, 12, 5),
+            categoria="NOMINA",
+            referencia_pago=ref_liq,
+            es_deducible=True,
+            monto_exento_bs=_q2(Decimal("240.00") * tasa_ref),
+            alicuota_iva=Decimal("0.00"),
+            monto_total_bs=_q2(Decimal("240.00") * tasa_ref),
+            tasa_bcv_fecha=tasa_ref,
+            monto_total_usd=Decimal("240.00"),
+            monto_pagado_usd=Decimal("240.00"),
+            estado="PAGADA",
+            observaciones="Cierre laboral Danielis Jiménez · Acuerdo 1 mes sueldo $240 ($140 Cash neto + $100 Binance enviado a Tekio ref 843328)",
+            registrado_por_id=usuario_actual.id,
+        )
+        bd.add(g_liq)
+        bd.flush()
+        _crear_pago(
+            inst_admin,
+            date(2026, 12, 5),
+            DireccionPago.SALIDA.value,
+            Decimal("240.00"),
+            "GASTO",
+            g_liq.id,
+            "NOMINA",
+            ref_liq,
+            "Cierre laboral Danielis Jiménez · Acuerdo 1 mes sueldo $240",
+        )
+        _crear_pago(
+            inst_admin,
+            date(2026, 12, 5),
+            DireccionPago.ENTRADA.value,
+            Decimal("100.00"),
+            "CANJE_DIVISAS",
+            g_liq.id,
+            "Canje Cash/USDT",
+            "843328",
+            "Canje Cash/USDT ref 843328 para pago a Tekio CxC Danielis ($100 retenidos finiquito)",
+        )
+        _crear_pago(
+            inst_binance,
+            date(2026, 12, 5),
+            DireccionPago.SALIDA.value,
+            Decimal("100.00"),
+            "CANJE_DIVISAS",
+            g_liq.id,
+            "Canje Cash/USDT",
+            "843328",
+            "Envío $100 USDT a Binance Tekio por saldo retenido finiquito Danielis",
+        )
+        aplicados.append("Liquidación Danielis $240 ($140 Cash + $100 Binance)")
+
+    # 4. Canje Cash -> PayPal 05/12 ($370.00 Cash Admin salida -> $357.00 PayPal neto + $13.00 comisión)
+    ref_pp = "CANJE-PP-051226"
+    if not _existe_pago(ref_pp, DireccionPago.SALIDA.value, inst_admin.id):
+        g_com = FacturaGastoFiscal(
+            razon_social="COMISION CAMBIO PAYPAL (JOEL CAMPOS / ANDREA / LUIS)",
+            numero_factura=ref_pp,
+            fecha_emision=date(2026, 12, 5),
+            fecha_vencimiento=date(2026, 12, 5),
+            categoria="OTROS",
+            referencia_pago=ref_pp,
+            es_deducible=True,
+            monto_exento_bs=_q2(Decimal("13.00") * tasa_ref),
+            alicuota_iva=Decimal("0.00"),
+            monto_total_bs=_q2(Decimal("13.00") * tasa_ref),
+            tasa_bcv_fecha=tasa_ref,
+            monto_total_usd=Decimal("13.00"),
+            monto_pagado_usd=Decimal("13.00"),
+            estado="PAGADA",
+            observaciones="Comisión cambio Cash/PayPal ($370.00 Cash -> $357.00 neto PayPal)",
+            registrado_por_id=usuario_actual.id,
+        )
+        bd.add(g_com)
+        bd.flush()
+        _crear_pago(
+            inst_admin,
+            date(2026, 12, 5),
+            DireccionPago.SALIDA.value,
+            Decimal("370.00"),
+            "CANJE_DIVISAS",
+            g_com.id,
+            "Canje Cash/PayPal",
+            ref_pp,
+            "Cambio Cash/PayPal Joel Campos (Andrea/Luis) $370 -> $357 neto PayPal",
+        )
+        _crear_pago(
+            inst_paypal,
+            date(2026, 12, 5),
+            DireccionPago.ENTRADA.value,
+            Decimal("357.00"),
+            "CANJE_DIVISAS",
+            g_com.id,
+            "Canje Cash/PayPal",
+            ref_pp,
+            "Ingreso neto $357.00 PayPal por cambio Cash/PayPal $370",
+        )
+        aplicados.append("Canje Cash -> PayPal ($370 -> $357 neto)")
+
+    # 5. Adelanto sueldo ene27 Yeremy 05/12 ($300.00 Cash Admin)
+    ref_yer = "CASH-ADEL-YEREMY-051226"
+    if not _existe_pago(ref_yer, DireccionPago.SALIDA.value, inst_admin.id):
+        yeremy = bd.query(Usuario).filter(Usuario.nombre.ilike("%YEREMY%")).first()
+        yeremy_id = yeremy.id if yeremy is not None else usuario_actual.id
+        p_yer = _crear_pago(
+            inst_admin,
+            date(2026, 12, 5),
+            DireccionPago.SALIDA.value,
+            Decimal("300.00"),
+            "ADELANTO_SUELDO",
+            None,
+            "Adelanto de Sueldo",
+            ref_yer,
+            "Adelanto sueldo ene27 YEREMY (resta por cobrar $700)",
+        )
+        bd.add(
+            PrestamoPersonal(
+                usuario_id=yeremy_id,
+                tipo="ADELANTO",
+                fecha=date(2026, 12, 5),
+                monto_original_usd=Decimal("300.00"),
+                saldo_pendiente_usd=Decimal("300.00"),
+                estado="PENDIENTE",
+                pago_id=p_yer.id,
+                referencia=ref_yer,
+                nota="Adelanto sueldo ene27 Yeremy (resta por cobrar $700)",
+                creado_por_id=usuario_actual.id,
+            )
+        )
+        aplicados.append("Adelanto Yeremy $300.00")
+
+    # 6. Gasto 11/12: Compra rollo térmico NIIMBOT ($10.00 Cash Admin)
+    ref_niim = "CASH-NIIMBOT-111226"
+    if not _existe_pago(ref_niim, DireccionPago.SALIDA.value, inst_admin.id):
+        g_niim = FacturaGastoFiscal(
+            razon_social="COMPRA ROLLO TERMICO IMPRESORA NIIMBOT",
+            numero_factura=ref_niim,
+            fecha_emision=date(2026, 12, 11),
+            fecha_vencimiento=date(2026, 12, 11),
+            categoria="OTROS",
+            referencia_pago=ref_niim,
+            es_deducible=True,
+            monto_exento_bs=_q2(Decimal("10.00") * tasa_ref),
+            alicuota_iva=Decimal("0.00"),
+            monto_total_bs=_q2(Decimal("10.00") * tasa_ref),
+            tasa_bcv_fecha=tasa_ref,
+            monto_total_usd=Decimal("10.00"),
+            monto_pagado_usd=Decimal("10.00"),
+            estado="PAGADA",
+            observaciones="Compra de rollo térmico para uso en impresora NIIMBOT (etiquetado mercancía)",
+            registrado_por_id=usuario_actual.id,
+        )
+        bd.add(g_niim)
+        bd.flush()
+        _crear_pago(
+            inst_admin,
+            date(2026, 12, 11),
+            DireccionPago.SALIDA.value,
+            Decimal("10.00"),
+            "GASTO",
+            g_niim.id,
+            "OTROS",
+            ref_niim,
+            g_niim.observaciones,
+        )
+        aplicados.append("Gasto Rollo NIIMBOT $10.00")
+
+    bd.commit()
+
+    # Calcular saldos finales en vivo
+    def _saldo_inst(inst: InstrumentoFinanciero) -> float:
+        pagos_i = (
+            bd.query(Pago)
+            .filter(Pago.instrumento_id == inst.id, Pago.anulado.is_(False))
+            .all()
+        )
+        neto = Decimal("0")
+        for p in pagos_i:
+            m = Decimal(p.monto_moneda_origen or 0)
+            neto += m if p.direccion == DireccionPago.ENTRADA.value else -m
+        return float(_q2(Decimal(inst.saldo_inicial or 0) + neto))
+
+    bal = obtener_balance_general(_usuario=usuario_actual, bd=bd)
+    return {
+        "ok": True,
+        "movimientos_aplicados": aplicados,
+        "saldos_actualizados": {
+            "efectivo_admin_usd": _saldo_inst(inst_admin),
+            "efectivo_free_market_usd": _saldo_inst(inst_fm),
+            "paypal_usd": _saldo_inst(inst_paypal),
+            "binance_usdt": _saldo_inst(inst_binance),
+        },
+        "balance_general": {
+            "ecuacion_cuadrada": bal["ecuacion_cuadrada"],
+            "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
+        },
+    }
