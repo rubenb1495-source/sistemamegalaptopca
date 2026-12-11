@@ -324,7 +324,18 @@ def obtener_resumen_direccion(
             pct = Decimal("0")
         comisiones_pendientes_usd += base_v * pct
 
-    total_cxp_usd = consignaciones_por_pagar + comisiones_pendientes_usd + compras_pendientes_usd
+    from app.modelos_finanzas import CuentaPorPagar
+
+    cxp_proveedores_usd = sum(
+        (
+            Decimal(c.monto_pendiente_usd or 0)
+            for c in bd.query(CuentaPorPagar)
+            .filter(CuentaPorPagar.estado.in_(["PENDIENTE", "PARCIAL"]))
+            .all()
+        ),
+        Decimal("0"),
+    )
+    total_cxp_usd = consignaciones_por_pagar + cxp_proveedores_usd + comisiones_pendientes_usd + compras_pendientes_usd
 
     # 4, 5 y 6. Ventas del Periodo (Top 10, Por Asesor, Por Tienda)
     ventas_q = (

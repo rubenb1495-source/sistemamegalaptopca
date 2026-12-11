@@ -1514,3 +1514,311 @@ def cargar_saldos_iniciales_apertura(
         "total_usd": float(_q2(total_usd)),
         "asiento_id": asiento_id,
     }
+
+
+@enrutador.post("/ajuste-controlado-dic-2026")
+def ejecutar_ajuste_controlado_apertura_dic_2026(
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Corrección controlada e idempotente de saldos de apertura (01/12/2026), CxC/CxP y 4 días pendientes de Ariadna.
+    No modifica ni borra ventas, compras ni movimientos operativos registrados en diciembre.
+    """
+    from app.modelos_admin import Nomina, NominaDetalle
+    from app.modelos_contabilidad import AsientoContable, AsientoDetalle
+    from app.modelos_finanzas import (
+        CuentaPorCobrar,
+        CuentaPorPagar,
+        EstadoCuentaPorCobrar,
+        InstrumentoFinanciero,
+        MonedaInstrumento,
+        Pago,
+        TipoCuentaPorCobrar,
+        TipoMovimientoPago,
+    )
+    from app.modelos import TasaDiaria
+    from app.modelos_logistica import Tercero, TipoTercero
+    from app.rutas.contabilidad import obtener_balance_general
+
+    fecha_ap = date(2026, 12, 1)
+    tasa_obj = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= fecha_ap)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+        or bd.query(TasaDiaria).order_by(TasaDiaria.fecha.desc()).first()
+    )
+    tasa_bcv = Decimal(str(tasa_obj.tasa_bcv)) if (tasa_obj and tasa_obj.tasa_bcv) else Decimal("1")
+
+    # 1. Instrumentos Financieros (crear faltantes y actualizar solo saldo_inicial)
+    objetivos_inst: list[dict[str, Any]] = [
+        {"match": ["efectivo divisas administración", "efectivo divisas administracion"], "nombre_crear": "Efectivo divisas Administración", "moneda": MonedaInstrumento.USD.value, "saldo": Decimal("790.00")},
+        {"match": ["bancamiga (pago móvil", "bancamiga (pago movil"], "nombre_crear": "Bancamiga (Pago Móvil / Punto de Venta)", "moneda": MonedaInstrumento.BS.value, "saldo": Decimal("28514.76")},
+        {"match": ["bancamiga jurídica", "bancamiga juridica"], "nombre_crear": "Bancamiga Jurídica MegaLaptop", "moneda": MonedaInstrumento.BS.value, "saldo": Decimal("9220.12")},
+        {"match": ["provincial jurídico", "provincial juridico", "provincial jurídica", "provincial juridica"], "nombre_crear": "Banco Provincial Jurídico", "moneda": MonedaInstrumento.BS.value, "saldo": Decimal("10954.44")},
+        {"match": ["paypal"], "nombre_crear": "PayPal", "moneda": MonedaInstrumento.USD.value, "saldo": Decimal("744.52")},
+        {"match": ["zinli"], "nombre_crear": "Zinli", "moneda": MonedaInstrumento.USD.value, "saldo": Decimal("0.00")},
+        {"match": ["banesco panamá", "banesco panama"], "nombre_crear": "Banesco Panamá", "moneda": MonedaInstrumento.USD.value, "saldo": Decimal("0.00")},
+        {"match": ["zelle joel"], "nombre_crear": "Zelle Joel", "moneda": MonedaInstrumento.USD.value, "saldo": Decimal("0.00")},
+        {"match": ["zelle rostine"], "nombre_crear": "Zelle Rostine", "moneda": MonedaInstrumento.USD.value, "saldo": Decimal("1915.00")},
+        {"match": ["binance"], "nombre_crear": "Binance", "moneda": MonedaInstrumento.USDT.value, "saldo": Decimal("1498.85")},
+    ]
+
+    todos_inst = bd.query(InstrumentoFinanciero).all()
+    pagos_validos = bd.query(Pago).filter(Pago.anulado.is_(False)).all()
+    neto_por_inst: dict[int, Decimal] = {}
+    for p in pagos_validos:
+        sig = Decimal("-1") if p.tipo_movimiento == TipoMovimientoPago.EGRESO.value else Decimal("1")
+        neto_por_inst[p.instrumento_id] = neto_por_inst.get(p.instrumento_id, Decimal("0")) + (Decimal(p.monto_moneda_origen or 0) * sig)
+
+    instrumentos_reporte: list[dict[str, Any]] = []
+    total_cajas_ap_usd = Decimal("0.00")
+
+    for obj in objetivos_inst:
+        encontrado = None
+        for inst in todos_inst:
+            nl = (inst.nombre or "").strip().lower()
+            if any(m in nl for m in obj["match"]):
+                encontrado = inst
+                break
+        creado = False
+        if encontrado is None:
+            encontrado = InstrumentoFinanciero(
+                nombre=obj["nombre_crear"],
+                moneda=obj["moneda"],
+                tipo_precio="REGULAR" if obj["moneda"] == MonedaInstrumento.BS.value else "PROMO",
+                tipo_instrumento="BANCO" if obj["moneda"] == MonedaInstrumento.BS.value else "DIGITAL",
+                es_liquido=True,
+                activo_tesoreria=True,
+                saldo_inicial=obj["saldo"],
+                activo=True,
+            )
+            bd.add(encontrado)
+            bd.flush()
+            todos_inst.append(encontrado)
+            creado = True
+        else:
+            encontrado.saldo_inicial = obj["saldo"]
+            encontrado.activo = True
+            encontrado.es_liquido = True
+            encontrado.activo_tesoreria = True
+
+        mov_neto = _q2(neto_por_inst.get(encontrado.id, Decimal("0")))
+        saldo_actual = _q2(obj["saldo"] + mov_neto)
+        if encontrado.moneda == MonedaInstrumento.BS.value and tasa_bcv > 0:
+            ap_usd = _q2(obj["saldo"] / tasa_bcv)
+        else:
+            ap_usd = _q2(obj["saldo"])
+        total_cajas_ap_usd += ap_usd
+
+        instrumentos_reporte.append(
+            {
+                "id": encontrado.id,
+                "nombre": encontrado.nombre,
+                "moneda": encontrado.moneda,
+                "creado": creado,
+                "saldo_inicial": float(_q2(obj["saldo"])),
+                "movimientos_dic": float(mov_neto),
+                "saldo_actual": float(saldo_actual),
+            }
+        )
+
+    # 2. CxC de Apertura (Tekio, Alejandra, Alfa)
+    def _asegurar_tercero(nombre: str) -> Tercero:
+        t = bd.query(Tercero).filter(func.lower(Tercero.nombre) == nombre.lower()).first()
+        if t is None:
+            t = Tercero(nombre=nombre, tipo=TipoTercero.CLIENTE.value, activo=True)
+            bd.add(t)
+            bd.flush()
+        return t
+
+    cxc_objetivos = [
+        {"ref": "APERTURA-CXC-TEKIO-20261201", "cliente": "Tekio", "monto": Decimal("10978.34"), "estado": EstadoCuentaPorCobrar.PENDIENTE.value},
+        {"ref": "APERTURA-CXC-ALEJANDRA-20261201", "cliente": "Alejandra", "monto": Decimal("50.00"), "estado": EstadoCuentaPorCobrar.PENDIENTE.value},
+        {"ref": "APERTURA-CXC-ALFA-20261201", "cliente": "Alfa", "monto": Decimal("0.00"), "estado": EstadoCuentaPorCobrar.PAGADA.value},
+    ]
+    cxc_reporte: list[dict[str, Any]] = []
+    total_cxc_ap_usd = Decimal("0.00")
+    for item in cxc_objetivos:
+        terc = _asegurar_tercero(item["cliente"])
+        cxc = bd.query(CuentaPorCobrar).filter(CuentaPorCobrar.nro_nota_anterior == item["ref"]).first()
+        if cxc is None:
+            cxc = CuentaPorCobrar(
+                venta_id=None,
+                tipo=TipoCuentaPorCobrar.CLIENTE.value,
+                cliente_id=terc.id,
+                nro_nota_anterior=item["ref"],
+                fecha_venta_original=fecha_ap,
+                monto_original_usd=item["monto"],
+                saldo_pendiente_usd=item["monto"],
+                observaciones=f"Saldo inicial CxC Apertura 01/12/2026 · {item['cliente']}",
+                estado=item["estado"],
+            )
+            bd.add(cxc)
+            bd.flush()
+        else:
+            cxc.cliente_id = terc.id
+            cxc.monto_original_usd = item["monto"]
+            cxc.saldo_pendiente_usd = item["monto"]
+            cxc.estado = item["estado"]
+        total_cxc_ap_usd += item["monto"]
+        cxc_reporte.append(
+            {
+                "id": cxc.id,
+                "cliente": item["cliente"],
+                "monto_original_usd": float(cxc.monto_original_usd),
+                "saldo_pendiente_usd": float(cxc.saldo_pendiente_usd),
+                "estado": cxc.estado,
+            }
+        )
+
+    # CxP Yeremi — Equipos a consignación ($9,713.19)
+    ref_yeremi = "APERTURA-CXP-YEREMI-20261201"
+    monto_yeremi = Decimal("9713.19")
+    cxp_y = bd.query(CuentaPorPagar).filter(CuentaPorPagar.referencia == ref_yeremi).first()
+    if cxp_y is None:
+        cxp_y = CuentaPorPagar(
+            proveedor_nombre="Yeremi",
+            concepto="Equipos a consignación (Apertura 01/12/2026)",
+            referencia=ref_yeremi,
+            fecha_vencimiento=date(2026, 12, 31),
+            monto_original_usd=monto_yeremi,
+            monto_pendiente_usd=monto_yeremi,
+            estado="PENDIENTE",
+            origen_tipo="CONSIGNACION",
+        )
+        bd.add(cxp_y)
+        bd.flush()
+    else:
+        cxp_y.monto_original_usd = monto_yeremi
+        cxp_y.monto_pendiente_usd = monto_yeremi
+        cxp_y.estado = "PENDIENTE"
+
+    cxp_reporte = {
+        "id": cxp_y.id,
+        "proveedor_nombre": cxp_y.proveedor_nombre,
+        "concepto": cxp_y.concepto,
+        "monto_original_usd": float(cxp_y.monto_original_usd),
+        "monto_pendiente_usd": float(cxp_y.monto_pendiente_usd),
+        "estado": cxp_y.estado,
+    }
+
+    # 3. 4 Días Pendientes de Nómina — Ariadna (27, 28, 29 y 30 de noviembre 2026)
+    ariadna = bd.query(Usuario).filter(func.lower(Usuario.nombre).like("%ariadna%")).first()
+    nomina_ariadna_reporte: dict[str, Any] = {}
+    monto_ariadna = Decimal("0.00")
+    if ariadna is not None:
+        sal_mensual = _q2(Decimal(ariadna.salario_base_usd or 0))
+        tarifa_diaria = _q2(sal_mensual / Decimal("30")) if sal_mensual > 0 else Decimal("0.00")
+        monto_ariadna = _q2(tarifa_diaria * Decimal("4"))
+        monto_ariadna_bs = _q2(monto_ariadna * tasa_bcv)
+
+        cod_nom = "NOM-PEND-NOV26-ARIADNA"
+        nom = bd.query(Nomina).filter(Nomina.codigo == cod_nom).first()
+        if nom is None:
+            nom = Nomina(
+                codigo=cod_nom,
+                tipo_periodo="AJUSTE_DIAS_PENDIENTES",
+                fecha_inicio=date(2026, 11, 27),
+                fecha_fin=date(2026, 11, 30),
+                tasa_bcv_aplicada=tasa_bcv,
+                total_asignaciones_usd=monto_ariadna,
+                total_deducciones_usd=Decimal("0.00"),
+                total_neto_usd=monto_ariadna,
+                estado="BORRADOR",
+                observaciones="4 días pendientes de pago (27, 28, 29 y 30 de noviembre 2026) · Ariadna",
+                creado_por_id=usuario_actual.id,
+            )
+            bd.add(nom)
+            bd.flush()
+            bd.add(
+                NominaDetalle(
+                    nomina_id=nom.id,
+                    personal_id=ariadna.id,
+                    nombre_trabajador=ariadna.nombre,
+                    cargo=ariadna.cargo or ariadna.rol,
+                    salario_periodo_usd=monto_ariadna,
+                    cestaticket_usd=Decimal("0.00"),
+                    bonos_extras_usd=Decimal("0.00"),
+                    ivss_usd=Decimal("0.00"),
+                    rpe_usd=Decimal("0.00"),
+                    faov_usd=Decimal("0.00"),
+                    otras_deducciones_usd=Decimal("0.00"),
+                    neto_pagar_usd=monto_ariadna,
+                    neto_pagar_bs=monto_ariadna_bs,
+                    observacion="4 días pendientes de pago: 27, 28, 29 y 30 de noviembre 2026",
+                )
+            )
+        else:
+            nom.total_asignaciones_usd = monto_ariadna
+            nom.total_neto_usd = monto_ariadna
+            det = bd.query(NominaDetalle).filter(NominaDetalle.nomina_id == nom.id, NominaDetalle.personal_id == ariadna.id).first()
+            if det is not None:
+                det.salario_periodo_usd = monto_ariadna
+                det.neto_pagar_usd = monto_ariadna
+                det.neto_pagar_bs = monto_ariadna_bs
+        nomina_ariadna_reporte = {
+            "nomina_id": nom.id,
+            "codigo": nom.codigo,
+            "trabajador": ariadna.nombre,
+            "dias_pendientes": 4,
+            "fechas": "27, 28, 29 y 30 de noviembre 2026",
+            "salario_mensual_usd": float(sal_mensual),
+            "salario_diario_usd": float(tarifa_diaria),
+            "monto_total_usd": float(monto_ariadna),
+            "estado": nom.estado,
+        }
+
+    # 4. Asiento de Apertura en 3.1.01 (idempotente)
+    asientos_prev = bd.query(AsientoContable).filter(AsientoContable.origen_tipo == "APERTURA_AJUSTE_DIC2026").all()
+    for ap_old in asientos_prev:
+        bd.query(AsientoDetalle).filter(AsientoDetalle.asiento_id == ap_old.id).delete()
+        bd.delete(ap_old)
+    bd.flush()
+
+    total_activos_ap = _q2(total_cajas_ap_usd + total_cxc_ap_usd)
+    total_pasivos_ap = _q2(monto_yeremi + monto_ariadna)
+    capital_neto_ap = _q2(total_activos_ap - total_pasivos_ap)
+
+    lineas_ap: list[dict[str, Any]] = []
+    if total_cajas_ap_usd > 0:
+        lineas_ap.append({"cuenta_codigo": "1.1.01", "debe_usd": total_cajas_ap_usd, "haber_usd": Decimal("0"), "nota": "Saldos iniciales Cajas y Bancos 01/12/2026"})
+    if total_cxc_ap_usd > 0:
+        lineas_ap.append({"cuenta_codigo": "1.1.02", "debe_usd": total_cxc_ap_usd, "haber_usd": Decimal("0"), "nota": "CxC Apertura 01/12/2026 (Tekio, Alejandra, Alfa)"})
+    if monto_yeremi > 0:
+        lineas_ap.append({"cuenta_codigo": "2.1.01", "debe_usd": Decimal("0"), "haber_usd": monto_yeremi, "nota": "CxP Yeremi · Equipos a consignación apertura"})
+    if monto_ariadna > 0:
+        lineas_ap.append({"cuenta_codigo": "2.1.03", "debe_usd": Decimal("0"), "haber_usd": monto_ariadna, "nota": "Nómina pendiente Ariadna (4 días nov 2026)"})
+    if capital_neto_ap >= 0:
+        lineas_ap.append({"cuenta_codigo": "3.1.01", "debe_usd": Decimal("0"), "haber_usd": capital_neto_ap, "nota": "Contrapartida Capital Inicial Apertura 01/12/2026"})
+    else:
+        lineas_ap.append({"cuenta_codigo": "3.1.01", "debe_usd": abs(capital_neto_ap), "haber_usd": Decimal("0"), "nota": "Ajuste Capital Inicial Apertura 01/12/2026"})
+
+    asiento_ap = crear_asiento_contable(
+        bd=bd,
+        usuario=usuario_actual,
+        fecha_op=fecha_ap,
+        descripcion="Corrección controlada de Apertura 01/12/2026 (Cajas, CxC, CxP Yeremi, Nómina Ariadna)",
+        origen_tipo="APERTURA_AJUSTE_DIC2026",
+        origen_id="2026-12-01",
+        lineas=lineas_ap,
+    )
+    bd.commit()
+
+    bal = obtener_balance_general(_usuario=usuario_actual, bd=bd)
+    return {
+        "ok": True,
+        "asiento_id": asiento_ap.id,
+        "tasa_bcv_aplicada": float(tasa_bcv),
+        "instrumentos": instrumentos_reporte,
+        "cxc": cxc_reporte,
+        "cxp_yeremi": cxp_reporte,
+        "nomina_ariadna": nomina_ariadna_reporte,
+        "balance_general": {
+            "activos_usd": bal["activos"]["total_usd"],
+            "pasivos_usd": bal["pasivos"]["total_usd"],
+            "patrimonio_usd": bal["patrimonio"]["total_usd"],
+            "ecuacion_cuadrada": bal["ecuacion_cuadrada"],
+            "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
+        },
+    }

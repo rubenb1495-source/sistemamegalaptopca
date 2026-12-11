@@ -555,7 +555,19 @@ def obtener_balance_general(
         Decimal("0"),
     )
     consignaciones_pend = max(Decimal("0"), consignaciones_vend - abonos_consignacion)
-    cxp_total = cxp_gastos + consignaciones_pend
+    from app.modelos_finanzas import CuentaPorPagar
+    from app.modelos_admin import Nomina
+
+    cxp_proveedores = sum(
+        (
+            Decimal(c.monto_pendiente_usd or 0)
+            for c in bd.query(CuentaPorPagar)
+            .filter(CuentaPorPagar.estado.in_(["PENDIENTE", "PARCIAL"]))
+            .all()
+        ),
+        Decimal("0"),
+    )
+    cxp_total = cxp_gastos + consignaciones_pend + cxp_proveedores
 
     # 2.1.02 Comisiones por pagar
     com_pend = Decimal("0")
@@ -563,11 +575,21 @@ def obtener_balance_general(
         pct = Decimal("0.08") if v.origen_venta == OrigenVenta.LEAD.value else (Decimal("0.05") if (v.asesor and v.asesor.rol == "ENCARGADO_TIENDA") else (Decimal("0.02") if (v.asesor and v.asesor.rol == "ASESORA") else Decimal("0")))
         com_pend += Decimal(v.total_promo_usd or 0) * pct
 
-    # 2.1.03 Impuestos por pagar
+    # 2.1.03 Impuestos y Obligaciones Laborales por pagar
     imp_pend = sum(
         (Decimal(o.monto_estimado_usd or 0) for o in bd.query(ObligacionLegal).filter(ObligacionLegal.estado == "PENDIENTE").all()),
         Decimal("0"),
     )
+    nomina_pend_ajuste = sum(
+        (
+            Decimal(n.total_neto_usd or 0)
+            for n in bd.query(Nomina)
+            .filter(Nomina.estado == "BORRADOR", Nomina.tipo_periodo == "AJUSTE_DIAS_PENDIENTES")
+            .all()
+        ),
+        Decimal("0"),
+    )
+    imp_pend = imp_pend + nomina_pend_ajuste
     # 2.2.01 Préstamos por pagar
     prestamos_pend = sum(
         (Decimal(pr.saldo_capital_usd or 0) for pr in bd.query(PrestamoFinanciamiento).filter(PrestamoFinanciamiento.estado == "ACTIVO").all()),
