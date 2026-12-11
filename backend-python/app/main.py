@@ -623,6 +623,8 @@ def asegurar_columnas_compatibles() -> None:
             ("version_etiqueta", "INTEGER NOT NULL DEFAULT 1"),
             ("etiqueta_impresa_en", "TIMESTAMP NULL"),
             ("estante_ubicacion", "VARCHAR(40) NULL"),
+            ("especificaciones_verificadas", "BOOLEAN NOT NULL DEFAULT TRUE"),
+            ("serial_provisional", "BOOLEAN NOT NULL DEFAULT FALSE"),
         ):
             if col_et not in columnas_eq_et:
                 with motor.begin() as conexion:
@@ -652,6 +654,25 @@ def asegurar_columnas_compatibles() -> None:
                     ultimo_serial VARCHAR(120) NOT NULL DEFAULT '',
                     ultimo_evento_id INTEGER NOT NULL DEFAULT 0,
                     actualizado_en TIMESTAMP NULL,
+                    creado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+        )
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS compra_recepcion_unidades (
+                    id {tipo_pk},
+                    compra_id INTEGER NOT NULL REFERENCES compras(id),
+                    equipo_id INTEGER NULL REFERENCES equipos(id),
+                    serial_esperado VARCHAR(100) NOT NULL DEFAULT '',
+                    serial_recibido VARCHAR(100) NOT NULL DEFAULT '',
+                    modelo_esperado VARCHAR(160) NOT NULL DEFAULT '',
+                    modelo_recibido VARCHAR(160) NOT NULL DEFAULT '',
+                    estado_unidad VARCHAR(30) NOT NULL DEFAULT 'RECIBIDO',
+                    discrepancia TEXT NOT NULL DEFAULT '',
+                    recibido_por_id INTEGER NULL REFERENCES usuarios(id),
                     creado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """

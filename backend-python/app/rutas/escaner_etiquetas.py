@@ -389,6 +389,135 @@ def obtener_mi_sesion_escaner_permanente(
     return _obtener_o_crear_sesion_escaner(bd, usuario_actual, regenerar=False)
 
 
+class FichaTecnicaEquipoEntrada(BaseModel):
+    serial: str | None = Field(default=None, max_length=100)
+    modelo: str | None = Field(default=None, max_length=160)
+    configuracion: str | None = Field(default=None, max_length=255)
+    ram: str | None = Field(default=None, max_length=120)
+    ram_detectada: str | None = Field(default=None, max_length=200)
+    almacenamiento: str | None = Field(default=None, max_length=120)
+    disco_detectado: str | None = Field(default=None, max_length=255)
+    gpu_video: str | None = Field(default=None, max_length=160)
+    windows_os: str | None = Field(default=None, max_length=160)
+    licencia_bios: str | None = Field(default=None, max_length=120)
+    bateria_salud_real: str | None = Field(default=None, max_length=120)
+    observaciones_tecnico: str | None = Field(default=None, max_length=1000)
+    especificaciones_verificadas: bool | None = None
+
+
+@enrutador.patch("/inventario/equipos/{id_o_serial}/ficha-tecnica")
+def actualizar_ficha_tecnica_equipo(
+    id_o_serial: str,
+    datos: FichaTecnicaEquipoEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ETIQUETA_PDF)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Completa o corrige la ficha técnica en Preparación y permite reemplazar un serial provisional PROV-... con auditoría."""
+    from app.modelos_logistica import HistorialProcesoEquipo
+    from app.rutas.administracion import registrar_auditoria
+
+    equipo = _buscar_equipo_por_id_o_serial(bd, id_o_serial)
+    serial_ant = equipo.serial
+    antes = {
+        "serial": equipo.serial,
+        "serial_provisional": bool(getattr(equipo, "serial_provisional", False)),
+        "modelo": equipo.modelo,
+        "configuracion": equipo.configuracion,
+        "ram_detectada": equipo.ram_detectada,
+        "disco_detectado": equipo.disco_detectado,
+        "especificaciones_verificadas": bool(getattr(equipo, "especificaciones_verificadas", True)),
+    }
+
+    serial_cambio = False
+    if datos.serial is not None:
+        sn_nuevo = _normalizar_serial(datos.serial)
+        if not sn_nuevo:
+            raise HTTPException(status_code=400, detail="El serial no puede quedar vacío.")
+        if sn_nuevo != equipo.serial:
+            dup = (
+                bd.query(Equipo)
+                .filter(func.upper(Equipo.serial) == sn_nuevo, Equipo.id != equipo.id)
+                .first()
+            )
+            if dup is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"El serial '{sn_nuevo}' ya está registrado en otro equipo (ID {dup.id}).",
+                )
+            equipo.serial = sn_nuevo
+            serial_cambio = True
+            if not sn_nuevo.startswith("PROV-"):
+                equipo.serial_provisional = False
+
+    if datos.modelo is not None and datos.modelo.strip():
+        equipo.modelo = datos.modelo.strip()
+    if datos.configuracion is not None:
+        equipo.configuracion = datos.configuracion.strip()
+    ram_val = datos.ram if datos.ram is not None else datos.ram_detectada
+    if ram_val is not None:
+        equipo.ram_detectada = ram_val.strip()
+    disco_val = datos.almacenamiento if datos.almacenamiento is not None else datos.disco_detectado
+    if disco_val is not None:
+        equipo.disco_detectado = disco_val.strip()
+    if datos.gpu_video is not None:
+        equipo.gpu_video = datos.gpu_video.strip()
+    if datos.windows_os is not None:
+        equipo.windows_os = datos.windows_os.strip()
+    if datos.licencia_bios is not None:
+        equipo.licencia_bios = datos.licencia_bios.strip()
+    if datos.bateria_salud_real is not None:
+        equipo.bateria_salud_real = datos.bateria_salud_real.strip()
+    if datos.observaciones_tecnico is not None:
+        equipo.observaciones_tecnico = datos.observaciones_tecnico.strip()
+    if datos.especificaciones_verificadas is not None:
+        equipo.especificaciones_verificadas = bool(datos.especificaciones_verificadas)
+    else:
+        equipo.especificaciones_verificadas = True
+
+    if serial_cambio:
+        bd.add(
+            HistorialProcesoEquipo(
+                equipo_id=equipo.id,
+                estado_anterior=equipo.estado,
+                estado_nuevo=equipo.estado,
+                usuario_id=usuario_actual.id,
+                nota=f"Reemplazo de serial en ficha técnica: {serial_ant} → {equipo.serial}",
+            )
+        )
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "TALLER_FICHA",
+        "ACTUALIZAR_FICHA_TECNICA",
+        equipo.id,
+        datos_anteriores=antes,
+        datos_nuevos={
+            "serial": equipo.serial,
+            "serial_provisional": bool(equipo.serial_provisional),
+            "modelo": equipo.modelo,
+            "configuracion": equipo.configuracion,
+            "ram_detectada": equipo.ram_detectada,
+            "disco_detectado": equipo.disco_detectado,
+            "especificaciones_verificadas": bool(equipo.especificaciones_verificadas),
+        },
+    )
+    bd.commit()
+    return {
+        "id": equipo.id,
+        "serial": equipo.serial,
+        "serial_cambio": serial_cambio,
+        "serial_provisional": bool(equipo.serial_provisional),
+        "modelo": equipo.modelo,
+        "configuracion": equipo.configuracion,
+        "ram_detectada": equipo.ram_detectada,
+        "disco_detectado": equipo.disco_detectado,
+        "especificaciones_verificadas": bool(equipo.especificaciones_verificadas),
+        "version_etiqueta": int(equipo.version_etiqueta or 1),
+        "etiqueta_pdf_url": f"/api/inventario/equipos/{equipo.serial}/etiqueta-pdf?formato=termica",
+    }
+
+
 @enrutador.post("/ventas/escaner-sesion", status_code=status.HTTP_201_CREATED)
 def crear_sesion_escaner_movil(
     regenerar: bool = Query(default=False),

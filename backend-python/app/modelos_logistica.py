@@ -244,6 +244,8 @@ class Equipo(Base):
     nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
     version_etiqueta: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     etiqueta_impresa_en: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    especificaciones_verificadas: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    serial_provisional: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     articulo = relationship("CatalogoArticulo")
