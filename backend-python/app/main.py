@@ -17,7 +17,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, escaner_etiquetas, estantes_cristal, finanzas, flujo_importacion, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, escaner_etiquetas, estantes_cristal, finanzas, flujo_importacion, inventario_exportar, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -1031,3 +1031,4 @@ app.include_router(operaciones_rapidas.enrutador)
 app.include_router(escaner_etiquetas.enrutador)
 app.include_router(componentes_danados.enrutador)
 app.include_router(estantes_cristal.enrutador)
+app.include_router(inventario_exportar.enrutador)

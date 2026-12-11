@@ -25,6 +25,9 @@ import PanelPreciosPorModelo from "@/components/PanelPreciosPorModelo";
 import PanelReporteDiarioEquipos from "@/components/PanelReporteDiarioEquipos";
 import PanelComponentesDanados from "@/components/PanelComponentesDanados";
 import ModalEstantesCristal from "@/components/ModalEstantesCristal";
+import ModalExportarInventario, {
+  type TipoExportInventario,
+} from "@/components/ModalExportarInventario";
 import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 import {
   ErrorApi,
@@ -74,6 +77,9 @@ export default function PaginaInventario() {
   const permisos = usePermisos();
   const verCostos = permisos.puedeVerCostos;
   const esDireccion = usuario?.rol === "DIRECCION";
+  const puedeExportarConCosto =
+    usuario?.rol === "DIRECCION" || usuario?.rol === "ADMINISTRACION";
+  const [modalExportarAbierto, setModalExportarAbierto] = useState(false);
   const puedeEditarInventario = puedeEditarModulo(
     usuario?.permisos_efectivos,
     "inventario_equipos",
@@ -542,16 +548,11 @@ export default function PaginaInventario() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() =>
-              void descargarExcelApi(
-                "/api/inventario/equipos/excel",
-                "Inventario_Equipos_MegaLaptop.xlsx"
-              )
-            }
+            onClick={() => setModalExportarAbierto(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-600 hover:text-white text-xs font-bold cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4" />
-            Exportar Excel
+            Exportar Inventario
           </button>
           {puedeSolicitarAjuste && (
             <button
@@ -1633,6 +1634,47 @@ export default function PaginaInventario() {
           </div>
         </div>
       )}
+
+      <ModalExportarInventario
+        abierto={modalExportarAbierto}
+        alCerrar={() => setModalExportarAbierto(false)}
+        tipoInicial={((): TipoExportInventario => {
+          if (pestana === "equipos" || pestana === "precios_modelo") return "equipos";
+          if (pestana === "kardex") {
+            if (filtroTipoComp === "COMPONENTE") return "componentes";
+            if (filtroTipoComp === "ACCESORIO") return "accesorios";
+            return "todos";
+          }
+          return "todos";
+        })()}
+        puedeVerCostos={puedeExportarConCosto}
+        filtros={{
+          ubicacion_id: pestana === "kardex" ? filtroSucursalComp || null : filtroSucursal || null,
+          estado: pestana === "equipos" ? filtroEstado || null : null,
+          estante: pestana === "equipos" ? filtroEstante || null : null,
+          busqueda: pestana === "kardex" ? busquedaComp || null : busqueda || null,
+        }}
+        resumenFiltros={
+          [
+            (pestana === "kardex" ? filtroSucursalComp : filtroSucursal)
+              ? `Sede: ${
+                  sucursales.find(
+                    (s) => String(s.id) === String(pestana === "kardex" ? filtroSucursalComp : filtroSucursal)
+                  )?.nombre || "Seleccionada"
+                }`
+              : null,
+            pestana === "equipos" && filtroEstado ? `Estado: ${filtroEstado}` : null,
+            pestana === "equipos" && filtroEstante
+              ? `Estante: ${filtroEstante === "__SIN_ASIGNAR__" ? "Sin asignar" : filtroEstante}`
+              : null,
+            (pestana === "kardex" ? busquedaComp : busqueda).trim()
+              ? `Búsqueda: "${(pestana === "kardex" ? busquedaComp : busqueda).trim()}"`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ") || "Sin filtros (todo el inventario activo)"
+        }
+      />
     </div>
   );
 }
