@@ -574,6 +574,16 @@ def obtener_balance_general(
     for v in bd.query(Venta).options(joinedload(Venta.asesor)).filter(Venta.estado.notin_([EstadoVenta.ANULADA.value, EstadoVenta.DEVUELTA.value]), Venta.estado_comision == EstadoComision.PENDIENTE.value, Venta.asesor_id.isnot(None)).all():
         pct = Decimal("0.08") if v.origen_venta == OrigenVenta.LEAD.value else (Decimal("0.05") if (v.asesor and v.asesor.rol == "ENCARGADO_TIENDA") else (Decimal("0.02") if (v.asesor and v.asesor.rol == "ASESORA") else Decimal("0")))
         com_pend += Decimal(v.total_promo_usd or 0) * pct
+    com_pend_apertura = sum(
+        (
+            Decimal(n.total_neto_usd or 0)
+            for n in bd.query(Nomina)
+            .filter(Nomina.estado == "BORRADOR", Nomina.tipo_periodo == "COMISIONES_PEND")
+            .all()
+        ),
+        Decimal("0"),
+    )
+    com_pend = com_pend + com_pend_apertura
 
     # 2.1.03 Impuestos y Obligaciones Laborales por pagar
     imp_pend = sum(

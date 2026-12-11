@@ -2108,3 +2108,95 @@ def regularizar_comisiones_preparacion_jorvys(
             "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
         },
     }
+
+
+@enrutador.post("/registrar-comisiones-nov-2026")
+def registrar_comisiones_pendientes_nov_2026(
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION.value)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Registra de forma idempotente el pasivo de apertura por Comisiones 2da Quincena Nov 2026 ($85.61).
+    No afecta el P&L de diciembre; contrapartida en 3.1.01 Capital Inicial.
+    """
+    from app.modelos_admin import Nomina, NominaDetalle
+    from app.rutas.contabilidad import crear_asiento_contable, obtener_balance_general
+
+    codigo = "COM-PEND-NOV26-2Q"
+    tasa_ap = Decimal("930.0032")
+    items = [
+        ("ARIADNA", "ARIADNA DANIELA RAMIREZ ORTEGA", "Asesora de Ventas", Decimal("1.10"), "Comisiones 2da quincena nov 2026"),
+        ("DANIELIS", "DANIELIS JIMENEZ", "Asesora de Ventas", Decimal("24.61"), "Comisiones 2da quincena nov 2026"),
+        ("JORVYS", "JORVYS JOSE ARIAS PALENCIA", "Técnico", Decimal("46.90"), "Comisiones 2Q nov 2026: Ventas $19.90 + ST $20.00 + Prep $7.00"),
+        ("CRISTIHAN", "CRISTIHAN SOTO", "Asesor (Nov 2026)", Decimal("5.00"), "Comisiones 2da quincena nov 2026"),
+        ("DANIELA VELAZCO", "DANIELA VELAZCO", "Asesora de Ventas", Decimal("8.00"), "Comisiones 2da quincena nov 2026"),
+    ]
+    total_usd = _q2(sum((m for _, _, _, m, _ in items), Decimal("0")))
+
+    nom = bd.query(Nomina).filter(Nomina.codigo == codigo).first()
+    creada = False
+    if nom is None:
+        creada = True
+        nom = Nomina(
+            codigo=codigo,
+            tipo_periodo="COMISIONES_PEND",
+            fecha_inicio=date(2026, 11, 16),
+            fecha_fin=date(2026, 11, 30),
+            tasa_bcv_aplicada=tasa_ap,
+            total_asignaciones_usd=total_usd,
+            total_deducciones_usd=Decimal("0.00"),
+            total_neto_usd=total_usd,
+            estado="BORRADOR",
+            referencia_pago="",
+            creado_por_id=usuario_actual.id,
+        )
+        bd.add(nom)
+        bd.flush()
+
+        for patron, nombre_full, cargo, monto, obs in items:
+            u = bd.query(Usuario).filter(Usuario.nombre.ilike(f"%{patron}%")).first()
+            pid = u.id if u is not None else usuario_actual.id
+            bd.add(
+                NominaDetalle(
+                    nomina_id=nom.id,
+                    personal_id=pid,
+                    nombre_trabajador=u.nombre if u is not None else nombre_full,
+                    cargo=cargo,
+                    salario_periodo_usd=Decimal("0.00"),
+                    cestaticket_usd=Decimal("0.00"),
+                    bonos_extras_usd=monto,
+                    ivss_usd=Decimal("0.00"),
+                    rpe_usd=Decimal("0.00"),
+                    faov_usd=Decimal("0.00"),
+                    otras_deducciones_usd=Decimal("0.00"),
+                    neto_pagar_usd=monto,
+                    neto_pagar_bs=_q2(monto * tasa_ap),
+                    observacion=obs,
+                )
+            )
+
+        crear_asiento_contable(
+            bd=bd,
+            usuario=usuario_actual,
+            fecha_op=FECHA_CORTE_APERTURA,
+            descripcion="Apertura 01/12/2026 · Pasivo Comisiones pendientes 2da quincena nov 2026 ($85.61)",
+            origen_tipo="APERTURA_COMISIONES_NOV",
+            origen_id=codigo,
+            lineas=[
+                {"cuenta_codigo": "3.1.01", "debe_usd": total_usd, "haber_usd": Decimal("0"), "nota": "Ajuste capital inicial por comisiones 2Q nov 2026"},
+                {"cuenta_codigo": "2.1.02", "debe_usd": Decimal("0"), "haber_usd": total_usd, "nota": "Comisiones por pagar 2Q nov 2026 (Ariadna, Danielis, Jorvys, Cristihan, Daniela)"},
+            ],
+        )
+        bd.commit()
+
+    bal = obtener_balance_general(_usuario=usuario_actual, bd=bd)
+    return {
+        "ok": True,
+        "creada": creada,
+        "codigo": nom.codigo,
+        "total_usd": float(nom.total_neto_usd),
+        "estado": nom.estado,
+        "balance_general": {
+            "ecuacion_cuadrada": bal["ecuacion_cuadrada"],
+            "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
+        },
+    }

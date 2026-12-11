@@ -815,7 +815,7 @@ def listar_cuentas_por_pagar_unificado(
                 "monto_pagado_usd": _r2(pagado),
                 "monto_pendiente_usd": _r2(pend),
                 "estado": c.estado,
-                "fecha_emision": c.fecha_emision.isoformat() if c.fecha_emision else None,
+                "fecha_emision": c.creado_en.date().isoformat() if c.creado_en else None,
                 "fecha_vencimiento": c.fecha_vencimiento.isoformat() if c.fecha_vencimiento else None,
             }
         )
