@@ -2218,7 +2218,12 @@ def conciliar_efectivo_dic_2026(
     Resultado exacto: Efectivo Admin = $1,210.00 | Free Market = $25.00 | PayPal = +$357.00 | Binance = -$100.00.
     """
     from app.modelos_admin import FacturaGastoFiscal, PrestamoPersonal
-    from app.modelos_finanzas import DireccionPago, EstadoVerificacionPago, Pago
+    from app.modelos_finanzas import (
+        EstadoVerificacionPago,
+        Pago,
+        TipoDocumentoPago,
+        TipoMovimientoPago,
+    )
     from app.rutas.contabilidad import obtener_balance_general
 
     inst_fm = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == 1).first()
@@ -2231,12 +2236,12 @@ def conciliar_efectivo_dic_2026(
     tasa_ref = Decimal("938.4037")
     aplicados: list[str] = []
 
-    def _existe_pago(ref: str, direccion: str, inst_id: int) -> bool:
+    def _existe_pago(ref: str, tipo_mov: str, inst_id: int) -> bool:
         return (
             bd.query(Pago)
             .filter(
                 Pago.referencia == ref,
-                Pago.direccion == direccion,
+                Pago.tipo_movimiento == tipo_mov,
                 Pago.instrumento_id == inst_id,
                 Pago.anulado.is_(False),
             )
@@ -2247,7 +2252,8 @@ def conciliar_efectivo_dic_2026(
     def _crear_pago(
         inst: InstrumentoFinanciero,
         fecha_p: date,
-        direccion: str,
+        tipo_mov: str,
+        tipo_doc: str,
         monto_usd: Decimal,
         origen_tipo: str,
         origen_id: int | None,
@@ -2257,14 +2263,14 @@ def conciliar_efectivo_dic_2026(
     ) -> Pago:
         p = Pago(
             venta_id=None,
-            compra_id=None,
             instrumento_id=inst.id,
-            direccion=direccion,
             fecha=fecha_p,
+            tipo_movimiento=tipo_mov,
+            tipo_documento=tipo_doc,
             monto_moneda_origen=_q2(monto_usd),
-            moneda_origen=inst.moneda,
-            tasa_bcv=tasa_ref,
-            tasa_usdt=tasa_ref,
+            moneda=inst.moneda,
+            tasa_bcv_dia=tasa_ref,
+            tasa_usdt_dia=tasa_ref,
             usd_nominal=_q2(monto_usd),
             usd_real=_q2(monto_usd),
             cubre_promo_usd=_q2(monto_usd),
@@ -2274,7 +2280,7 @@ def conciliar_efectivo_dic_2026(
             categoria=categoria,
             nota=nota,
             estado_verificacion=EstadoVerificacionPago.CONFIRMADO.value,
-            creado_por_id=usuario_actual.id,
+            verificado_por_id=usuario_actual.id,
             anulado=False,
         )
         bd.add(p)
@@ -2283,11 +2289,12 @@ def conciliar_efectivo_dic_2026(
 
     # 1. Traslado Free Market -> Administración ($1,120.00: 01/12 $500 + 02/12 $405 + 03/12 $145 + 10/12 $70)
     ref_tras = "TRAS-FM-ADMIN-DIC26"
-    if not _existe_pago(ref_tras, DireccionPago.SALIDA.value, inst_fm.id):
+    if not _existe_pago(ref_tras, TipoMovimientoPago.EGRESO.value, inst_fm.id):
         _crear_pago(
             inst_fm,
             date(2026, 12, 10),
-            DireccionPago.SALIDA.value,
+            TipoMovimientoPago.EGRESO.value,
+            TipoDocumentoPago.TESORERIA.value,
             Decimal("1120.00"),
             "TRASLADO_CAJA_ADMIN",
             None,
@@ -2298,7 +2305,8 @@ def conciliar_efectivo_dic_2026(
         _crear_pago(
             inst_admin,
             date(2026, 12, 10),
-            DireccionPago.ENTRADA.value,
+            TipoMovimientoPago.INGRESO.value,
+            TipoDocumentoPago.TESORERIA.value,
             Decimal("1120.00"),
             "TRASLADO_CAJA_ADMIN",
             None,
@@ -2310,7 +2318,7 @@ def conciliar_efectivo_dic_2026(
 
     # 2. Gasto 04/12: Consumo/uso Cristal pagado por Joel ($20.00 Cash Admin)
     ref_g1 = "CASH-CRISTAL-041226"
-    if not _existe_pago(ref_g1, DireccionPago.SALIDA.value, inst_admin.id):
+    if not _existe_pago(ref_g1, TipoMovimientoPago.EGRESO.value, inst_admin.id):
         g1 = FacturaGastoFiscal(
             razon_social="GASTOS CONSUMO Y USO CRISTAL (REEMBOLSO JOEL)",
             numero_factura=ref_g1,
@@ -2334,7 +2342,8 @@ def conciliar_efectivo_dic_2026(
         _crear_pago(
             inst_admin,
             date(2026, 12, 4),
-            DireccionPago.SALIDA.value,
+            TipoMovimientoPago.EGRESO.value,
+            TipoDocumentoPago.GASTO.value,
             Decimal("20.00"),
             "GASTO",
             g1.id,
@@ -2346,7 +2355,7 @@ def conciliar_efectivo_dic_2026(
 
     # 3. Liquidación Danielis Jiménez 05/12 ($240.00 = $240 Cash salida + $100 Cash canje USDT ref 843328 + $100 Binance salida)
     ref_liq = "CASH-LIQ-DANIELIS-051226"
-    if not _existe_pago(ref_liq, DireccionPago.SALIDA.value, inst_admin.id):
+    if not _existe_pago(ref_liq, TipoMovimientoPago.EGRESO.value, inst_admin.id):
         g_liq = FacturaGastoFiscal(
             razon_social="DANIELIS JIMENEZ",
             numero_factura=ref_liq,
@@ -2370,7 +2379,8 @@ def conciliar_efectivo_dic_2026(
         _crear_pago(
             inst_admin,
             date(2026, 12, 5),
-            DireccionPago.SALIDA.value,
+            TipoMovimientoPago.EGRESO.value,
+            TipoDocumentoPago.GASTO.value,
             Decimal("240.00"),
             "GASTO",
             g_liq.id,
@@ -2381,7 +2391,8 @@ def conciliar_efectivo_dic_2026(
         _crear_pago(
             inst_admin,
             date(2026, 12, 5),
-            DireccionPago.ENTRADA.value,
+            TipoMovimientoPago.INGRESO.value,
+            TipoDocumentoPago.TESORERIA.value,
             Decimal("100.00"),
             "CANJE_DIVISAS",
             g_liq.id,
@@ -2392,7 +2403,8 @@ def conciliar_efectivo_dic_2026(
         _crear_pago(
             inst_binance,
             date(2026, 12, 5),
-            DireccionPago.SALIDA.value,
+            TipoMovimientoPago.EGRESO.value,
+            TipoDocumentoPago.TESORERIA.value,
             Decimal("100.00"),
             "CANJE_DIVISAS",
             g_liq.id,
@@ -2404,7 +2416,7 @@ def conciliar_efectivo_dic_2026(
 
     # 4. Canje Cash -> PayPal 05/12 ($370.00 Cash Admin salida -> $357.00 PayPal neto + $13.00 comisión)
     ref_pp = "CANJE-PP-051226"
-    if not _existe_pago(ref_pp, DireccionPago.SALIDA.value, inst_admin.id):
+    if not _existe_pago(ref_pp, TipoMovimientoPago.EGRESO.value, inst_admin.id):
         g_com = FacturaGastoFiscal(
             razon_social="COMISION CAMBIO PAYPAL (JOEL CAMPOS / ANDREA / LUIS)",
             numero_factura=ref_pp,
@@ -2428,7 +2440,8 @@ def conciliar_efectivo_dic_2026(
         _crear_pago(
             inst_admin,
             date(2026, 12, 5),
-            DireccionPago.SALIDA.value,
+            TipoMovimientoPago.EGRESO.value,
+            TipoDocumentoPago.TESORERIA.value,
             Decimal("370.00"),
             "CANJE_DIVISAS",
             g_com.id,
@@ -2439,7 +2452,8 @@ def conciliar_efectivo_dic_2026(
         _crear_pago(
             inst_paypal,
             date(2026, 12, 5),
-            DireccionPago.ENTRADA.value,
+            TipoMovimientoPago.INGRESO.value,
+            TipoDocumentoPago.TESORERIA.value,
             Decimal("357.00"),
             "CANJE_DIVISAS",
             g_com.id,
@@ -2451,13 +2465,14 @@ def conciliar_efectivo_dic_2026(
 
     # 5. Adelanto sueldo ene27 Yeremy 05/12 ($300.00 Cash Admin)
     ref_yer = "CASH-ADEL-YEREMY-051226"
-    if not _existe_pago(ref_yer, DireccionPago.SALIDA.value, inst_admin.id):
+    if not _existe_pago(ref_yer, TipoMovimientoPago.EGRESO.value, inst_admin.id):
         yeremy = bd.query(Usuario).filter(Usuario.nombre.ilike("%YEREMY%")).first()
         yeremy_id = yeremy.id if yeremy is not None else usuario_actual.id
         p_yer = _crear_pago(
             inst_admin,
             date(2026, 12, 5),
-            DireccionPago.SALIDA.value,
+            TipoMovimientoPago.EGRESO.value,
+            TipoDocumentoPago.GASTO.value,
             Decimal("300.00"),
             "ADELANTO_SUELDO",
             None,
@@ -2483,7 +2498,7 @@ def conciliar_efectivo_dic_2026(
 
     # 6. Gasto 11/12: Compra rollo térmico NIIMBOT ($10.00 Cash Admin)
     ref_niim = "CASH-NIIMBOT-111226"
-    if not _existe_pago(ref_niim, DireccionPago.SALIDA.value, inst_admin.id):
+    if not _existe_pago(ref_niim, TipoMovimientoPago.EGRESO.value, inst_admin.id):
         g_niim = FacturaGastoFiscal(
             razon_social="COMPRA ROLLO TERMICO IMPRESORA NIIMBOT",
             numero_factura=ref_niim,
@@ -2507,7 +2522,8 @@ def conciliar_efectivo_dic_2026(
         _crear_pago(
             inst_admin,
             date(2026, 12, 11),
-            DireccionPago.SALIDA.value,
+            TipoMovimientoPago.EGRESO.value,
+            TipoDocumentoPago.GASTO.value,
             Decimal("10.00"),
             "GASTO",
             g_niim.id,
@@ -2529,7 +2545,7 @@ def conciliar_efectivo_dic_2026(
         neto = Decimal("0")
         for p in pagos_i:
             m = Decimal(p.monto_moneda_origen or 0)
-            neto += m if p.direccion == DireccionPago.ENTRADA.value else -m
+            neto += m if p.tipo_movimiento == TipoMovimientoPago.INGRESO.value else -m
         return float(_q2(Decimal(inst.saldo_inicial or 0) + neto))
 
     bal = obtener_balance_general(_usuario=usuario_actual, bd=bd)
