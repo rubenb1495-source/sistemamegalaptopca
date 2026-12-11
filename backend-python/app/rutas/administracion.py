@@ -1452,7 +1452,7 @@ def crear_dias_pendientes_nomina(
             )
         monto_usd = _q2((sueldo_base / Decimal("30")) * datos.dias)
 
-    tasa_bcv = _obtener_tasa_bcv_o_1(bd, datos.fecha_fin)
+    tasa_bcv = _tasa_bcv_fecha(bd, datos.fecha_fin) or Decimal("1.00")
     prefijo = f"NOM-PEND-{datos.fecha_fin.strftime('%Y%m%d')}-{emp.id}"
     codigo = prefijo
     suf = 2
