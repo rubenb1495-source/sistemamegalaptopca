@@ -670,6 +670,304 @@ def pagar_cuenta_por_pagar_proveedor(
     }
 
 
+class AbonoConsignacionEntrada(BaseModel):
+    consignante_nombre: str = Field(min_length=1, max_length=180)
+    monto_usd: Decimal = Field(gt=0)
+    instrumento_pago_id: int
+    referencia: str = Field(default="", max_length=120)
+    nota: str = Field(default="", max_length=500)
+
+
+def _norm_consignante(nombre: str | None) -> str:
+    limpio = (nombre or "").strip()
+    return limpio if limpio else "Consignante sin especificar"
+
+
+@enrutador.get("/cxp")
+def listar_cuentas_por_pagar_unificado(
+    _usuario: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Lista todas las Cuentas por Pagar: Consignaciones (agrupadas por consignante) y Proveedores a crédito."""
+    from app.modelos_finanzas import CuentaPorPagar
+    from app.modelos_logistica import Equipo, EstadoEquipo
+
+    equipos_cons = (
+        bd.query(Equipo)
+        .filter(Equipo.es_consignacion.is_(True))
+        .order_by(Equipo.id.desc())
+        .all()
+    )
+    pagos_cons = (
+        bd.query(Pago)
+        .options(joinedload(Pago.instrumento))
+        .filter(
+            Pago.origen_tipo == "PAGO_CONSIGNACION",
+            Pago.anulado.is_(False),
+        )
+        .order_by(Pago.fecha.desc(), Pago.id.desc())
+        .all()
+    )
+
+    grupos: dict[str, dict[str, Any]] = {}
+    for eq in equipos_cons:
+        nom = _norm_consignante(eq.consignante_nombre)
+        clave = nom.upper()
+        if clave not in grupos:
+            grupos[clave] = {
+                "consignante_nombre": nom,
+                "equipos_vendidos_count": 0,
+                "equipos_en_stock_count": 0,
+                "total_acordado_usd": Decimal("0"),
+                "total_abonado_usd": Decimal("0"),
+                "equipos_vendidos": [],
+                "abonos": [],
+            }
+        g = grupos[clave]
+        costo = _q2(Decimal(eq.costo_acordado_usd or eq.costo_compra_usd or 0))
+        if eq.estado == EstadoEquipo.VENDIDO.value:
+            g["equipos_vendidos_count"] += 1
+            g["total_acordado_usd"] += costo
+            g["equipos_vendidos"].append(
+                {
+                    "id": eq.id,
+                    "serial": eq.serial,
+                    "modelo": eq.modelo or "",
+                    "costo_acordado_usd": _r2(costo),
+                }
+            )
+        elif eq.estado != EstadoEquipo.CEMENTERIO.value:
+            g["equipos_en_stock_count"] += 1
+
+    prefijo_cat = "Abono Consignación · "
+    for p in pagos_cons:
+        cat = (p.categoria or "").strip()
+        nom_p = cat[len(prefijo_cat):].strip() if cat.startswith(prefijo_cat) else cat
+        clave = _norm_consignante(nom_p).upper()
+        if clave not in grupos:
+            grupos[clave] = {
+                "consignante_nombre": _norm_consignante(nom_p),
+                "equipos_vendidos_count": 0,
+                "equipos_en_stock_count": 0,
+                "total_acordado_usd": Decimal("0"),
+                "total_abonado_usd": Decimal("0"),
+                "equipos_vendidos": [],
+                "abonos": [],
+            }
+        monto_p = _q2(Decimal(p.usd_real or p.usd_nominal or 0))
+        grupos[clave]["total_abonado_usd"] += monto_p
+        grupos[clave]["abonos"].append(
+            {
+                "pago_id": p.id,
+                "fecha": p.fecha.isoformat() if p.fecha else None,
+                "monto_usd": _r2(monto_p),
+                "instrumento": p.instrumento.nombre if p.instrumento else "",
+                "referencia": p.referencia or "",
+                "nota": p.nota or "",
+            }
+        )
+
+    consignaciones_out: list[dict[str, Any]] = []
+    total_cons_pend = Decimal("0")
+    for g in sorted(grupos.values(), key=lambda x: x["consignante_nombre"].lower()):
+        total_ac = _q2(g["total_acordado_usd"])
+        total_ab = _q2(g["total_abonado_usd"])
+        saldo = max(Decimal("0"), _q2(total_ac - total_ab))
+        if total_ac <= Decimal("0"):
+            estado = "EN_STOCK"
+        elif saldo <= Decimal("0.01"):
+            estado = "PAGADA"
+        elif total_ab > Decimal("0"):
+            estado = "PARCIAL"
+        else:
+            estado = "PENDIENTE"
+        total_cons_pend += saldo
+        consignaciones_out.append(
+            {
+                "consignante_nombre": g["consignante_nombre"],
+                "equipos_vendidos_count": g["equipos_vendidos_count"],
+                "equipos_en_stock_count": g["equipos_en_stock_count"],
+                "total_acordado_usd": _r2(total_ac),
+                "total_abonado_usd": _r2(total_ab),
+                "saldo_pendiente_usd": _r2(saldo),
+                "estado": estado,
+                "equipos_vendidos": g["equipos_vendidos"],
+                "abonos": g["abonos"],
+            }
+        )
+
+    cxps = bd.query(CuentaPorPagar).order_by(CuentaPorPagar.id.desc()).all()
+    proveedores_out: list[dict[str, Any]] = []
+    total_prov_pend = Decimal("0")
+    for c in cxps:
+        orig = _q2(Decimal(c.monto_original_usd or 0))
+        pend = _q2(Decimal(c.monto_pendiente_usd or 0))
+        pagado = max(Decimal("0"), _q2(orig - pend))
+        if c.estado in ("PENDIENTE", "PARCIAL"):
+            total_prov_pend += pend
+        proveedores_out.append(
+            {
+                "id": c.id,
+                "proveedor_nombre": c.proveedor_nombre,
+                "concepto": c.concepto,
+                "referencia": c.referencia or "",
+                "monto_original_usd": _r2(orig),
+                "monto_pagado_usd": _r2(pagado),
+                "monto_pendiente_usd": _r2(pend),
+                "estado": c.estado,
+                "fecha_emision": c.fecha_emision.isoformat() if c.fecha_emision else None,
+                "fecha_vencimiento": c.fecha_vencimiento.isoformat() if c.fecha_vencimiento else None,
+            }
+        )
+
+    return {
+        "resumen": {
+            "total_consignaciones_pendiente_usd": _r2(total_cons_pend),
+            "total_proveedores_pendiente_usd": _r2(total_prov_pend),
+            "total_cxp_pendiente_usd": _r2(total_cons_pend + total_prov_pend),
+        },
+        "consignaciones": consignaciones_out,
+        "proveedores": proveedores_out,
+    }
+
+
+@enrutador.post("/cxp/consignaciones/abonar", status_code=status.HTTP_201_CREATED)
+def abonar_consignacion(
+    datos: AbonoConsignacionEntrada,
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Registra un abono parcial o total a la cuenta por pagar de un consignante (equipos en consignación vendidos)."""
+    from app.modelos_logistica import Equipo, EstadoEquipo
+
+    cons_nom = _norm_consignante(datos.consignante_nombre)
+    clave_obj = cons_nom.upper()
+
+    equipos_vend = (
+        bd.query(Equipo)
+        .filter(Equipo.es_consignacion.is_(True), Equipo.estado == EstadoEquipo.VENDIDO.value)
+        .all()
+    )
+    total_acordado = _q2(
+        sum(
+            (
+                Decimal(e.costo_acordado_usd or e.costo_compra_usd or 0)
+                for e in equipos_vend
+                if _norm_consignante(e.consignante_nombre).upper() == clave_obj
+            ),
+            Decimal("0"),
+        )
+    )
+    if total_acordado <= Decimal("0"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"No hay equipos vendidos en consignación pendientes para '{cons_nom}'.",
+        )
+
+    prefijo_cat = "Abono Consignación · "
+    pagos_prev = (
+        bd.query(Pago)
+        .filter(Pago.origen_tipo == "PAGO_CONSIGNACION", Pago.anulado.is_(False))
+        .all()
+    )
+    total_abonado_prev = _q2(
+        sum(
+            (
+                Decimal(p.usd_real or p.usd_nominal or 0)
+                for p in pagos_prev
+                if _norm_consignante(
+                    (p.categoria or "")[len(prefijo_cat):]
+                    if (p.categoria or "").startswith(prefijo_cat)
+                    else (p.categoria or "")
+                ).upper()
+                == clave_obj
+            ),
+            Decimal("0"),
+        )
+    )
+
+    saldo_prev = max(Decimal("0"), _q2(total_acordado - total_abonado_prev))
+    if saldo_prev <= Decimal("0.01"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"La cuenta de consignación de '{cons_nom}' ya está totalmente pagada.",
+        )
+
+    monto_abono = _q2(datos.monto_usd)
+    if monto_abono > saldo_prev + Decimal("0.01"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"El abono (${_r2(monto_abono):.2f}) excede el saldo pendiente (${_r2(saldo_prev):.2f}) de '{cons_nom}'.",
+        )
+
+    hoy = obtener_fecha_hoy()
+    categoria_pago = f"{prefijo_cat}{cons_nom}"
+    pago = _descontar_en_tesoreria(
+        bd=bd,
+        usuario=usuario_actual,
+        instrumento_id=datos.instrumento_pago_id,
+        monto_usd=monto_abono,
+        fecha_op=hoy,
+        categoria=categoria_pago,
+        origen_tipo="PAGO_CONSIGNACION",
+        origen_id=0,
+        referencia=datos.referencia.strip() or f"CONSIG-{hoy.strftime('%Y%m%d')}",
+        nota=datos.nota.strip() or f"Abono a consignación · {cons_nom}",
+    )
+    pago.tipo_documento = TipoDocumentoPago.COMPRA.value
+
+    crear_asiento_contable(
+        bd=bd,
+        usuario=usuario_actual,
+        fecha_op=hoy,
+        descripcion=f"Abono CxP Consignación · {cons_nom}",
+        origen_tipo="PAGO_CONSIGNACION",
+        origen_id=pago.id,
+        lineas=[
+            {
+                "cuenta_codigo": "2.1.01",
+                "debe_usd": monto_abono,
+                "haber_usd": Decimal("0"),
+                "nota": f"Rebaja CxP Consignación {cons_nom}",
+            },
+            {
+                "cuenta_codigo": "1.1.01",
+                "debe_usd": Decimal("0"),
+                "haber_usd": monto_abono,
+                "nota": f"Salida tesorería abono consignación {cons_nom}",
+            },
+        ],
+    )
+
+    nuevo_abonado = _q2(total_abonado_prev + monto_abono)
+    nuevo_saldo = max(Decimal("0"), _q2(total_acordado - nuevo_abonado))
+    nuevo_estado = "PAGADA" if nuevo_saldo <= Decimal("0.01") else "PARCIAL"
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "GASTOS_CXP",
+        "ABONAR_CONSIGNACION",
+        cons_nom,
+        datos_anteriores={"saldo_pendiente_usd": float(saldo_prev)},
+        datos_nuevos={
+            "monto_abono_usd": float(monto_abono),
+            "saldo_pendiente_usd": float(nuevo_saldo),
+            "estado": nuevo_estado,
+            "pago_id": pago.id,
+        },
+    )
+    bd.commit()
+    return {
+        "consignante_nombre": cons_nom,
+        "monto_abonado_usd": _r2(monto_abono),
+        "total_abonado_usd": _r2(nuevo_abonado),
+        "saldo_pendiente_usd": _r2(nuevo_saldo),
+        "estado": nuevo_estado,
+        "pago_id": pago.id,
+    }
+
+
 # ---------------- 2. Fiscal y Tributario (Libros IVA, Retenciones, Obligaciones) ----------------
 
 

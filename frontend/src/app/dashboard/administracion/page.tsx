@@ -31,6 +31,7 @@ import PanelGastosOperativos, {
   type GastoAdminItem,
 } from "@/components/PanelGastosOperativos";
 import PanelNominaPagoRapido from "@/components/PanelNominaPagoRapido";
+import PanelCuentasPorPagar from "@/components/PanelCuentasPorPagar";
 import type { Sucursal } from "@/tipos/dominio";
 import PanelVueltosBs from "@/components/PanelVueltosBs";
 import TarjetaRespaldoBD from "@/components/TarjetaRespaldoBD";
@@ -677,28 +678,34 @@ export default function PaginaAdministracionFinanzas() {
             </div>
           )}
 
-          {/* TAB 3: GASTOS Y CXP (Paridad Tekio) */}
+          {/* TAB 3: GASTOS Y CXP (Paridad Tekio + Abonos Consignación) */}
           {tab === "gastos" && (
-            <PanelGastosOperativos
-              gastos={gastos}
-              instrumentos={instrumentos}
-              sucursales={sucursales}
-              esAdmin={esAdmin}
-              esDireccion={usuario?.rol === "DIRECCION"}
-              alRecargar={cargarTodo}
-              alPagarGasto={pagarGastoRapido}
-              alDescargarPlantilla={() =>
-                void descargarPlantillaLogistica("FACTURAS_GASTOS_CXP", "/api/admin")
-              }
-              alAbrirMasivo={() =>
-                abrirMasivo(
-                  "FACTURAS_GASTOS_CXP",
-                  "Carga Masiva — Facturas de Gastos y CxP"
-                )
-              }
-              alError={setError}
-              alExito={setExito}
-            />
+            <div className="space-y-6">
+              <PanelCuentasPorPagar
+                instrumentos={instrumentos}
+                onPagoRegistrado={() => void cargarTodo()}
+              />
+              <PanelGastosOperativos
+                gastos={gastos}
+                instrumentos={instrumentos}
+                sucursales={sucursales}
+                esAdmin={esAdmin}
+                esDireccion={usuario?.rol === "DIRECCION"}
+                alRecargar={cargarTodo}
+                alPagarGasto={pagarGastoRapido}
+                alDescargarPlantilla={() =>
+                  void descargarPlantillaLogistica("FACTURAS_GASTOS_CXP", "/api/admin")
+                }
+                alAbrirMasivo={() =>
+                  abrirMasivo(
+                    "FACTURAS_GASTOS_CXP",
+                    "Carga Masiva — Facturas de Gastos y CxP"
+                  )
+                }
+                alError={setError}
+                alExito={setExito}
+              />
+            </div>
           )}
 
           {/* TAB 4: NÓMINA Y PARAFISCALES */}

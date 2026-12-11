@@ -285,10 +285,20 @@ def obtener_resumen_direccion(
         )
         .all()
     )
-    consignaciones_por_pagar = sum(
+    consignaciones_brutas = sum(
         (Decimal(e.costo_acordado_usd or e.costo_compra_usd or 0) for e in equipos_consignacion_vendidos),
         Decimal("0"),
     )
+    abonos_consignacion = sum(
+        (
+            Decimal(p.usd_real or p.usd_nominal or 0)
+            for p in bd.query(Pago)
+            .filter(Pago.origen_tipo == "PAGO_CONSIGNACION", Pago.anulado.is_(False))
+            .all()
+        ),
+        Decimal("0"),
+    )
+    consignaciones_por_pagar = max(Decimal("0"), consignaciones_brutas - abonos_consignacion)
 
     ventas_comision_pend = (
         bd.query(Venta)
