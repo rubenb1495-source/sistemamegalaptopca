@@ -185,19 +185,71 @@ export default function PaginaInventario() {
 
   usarAutoRefresco(cargarTodo);
 
-  // Escáner QR Móvil -> Windows: al escanear un serial lo busca automáticamente
+  const saldosCompRef = React.useRef(kardex?.saldos || []);
   useEffect(() => {
-    return suscribirEscaneoMovil((serial) => {
+    saldosCompRef.current = kardex?.saldos || [];
+  }, [kardex?.saldos]);
+
+  // Leer ?serial=... o ?sku=... al abrir Inventario + Escáner QR Móvil -> Windows universal
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const qs = new URLSearchParams(window.location.search);
+      const skuParam = qs.get("sku");
+      const sn = qs.get("serial");
+      if (skuParam && skuParam.trim()) {
+        setPestana("kardex");
+        setBusquedaComp(skuParam.trim().toUpperCase());
+      } else if (sn && sn.trim()) {
+        setPestana("equipos");
+        setBusqueda(sn.trim().toUpperCase());
+      }
+    }
+    return suscribirEscaneoMovil((codigo) => {
+      const norm = codigo.trim().toUpperCase();
       if (pestana === "trazabilidad") {
-        setSerialBuscar(serial);
-        void buscarTrazabilidad(serial);
+        setSerialBuscar(norm);
+        void buscarTrazabilidad(norm);
+        return;
+      }
+      const esSkuComp = saldosCompRef.current.some(
+        (s) => (s.sku || "").trim().toUpperCase() === norm
+      );
+      if (esSkuComp) {
+        setPestana("kardex");
+        setBusquedaComp(norm);
       } else {
         setPestana("equipos");
-        setBusqueda(serial);
+        setBusqueda(norm);
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pestana]);
+
+  const imprimirEtiquetaArticulo = async (
+    articuloId: number,
+    sku: string,
+    formato: "termica" | "carta",
+    stockSugerido?: number
+  ) => {
+    const respCopias = window.prompt(
+      `¿Cuántas etiquetas QR deseas imprimir para ${sku}? (1 a 100)`,
+      String(Math.min(100, Math.max(1, stockSugerido && stockSugerido > 1 ? 1 : 1)))
+    );
+    if (respCopias === null) return;
+    const copias = Math.min(100, Math.max(1, parseInt(respCopias, 10) || 1));
+    setError(null);
+    try {
+      await abrirPdfEnPestanaApi(
+        `/api/inventario/articulos/${articuloId}/etiqueta-pdf?formato=${formato}&copias=${copias}`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo generar la etiqueta QR del componente."
+      );
+    }
+  };
 
   const estantesUnicos = useMemo(() => {
     const set = new Set<string>();
@@ -225,11 +277,15 @@ export default function PaginaInventario() {
     return lista;
   }, [equipos, filtroEstante, ordenarPorEstante]);
 
-  const imprimirEtiquetaEquipo = async (serial: string, formato: "termica" | "carta" = "termica") => {
+  const imprimirEtiquetaEquipo = async (
+    serial: string,
+    formato: "termica" | "carta" = "termica",
+    tipo: "auto" | "recepcion" | "final" = "auto"
+  ) => {
     setError(null);
     try {
       await abrirPdfEnPestanaApi(
-        `/api/inventario/equipos/${encodeURIComponent(serial)}/etiqueta-pdf?formato=${formato}`
+        `/api/inventario/equipos/${encodeURIComponent(serial)}/etiqueta-pdf?formato=${formato}&tipo=${tipo}`
       );
     } catch (err) {
       setError(
@@ -845,12 +901,21 @@ export default function PaginaInventario() {
                         <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => void imprimirEtiquetaEquipo(eq.serial, "termica")}
-                            title="Imprimir etiqueta térmica 50×30mm (QR + Code128)"
+                            onClick={() => void imprimirEtiquetaEquipo(eq.serial, "termica", "recepcion")}
+                            title="Imprimir etiqueta de Recepción 50×30mm (QR + Code128)"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-600 hover:text-white text-xs font-bold cursor-pointer"
+                          >
+                            <QrCode className="w-3 h-3" />
+                            Recep.
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void imprimirEtiquetaEquipo(eq.serial, "termica", "final")}
+                            title="Imprimir etiqueta Final 50×30mm con CPU | RAM | Disco (QR + Code128)"
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-[#1F3673] hover:text-white hover:border-[#1F3673] text-xs font-bold cursor-pointer"
                           >
                             <QrCode className="w-3 h-3" />
-                            50×30
+                            Final
                           </button>
                           {puedeCambiarEstado && (
                             <button
@@ -1108,6 +1173,37 @@ export default function PaginaInventario() {
                           {s.stock_actual}
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void imprimirEtiquetaArticulo(
+                                s.articulo_id,
+                                s.sku,
+                                "termica",
+                                s.stock_actual
+                              )
+                            }
+                            title="Imprimir etiqueta térmica 50×30mm con QR y código de barras del SKU"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-[#152652] hover:text-white text-xs font-bold text-[#152652] transition-colors cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5 text-[#1F3673]" />
+                            QR 50×30
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void imprimirEtiquetaArticulo(
+                                s.articulo_id,
+                                s.sku,
+                                "carta",
+                                s.stock_actual
+                              )
+                            }
+                            title="Imprimir etiqueta en hoja Carta (2×4) con QR del SKU"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+                          >
+                            Carta
+                          </button>
                           {puedeEditarInventario && (
                             <button
                               type="button"

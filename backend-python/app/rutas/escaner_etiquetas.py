@@ -15,11 +15,22 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
 from app.configuracion import configuracion
-from app.modelos import RolUsuario, Usuario
-from app.modelos_logistica import Compra, Equipo, EstadoEquipo, Traslado, TrasladoDetalle
+from app.modelos import CatalogoArticulo, RolUsuario, Usuario
+from app.modelos_logistica import (
+    Compra,
+    Equipo,
+    EstadoEquipo,
+    MovimientoInventario,
+    Traslado,
+    TrasladoDetalle,
+)
 from app.modelos_operaciones import EscanerSesion
 from app.seguridad import obtener_usuario_actual, requerir_roles
-from app.servicios.etiquetas_pdf import generar_etiquetas_pdf, generar_qr_svg
+from app.servicios.etiquetas_pdf import (
+    generar_etiquetas_articulos_pdf,
+    generar_etiquetas_pdf,
+    generar_qr_svg,
+)
 
 enrutador = APIRouter(prefix="/api", tags=["Escáner QR y Etiquetas 50x30"])
 
@@ -51,16 +62,16 @@ def _extraer_serial_de_entrada(entrada: str) -> str:
     texto = (entrada or "").strip()
     if not texto:
         return ""
-    if "serial=" in texto.lower():
+    if "serial=" in texto.lower() or "sku=" in texto.lower():
         try:
             parsed = urlparse(texto)
             qs = parse_qs(parsed.query)
             for k, vals in qs.items():
-                if k.lower() == "serial" and vals and vals[0].strip():
+                if k.lower() in ("serial", "sku") and vals and vals[0].strip():
                     return _normalizar_serial(vals[0])
         except Exception:
             pass
-        m = re.search(r"serial=([^&\s]+)", texto, flags=re.IGNORECASE)
+        m = re.search(r"(?:serial|sku)=([^&\s]+)", texto, flags=re.IGNORECASE)
         if m:
             return _normalizar_serial(m.group(1))
     return _normalizar_serial(texto)
@@ -78,19 +89,27 @@ def _datos_etiqueta_desde_equipo(eq: Equipo) -> dict[str, Any]:
         fecha_ing = eq.fecha_recepcion.isoformat()
     elif eq.creado_en:
         fecha_ing = eq.creado_en.date().isoformat()
-    qr_url = f"{configuracion.url_frontend_efectiva}/dashboard/logistica/trazabilidad?serial={eq.serial}"
+    qr_url = f"{configuracion.url_frontend_efectiva}/escaner?serial={eq.serial}"
     return {
         "serial": eq.serial,
+        "serial_provisional": bool(getattr(eq, "serial_provisional", False)),
+        "especificaciones_verificadas": bool(getattr(eq, "especificaciones_verificadas", True)),
         "marca": perfil["marca"] or "",
         "modelo": perfil["modelo"] or (eq.modelo or "Equipo"),
         "procesador": perfil["procesador"] or "",
         "ram": perfil["ram"] or (eq.ram_detectada or ""),
+        "ram_detectada": eq.ram_detectada or "",
         "disco": perfil["almacenamiento"] or (eq.disco_detectado or ""),
+        "disco_detectado": eq.disco_detectado or "",
         "configuracion": eq.configuracion or "",
+        "numero_compra": lote_txt,
         "lote": lote_txt,
+        "fecha_recepcion": fecha_ing,
         "fecha_ingreso": fecha_ing,
+        "incluye_cargador": True,
         "estado": eq.estado or "",
         "grado": eq.grado_estetico or "",
+        "version_etiqueta": int(getattr(eq, "version_etiqueta", 1) or 1),
         "version": int(getattr(eq, "version_etiqueta", 1) or 1),
         "qr_contenido": qr_url,
     }
@@ -112,6 +131,7 @@ def _buscar_equipo_por_id_o_serial(bd: Session, id_o_serial: str) -> Equipo:
 @enrutador.get("/inventario/equipos/etiquetas-lote-pdf")
 def obtener_etiquetas_pdf_en_serie(
     formato: Literal["termica", "carta"] = Query(default="termica"),
+    tipo: Literal["auto", "recepcion", "final"] = Query(default="auto"),
     ids: str = Query(default=""),
     modelo: str = Query(default=""),
     compra_id: int | None = Query(default=None),
@@ -149,14 +169,15 @@ def obtener_etiquetas_pdf_en_serie(
         eq.etiqueta_impresa_en = ahora
     bd.commit()
 
-    pdf_bytes = generar_etiquetas_pdf([_datos_etiqueta_desde_equipo(eq) for eq in equipos], formato=formato)
-    nombre_archivo = f"etiquetas-serie-{len(equipos)}uds-{formato}.pdf"
+    pdf_bytes = generar_etiquetas_pdf([_datos_etiqueta_desde_equipo(eq) for eq in equipos], formato=formato, tipo=tipo)
+    nombre_archivo = f"etiquetas-serie-{len(equipos)}uds-{tipo}-{formato}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'inline; filename="{nombre_archivo}"',
             "X-Etiquetas-Total": str(len(equipos)),
+            "X-Etiqueta-Tipo": tipo,
         },
     )
 
@@ -165,6 +186,7 @@ def obtener_etiquetas_pdf_en_serie(
 def obtener_etiqueta_pdf_equipo(
     id_o_serial: str,
     formato: Literal["termica", "carta"] = Query(default="termica"),
+    tipo: Literal["auto", "recepcion", "final"] = Query(default="auto"),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ETIQUETA_PDF)),
     bd: Session = Depends(obtener_bd),
 ) -> Response:
@@ -177,15 +199,59 @@ def obtener_etiqueta_pdf_equipo(
     bd.commit()
     bd.refresh(equipo)
 
-    pdf_bytes = generar_etiquetas_pdf([_datos_etiqueta_desde_equipo(equipo)], formato=formato)
-    nombre_archivo = f"etiqueta-{equipo.serial}-v{equipo.version_etiqueta}-{formato}.pdf"
+    pdf_bytes = generar_etiquetas_pdf([_datos_etiqueta_desde_equipo(equipo)], formato=formato, tipo=tipo)
+    nombre_archivo = f"etiqueta-{equipo.serial}-{tipo}-v{equipo.version_etiqueta}-{formato}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'inline; filename="{nombre_archivo}"',
             "X-Etiqueta-Version": str(equipo.version_etiqueta),
+            "X-Etiqueta-Tipo": tipo,
         },
+    )
+
+
+@enrutador.get("/inventario/articulos/{id_o_sku}/etiqueta-pdf")
+def obtener_etiqueta_pdf_articulo_sku(
+    id_o_sku: str,
+    formato: Literal["termica", "carta"] = Query(default="termica"),
+    copias: int = Query(default=1, ge=1, le=100),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Genera etiqueta(s) PDF (Code128 + QR por SKU) para un componente o accesorio."""
+    clave = (id_o_sku or "").strip()
+    art: CatalogoArticulo | None = None
+    if clave.isdigit():
+        art = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == int(clave)).first()
+    if art is None:
+        art = (
+            bd.query(CatalogoArticulo)
+            .filter(func.upper(CatalogoArticulo.sku) == clave.upper())
+            .first()
+        )
+    if art is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No se encontró el componente/accesorio '{clave}' en el catálogo.",
+        )
+
+    datos_art = {
+        "sku": art.sku,
+        "descripcion": art.descripcion,
+        "tipo": art.tipo,
+        "categoria": art.categoria or "General",
+    }
+    pdf_bytes = generar_etiquetas_articulos_pdf(
+        [datos_art] * int(copias),
+        formato=formato,
+    )
+    nombre_archivo = f"etiqueta-sku-{art.sku}-{formato}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{nombre_archivo}"'},
     )
 
 
@@ -193,6 +259,7 @@ def obtener_etiqueta_pdf_equipo(
 def obtener_etiquetas_pdf_lote_compra(
     compra_id: int,
     formato: Literal["termica", "carta"] = Query(default="termica"),
+    tipo: Literal["auto", "recepcion", "final"] = Query(default="recepcion"),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ETIQUETA_PDF)),
     bd: Session = Depends(obtener_bd),
 ) -> Response:
@@ -218,11 +285,14 @@ def obtener_etiquetas_pdf_lote_compra(
         eq.etiqueta_impresa_en = ahora
     bd.commit()
 
-    pdf_bytes = generar_etiquetas_pdf([_datos_etiqueta_desde_equipo(eq) for eq in equipos], formato=formato)
+    pdf_bytes = generar_etiquetas_pdf([_datos_etiqueta_desde_equipo(eq) for eq in equipos], formato=formato, tipo=tipo)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="etiquetas-{compra.numero_compra}-{formato}.pdf"'},
+        headers={
+            "Content-Disposition": f'inline; filename="etiquetas-{compra.numero_compra}-{tipo}-{formato}.pdf"',
+            "X-Etiqueta-Tipo": tipo,
+        },
     )
 
 
@@ -282,11 +352,14 @@ def _construir_respuesta_serial_pos(bd: Session, serial_raw: str) -> dict[str, A
     if not sn:
         return {
             "encontrado": False,
+            "tipo_item": "DESCONOCIDO",
             "serial": "",
+            "sku": "",
             "listo_para_venta": False,
             "estado": "NO_ENCONTRADO",
             "motivo_bloqueo": "Código vacío o ilegible.",
             "equipo": None,
+            "articulo": None,
         }
     eq = (
         bd.query(Equipo)
@@ -295,13 +368,65 @@ def _construir_respuesta_serial_pos(bd: Session, serial_raw: str) -> dict[str, A
         .first()
     )
     if eq is None:
+        art = (
+            bd.query(CatalogoArticulo)
+            .filter(func.upper(CatalogoArticulo.sku) == sn)
+            .first()
+        )
+        if art is not None:
+            from app.rutas.tasas import obtener_fecha_hoy as _hoy_art
+            from app.rutas.ventas import obtener_precio_y_costo_articulo as _precio_art
+
+            stock_total = int(
+                bd.query(func.coalesce(func.sum(MovimientoInventario.cantidad), 0))
+                .filter(
+                    MovimientoInventario.articulo_id == art.id,
+                    MovimientoInventario.equipo_id.is_(None),
+                )
+                .scalar()
+                or 0
+            )
+            precio_promo, _, _ = _precio_art(bd, art.id, _hoy_art())
+            disponible = bool(art.activo) and stock_total > 0
+            motivo_art = (
+                ""
+                if disponible
+                else (
+                    f"El {art.tipo.lower()} '{art.descripcion}' ({art.sku}) no tiene stock disponible en inventario."
+                    if art.activo
+                    else f"El artículo '{art.descripcion}' ({art.sku}) está inactivo en catálogo."
+                )
+            )
+            return {
+                "encontrado": True,
+                "tipo_item": "ARTICULO",
+                "serial": art.sku,
+                "sku": art.sku,
+                "listo_para_venta": disponible,
+                "estado": "LISTO" if disponible else "SIN_STOCK",
+                "motivo_bloqueo": motivo_art,
+                "equipo": None,
+                "articulo": {
+                    "id": art.id,
+                    "sku": art.sku,
+                    "descripcion": art.descripcion,
+                    "tipo": art.tipo,
+                    "categoria": art.categoria or "General",
+                    "precio_promo_usd": float(_r2(precio_promo)),
+                    "stock_total": stock_total,
+                },
+            }
+
         return {
             "encontrado": False,
+            "tipo_item": "DESCONOCIDO",
             "serial": sn,
+            "sku": "",
             "listo_para_venta": False,
             "estado": "NO_ENCONTRADO",
-            "motivo_bloqueo": f"El serial '{sn}' no existe en el inventario.",
+            "motivo_bloqueo": f"El código '{sn}' no existe como serial de equipo ni como SKU de componente/accesorio.",
             "equipo": None,
+            "articulo": None,
         }
     estado = (eq.estado or "").upper()
     listo = estado == EstadoEquipo.LISTO.value
@@ -313,10 +438,13 @@ def _construir_respuesta_serial_pos(bd: Session, serial_raw: str) -> dict[str, A
 
     return {
         "encontrado": True,
+        "tipo_item": "EQUIPO",
         "serial": eq.serial,
+        "sku": "",
         "listo_para_venta": listo,
         "estado": estado,
         "motivo_bloqueo": motivo_bloqueo,
+        "articulo": None,
         "equipo": {
             "id": eq.id,
             "serial": eq.serial,
@@ -403,6 +531,7 @@ class FichaTecnicaEquipoEntrada(BaseModel):
     bateria_salud_real: str | None = Field(default=None, max_length=120)
     observaciones_tecnico: str | None = Field(default=None, max_length=1000)
     especificaciones_verificadas: bool | None = None
+    confirmar_cambio_modelo: bool = False
 
 
 @enrutador.patch("/inventario/equipos/{id_o_serial}/ficha-tecnica")
@@ -449,8 +578,17 @@ def actualizar_ficha_tecnica_equipo(
             if not sn_nuevo.startswith("PROV-"):
                 equipo.serial_provisional = False
 
+    modelo_cambio = False
+    modelo_anterior = (equipo.modelo or "").strip()
     if datos.modelo is not None and datos.modelo.strip():
-        equipo.modelo = datos.modelo.strip()
+        modelo_nuevo = datos.modelo.strip()
+        es_vacio_o_generico = (
+            not modelo_anterior
+            or modelo_anterior.lower() in ("sin modelo", "equipo", "equipo sin modelo", "generico", "genérico", "n/a")
+        )
+        if modelo_nuevo != modelo_anterior and (es_vacio_o_generico or datos.confirmar_cambio_modelo):
+            equipo.modelo = modelo_nuevo
+            modelo_cambio = True
     if datos.configuracion is not None:
         equipo.configuracion = datos.configuracion.strip()
     ram_val = datos.ram if datos.ram is not None else datos.ram_detectada
@@ -485,11 +623,22 @@ def actualizar_ficha_tecnica_equipo(
             )
         )
 
+    if modelo_cambio:
+        bd.add(
+            HistorialProcesoEquipo(
+                equipo_id=equipo.id,
+                estado_anterior=equipo.estado,
+                estado_nuevo=equipo.estado,
+                usuario_id=usuario_actual.id,
+                nota=f"Corrección explícita de modelo en ficha técnica: '{modelo_anterior}' → '{equipo.modelo}'",
+            )
+        )
+
     registrar_auditoria(
         bd,
         usuario_actual,
         "TALLER_FICHA",
-        "ACTUALIZAR_FICHA_TECNICA",
+        "CAMBIO_MODELO_EQUIPO" if modelo_cambio else "ACTUALIZAR_FICHA_TECNICA",
         equipo.id,
         datos_anteriores=antes,
         datos_nuevos={

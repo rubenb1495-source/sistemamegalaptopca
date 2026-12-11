@@ -741,8 +741,8 @@ export default function PaginaNuevaVentaPOS() {
     const raw = (valorCrudo || "").trim();
     if (!raw) return;
     let limpio = raw;
-    if (raw.toLowerCase().includes("serial=")) {
-      const m = raw.match(/serial=([^&\s]+)/i);
+    if (raw.toLowerCase().includes("serial=") || raw.toLowerCase().includes("sku=")) {
+      const m = raw.match(/(?:serial|sku)=([^&\s]+)/i);
       if (m && m[1]) limpio = decodeURIComponent(m[1]).trim();
     }
     limpio = limpio.replace(/\s+/g, "").toUpperCase();
@@ -755,7 +755,9 @@ export default function PaginaNuevaVentaPOS() {
     try {
       const resp = await solicitarApi<{
         encontrado: boolean;
+        tipo_item?: string;
         serial: string;
+        sku?: string;
         listo_para_venta: boolean;
         estado: string;
         motivo_bloqueo: string;
@@ -769,9 +771,58 @@ export default function PaginaNuevaVentaPOS() {
           estado: string;
           precio_promo_usd: number;
         } | null;
+        articulo?: {
+          id: number;
+          sku: string;
+          descripcion: string;
+          tipo: string;
+          categoria: string;
+          precio_promo_usd: number;
+          stock_total: number;
+        } | null;
       }>(`/api/ventas/buscar-serial/${encodeURIComponent(limpio)}`);
 
-      if (resp.listo_para_venta && resp.equipo) {
+      if (resp.tipo_item === "ARTICULO" && resp.articulo) {
+        const art = resp.articulo;
+        if (resp.listo_para_venta) {
+          setCarrito((prev) => {
+            const idx = prev.findIndex(
+              (c) => c.tipo === "ARTICULO" && c.articulo_id === art.id
+            );
+            if (idx >= 0) {
+              const copia = [...prev];
+              copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + 1 };
+              return copia;
+            }
+            return [
+              ...prev,
+              {
+                tipo: art.tipo === "SERVICIO" ? "SERVICIO" : "ARTICULO",
+                articulo_id: art.id,
+                sku: art.sku,
+                categoria: art.categoria,
+                etiqueta: `${art.sku} — ${art.descripcion}`,
+                descripcion_servicio: "",
+                cantidad: 1,
+                precio_promo_usd: art.precio_promo_usd,
+              },
+            ];
+          });
+          setAvisoQrOk(
+            `${art.tipo} ${art.sku} (${art.descripcion}) agregado al carrito por QR.`
+          );
+        } else {
+          setAlertaEquipoNoListo({
+            serial: art.sku,
+            modelo: `${art.tipo}: ${art.descripcion}`,
+            estado: resp.estado || "SIN_STOCK",
+            ubicacion: "",
+            motivo_bloqueo:
+              resp.motivo_bloqueo ||
+              `El artículo ${art.sku} (${art.descripcion}) no tiene stock disponible para venta.`,
+          });
+        }
+      } else if (resp.listo_para_venta && resp.equipo) {
         const eq = resp.equipo;
         setCarrito((prev) => {
           if (prev.some((c) => c.equipo_id === eq.id)) return prev;
@@ -792,19 +843,19 @@ export default function PaginaNuevaVentaPOS() {
       } else {
         setAlertaEquipoNoListo({
           serial: resp.serial || limpio,
-          modelo: resp.equipo?.modelo || "Equipo no identificado",
+          modelo: resp.equipo?.modelo || "Artículo / Equipo no identificado",
           estado: resp.estado || "NO_LISTO",
           ubicacion: resp.equipo?.ubicacion || "",
           motivo_bloqueo:
             resp.motivo_bloqueo ||
-            "Este equipo NO está listo para venta. Verifica su estatus en inventario/taller.",
+            "Este equipo o artículo NO está listo para venta. Verifica su estatus en inventario/taller.",
         });
       }
     } catch (err) {
       setError(
         err instanceof ErrorApi
           ? err.message
-          : "No se pudo verificar el serial escaneado."
+          : "No se pudo verificar el código escaneado."
       );
     } finally {
       setBuscandoQr(false);
@@ -812,12 +863,12 @@ export default function PaginaNuevaVentaPOS() {
     }
   }, []);
 
-  // Leer ?serial=... al llegar desde un QR o enlace directo
+  // Leer ?serial=... o ?sku=... al llegar desde un QR o enlace directo
   useEffect(() => {
     if (cargando || serialQueryProcesadoRef.current) return;
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    const serialParam = params.get("serial");
+    const serialParam = params.get("serial") || params.get("sku");
     if (serialParam && serialParam.trim()) {
       serialQueryProcesadoRef.current = true;
       void procesarSerialEscaneado(serialParam.trim());
