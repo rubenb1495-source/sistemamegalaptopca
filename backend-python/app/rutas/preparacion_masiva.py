@@ -790,6 +790,13 @@ async def confirmar_carga_masiva_preparacion(
                 if tec_nom
                 else None
             )
+            if tec_obj is None:
+                tec_obj = (
+                    bd.query(Usuario)
+                    .filter(Usuario.rol == RolUsuario.TECNICO.value, Usuario.activo.is_(True))
+                    .order_by(Usuario.id.asc())
+                    .first()
+                )
             tec_id_final = tec_obj.id if tec_obj else usuario_actual.id
             res_prep = (
                 ResultadoPreparacion.HOSPITAL.value

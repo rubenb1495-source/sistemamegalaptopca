@@ -211,8 +211,21 @@ def registrar_preparacion(
         pago_tecnico = datos.pago_tecnico_usd
     else:
         pago_tecnico = (
-            datos.pago_tecnico_usd if datos.pago_tecnico_usd is not None else Decimal("1.00")
+            datos.pago_tecnico_usd
+            if (datos.pago_tecnico_usd is not None and datos.pago_tecnico_usd > Decimal("0"))
+            else Decimal("1.00")
         )
+
+    tecnico_prep_id = usuario_actual.id
+    if usuario_actual.rol != RolUsuario.TECNICO.value:
+        tec_activo = (
+            bd.query(Usuario)
+            .filter(Usuario.rol == RolUsuario.TECNICO.value, Usuario.activo.is_(True))
+            .order_by(Usuario.id.asc())
+            .first()
+        )
+        if tec_activo is not None:
+            tecnico_prep_id = tec_activo.id
 
     if datos.resultado == ResultadoPreparacion.HOSPITAL:
         if not datos.repuestos_faltantes and not datos.nota.strip():
@@ -244,7 +257,7 @@ def registrar_preparacion(
     hoy = obtener_fecha_hoy()
     prep = Preparacion(
         equipo_id=equipo.id,
-        tecnico_id=usuario_actual.id,
+        tecnico_id=tecnico_prep_id,
         fecha=hoy,
         tipo=datos.tipo.value,
         pago_tecnico_usd=pago_tecnico,

@@ -1988,3 +1988,123 @@ def conciliar_discos_m2_cristal_dic_2026(
             "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
         },
     }
+
+
+@enrutador.post("/regularizar-comisiones-jorvys-dic-2026")
+def regularizar_comisiones_preparacion_jorvys(
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Regularización idempotente: asegura que todas las preparaciones de diciembre de Jorvys tengan su registro
+    de Preparacion con pago_tecnico_usd = $1.00 asignado a Jorvys (sin duplicar los ya existentes).
+    """
+    from app.modelos_logistica import Equipo
+    from app.modelos_taller import Preparacion, ResultadoPreparacion, TipoPreparacion
+    from app.rutas.contabilidad import obtener_balance_general
+
+    jorvys = (
+        bd.query(Usuario)
+        .filter(func.lower(Usuario.nombre).like("%jorvys%"))
+        .first()
+    )
+    if jorvys is None:
+        raise HTTPException(status_code=404, detail="Técnico Jorvys no encontrado.")
+
+    lote_dic: list[tuple[str, date]] = [
+        ("MP1CYZCX", date(2026, 12, 1)),
+        ("MP1CYXQW", date(2026, 12, 1)),
+        ("9FHYL73", date(2026, 12, 4)),
+        ("9XXZL73", date(2026, 12, 4)),
+        ("MP-1E3019", date(2026, 12, 4)),
+        ("MP-1E3027", date(2026, 12, 4)),
+        ("49B7C93", date(2026, 12, 4)),
+        ("FFW7LC1", date(2026, 12, 4)),
+        ("8S18LC2", date(2026, 12, 7)),
+        ("JSP7LC2", date(2026, 12, 7)),
+        ("8MM9C93", date(2026, 12, 9)),
+        ("1XXZL73", date(2026, 12, 9)),
+        ("6C60M73", date(2026, 12, 9)),
+        ("B4WXB93", date(2026, 12, 9)),
+        ("GK60M73", date(2026, 12, 9)),
+        ("F6J9C93", date(2026, 12, 9)),
+        ("MP-1CW5RW", date(2026, 12, 9)),
+        ("MP-1E32NG", date(2026, 12, 9)),
+        ("MP-1CV8ME", date(2026, 12, 9)),
+        ("MP-19V7DE", date(2026, 12, 9)),
+        ("MP-1CV8GC", date(2026, 12, 10)),
+        ("MP-1DJVDJ", date(2026, 12, 10)),
+        ("8GW7LC2", date(2026, 12, 10)),
+        ("MP-1CZ2PQ", date(2026, 12, 10)),
+        ("72CBPC2", date(2026, 12, 10)),
+        ("3RQBPC2", date(2026, 12, 10)),
+    ]
+
+    creadas: list[str] = []
+    actualizadas: list[str] = []
+    for sn, fecha_prep in lote_dic:
+        eq = bd.query(Equipo).filter(func.upper(Equipo.serial) == sn).first()
+        if eq is None:
+            continue
+        prep = (
+            bd.query(Preparacion)
+            .filter(Preparacion.equipo_id == eq.id)
+            .order_by(Preparacion.id.asc())
+            .first()
+        )
+        if prep is None:
+            bd.add(
+                Preparacion(
+                    equipo_id=eq.id,
+                    tecnico_id=jorvys.id,
+                    fecha=fecha_prep,
+                    tipo=TipoPreparacion.ESTANDAR.value,
+                    pago_tecnico_usd=Decimal("1.00"),
+                    resultado=ResultadoPreparacion.LISTO.value,
+                    nota=f"Regularización preparación técnica Jorvys ($1.00)",
+                )
+            )
+            creadas.append(eq.serial)
+        else:
+            cambio = False
+            if prep.tecnico_id != jorvys.id:
+                prep.tecnico_id = jorvys.id
+                cambio = True
+            if Decimal(prep.pago_tecnico_usd or 0) <= Decimal("0"):
+                prep.pago_tecnico_usd = Decimal("1.00")
+                cambio = True
+            if cambio:
+                actualizadas.append(eq.serial)
+
+        if Decimal(eq.comision_preparacion_usd or 0) < Decimal("1.00"):
+            eq.comision_preparacion_usd = Decimal("1.00")
+            eq.costo_taller_usd = _q2(Decimal(eq.costo_componentes_usd or 0) + Decimal("1.00"))
+            base_eq = _q2(
+                Decimal(eq.primer_costo_usd or 0)
+                if Decimal(eq.primer_costo_usd or 0) > 0
+                else (Decimal(eq.costo_compra_usd or 0) + Decimal(eq.costo_flete_usd or 0))
+            )
+            eq.costo_final_usd = _q2(base_eq + Decimal(eq.costo_taller_usd or 0))
+
+    bd.flush()
+    preps_jorvys = (
+        bd.query(Preparacion)
+        .filter(Preparacion.tecnico_id == jorvys.id)
+        .all()
+    )
+    total_preps = len(preps_jorvys)
+    total_comision_usd = float(_q2(sum((Decimal(p.pago_tecnico_usd or 0) for p in preps_jorvys), Decimal("0"))))
+    bd.commit()
+
+    bal = obtener_balance_general(_usuario=usuario_actual, bd=bd)
+    return {
+        "ok": True,
+        "tecnico": jorvys.nombre,
+        "preparaciones_creadas": len(creadas),
+        "preparaciones_actualizadas": len(actualizadas),
+        "total_preparaciones_jorvys": total_preps,
+        "total_comision_preparaciones_usd": total_comision_usd,
+        "balance_general": {
+            "ecuacion_cuadrada": bal["ecuacion_cuadrada"],
+            "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
+        },
+    }
