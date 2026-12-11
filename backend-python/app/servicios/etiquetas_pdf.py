@@ -112,9 +112,12 @@ def _dibujar_etiqueta(
     # QR inteligente del serial (URL directa para cámara de móvil -> PC Windows / POS)
     try:
         frontend_url = (
-            os.getenv("FRONTEND_URL")
-            or "https://MegaLaptop-admin-two.vercel.app"
+            os.getenv("APP_WEB_URL")
+            or os.getenv("FRONTEND_URL")
+            or "https://megalaptop-web.vercel.app"
         ).rstrip("/")
+        if "localhost" in frontend_url or "127.0.0.1" in frontend_url or "-two.vercel.app" in frontend_url or "megalaptop-admin-web" in frontend_url:
+            frontend_url = "https://megalaptop-web.vercel.app"
         qr_payload = (
             f"{frontend_url}/escaner?serial={quote(serial)}"
             if serial
@@ -268,9 +271,12 @@ def _dibujar_etiqueta_50x30(
     qr_y = 8.4 * mm
     try:
         frontend_url = (
-            os.getenv("FRONTEND_URL")
-            or "https://MegaLaptop-admin-two.vercel.app"
+            os.getenv("APP_WEB_URL")
+            or os.getenv("FRONTEND_URL")
+            or "https://megalaptop-web.vercel.app"
         ).rstrip("/")
+        if "localhost" in frontend_url or "127.0.0.1" in frontend_url or "-two.vercel.app" in frontend_url or "megalaptop-admin-web" in frontend_url:
+            frontend_url = "https://megalaptop-web.vercel.app"
         qr_payload = (
             f"{frontend_url}/escaner?serial={quote(serial)}"
             if serial
