@@ -1822,3 +1822,169 @@ def ejecutar_ajuste_controlado_apertura_dic_2026(
             "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
         },
     }
+
+
+@enrutador.post("/conciliar-discos-cristal-dic-2026")
+def conciliar_discos_m2_cristal_dic_2026(
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Corrección idempotente de discos SSD-DISCO-M-2-SATA en Almacén Cristal:
+    1) Revierte el doble descuento del 2026-12-11 en MP-1CZ2PQ, 72CBPC2 y 3RQBPC2 (+3 discos y corrige costo taller/final).
+    2) Descuenta los 5 discos 128GB instalados en equipos vendidos antes de la carga masiva:
+       MP1CYXQW, MP-1E3019, FFW7LC1, 8S18LC2, JSP7LC2 (-5 discos).
+    Resultado exacto: stock en Almacén Cristal pasa de 15 -> 13 discos (0 diferencia vs físico).
+    """
+    from app.modelos import CatalogoArticulo, CatalogoPrecio, Sucursal
+    from app.modelos_logistica import Equipo, MovimientoInventario, TipoMovimientoInventario
+    from app.modelos_taller import Preparacion
+    from app.rutas.administracion import registrar_auditoria
+    from app.rutas.contabilidad import obtener_balance_general
+
+    almacen = (
+        bd.query(Sucursal)
+        .filter(func.lower(Sucursal.nombre).like("%cristal%"))
+        .order_by(Sucursal.id.asc())
+        .first()
+    )
+    if almacen is None:
+        raise HTTPException(status_code=404, detail="Almacén Cristal no encontrado.")
+
+    art_ssd = (
+        bd.query(CatalogoArticulo)
+        .filter(func.upper(CatalogoArticulo.sku) == "SSD-DISCO-M-2-SATA")
+        .first()
+    )
+    if art_ssd is None:
+        raise HTTPException(status_code=404, detail="SKU SSD-DISCO-M-2-SATA no encontrado.")
+
+    precio_ref = (
+        bd.query(CatalogoPrecio)
+        .filter(CatalogoPrecio.articulo_id == art_ssd.id)
+        .order_by(CatalogoPrecio.fecha_vigencia.desc(), CatalogoPrecio.id.desc())
+        .first()
+    )
+    costo_ssd = _q2(Decimal(precio_ref.costo_referencia_usd or 11)) if precio_ref else Decimal("11.00")
+
+    # 1. Revertir duplicados en MP-1CZ2PQ, 72CBPC2 y 3RQBPC2
+    duplicados_revertidos: list[dict[str, Any]] = []
+    for sn in ("MP-1CZ2PQ", "72CBPC2", "3RQBPC2"):
+        movs_sn = (
+            bd.query(MovimientoInventario)
+            .filter(
+                MovimientoInventario.articulo_id == art_ssd.id,
+                MovimientoInventario.sucursal_id == almacen.id,
+                MovimientoInventario.documento_ref == f"PREP-CSV-{sn}",
+                MovimientoInventario.cantidad == -1,
+            )
+            .order_by(MovimientoInventario.id.asc())
+            .all()
+        )
+        eliminados_mov = 0
+        if len(movs_sn) > 1:
+            for extra in movs_sn[1:]:
+                bd.delete(extra)
+                eliminados_mov += 1
+
+        eq = bd.query(Equipo).filter(func.upper(Equipo.serial) == sn).first()
+        if eq is not None and eliminados_mov > 0:
+            # Eliminar preparaciones duplicadas (dejar solo 1)
+            preps = (
+                bd.query(Preparacion)
+                .filter(Preparacion.equipo_id == eq.id)
+                .order_by(Preparacion.id.asc())
+                .all()
+            )
+            if len(preps) > 1:
+                for p_extra in preps[1:]:
+                    bd.delete(p_extra)
+
+            eq.costo_componentes_usd = max(Decimal("0"), _q2(Decimal(eq.costo_componentes_usd or 0) - (costo_ssd * eliminados_mov)))
+            eq.comision_preparacion_usd = Decimal("1.00")
+            eq.costo_taller_usd = _q2(Decimal(eq.costo_componentes_usd or 0) + Decimal(eq.comision_preparacion_usd or 0))
+            base_eq = _q2(Decimal(eq.primer_costo_usd or 0) if Decimal(eq.primer_costo_usd or 0) > 0 else (Decimal(eq.costo_compra_usd or 0) + Decimal(eq.costo_flete_usd or 0)))
+            eq.costo_final_usd = _q2(base_eq + Decimal(eq.costo_taller_usd or 0))
+            duplicados_revertidos.append(
+                {
+                    "serial": eq.serial,
+                    "movimientos_duplicados_eliminados": eliminados_mov,
+                    "nuevo_costo_taller_usd": float(eq.costo_taller_usd),
+                    "nuevo_costo_final_usd": float(eq.costo_final_usd),
+                }
+            )
+
+    # 2. Descontar los 5 discos instalados en equipos vendidos sin descuento previo
+    vendidos_descontados: list[dict[str, Any]] = []
+    for sn in ("MP1CYXQW", "MP-1E3019", "FFW7LC1", "8S18LC2", "JSP7LC2"):
+        doc_ref = f"AJUSTE-DISCO-{sn}"
+        ya_existe = (
+            bd.query(MovimientoInventario)
+            .filter(
+                MovimientoInventario.articulo_id == art_ssd.id,
+                MovimientoInventario.documento_ref == doc_ref,
+            )
+            .first()
+        )
+        if ya_existe is not None:
+            continue
+
+        eq = bd.query(Equipo).filter(func.upper(Equipo.serial) == sn).first()
+        bd.add(
+            MovimientoInventario(
+                tipo=TipoMovimientoInventario.TALLER.value,
+                articulo_id=art_ssd.id,
+                equipo_id=None,
+                sucursal_id=almacen.id,
+                cantidad=-1,
+                costo_unitario_usd=costo_ssd,
+                documento_ref=doc_ref,
+                motivo=f"Regularización disco 128GB M.2 SATA instalado en {sn} (equipo vendido)",
+                usuario_id=usuario_actual.id,
+            )
+        )
+        if eq is not None:
+            eq.costo_componentes_usd = _q2(Decimal(eq.costo_componentes_usd or 0) + costo_ssd)
+            eq.costo_taller_usd = _q2(Decimal(eq.costo_taller_usd or 0) + costo_ssd)
+            base_eq = _q2(Decimal(eq.primer_costo_usd or 0) if Decimal(eq.primer_costo_usd or 0) > 0 else (Decimal(eq.costo_compra_usd or 0) + Decimal(eq.costo_flete_usd or 0)))
+            eq.costo_final_usd = _q2(base_eq + Decimal(eq.costo_taller_usd or 0))
+        vendidos_descontados.append({"serial": sn, "descontado": 1, "costo_ssd_usd": float(costo_ssd)})
+
+    bd.flush()
+    stock_final = int(
+        bd.query(func.coalesce(func.sum(MovimientoInventario.cantidad), 0))
+        .filter(
+            MovimientoInventario.articulo_id == art_ssd.id,
+            MovimientoInventario.sucursal_id == almacen.id,
+            MovimientoInventario.equipo_id.is_(None),
+        )
+        .scalar()
+        or 0
+    )
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "INVENTARIO",
+        "CONCILIACION_DISCOS_M2_CRISTAL",
+        art_ssd.sku,
+        datos_nuevos={
+            "duplicados_revertidos": duplicados_revertidos,
+            "vendidos_descontados": vendidos_descontados,
+            "stock_final_almacen_cristal": stock_final,
+        },
+    )
+    bd.commit()
+
+    bal = obtener_balance_general(_usuario=usuario_actual, bd=bd)
+    return {
+        "ok": True,
+        "sku": art_ssd.sku,
+        "almacen": almacen.nombre,
+        "duplicados_revertidos": duplicados_revertidos,
+        "vendidos_descontados": vendidos_descontados,
+        "stock_final_almacen_cristal": stock_final,
+        "balance_general": {
+            "ecuacion_cuadrada": bal["ecuacion_cuadrada"],
+            "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
+        },
+    }
