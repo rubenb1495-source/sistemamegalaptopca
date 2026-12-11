@@ -800,6 +800,7 @@ async def confirmar_carga_masiva_preparacion(
                 Preparacion(
                     equipo_id=eq.id,
                     tecnico_id=tec_id_final,
+                    fecha=hoy,
                     tipo=TipoPreparacion.ESTANDAR.value,
                     pago_tecnico_usd=Decimal("1.00"),
                     resultado=res_prep,
