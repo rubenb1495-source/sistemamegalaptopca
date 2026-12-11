@@ -375,6 +375,34 @@ def _dibujar_etiqueta(
     c.restoreState()
 
 
+def _envolver_lineas(texto: str, max_chars: int, max_lineas: int = 2) -> list[str]:
+    """Divide texto en hasta `max_lineas` líneas respetando palabras (o guiones en SKUs)."""
+    limpio = " ".join(str(texto or "").split()).strip()
+    if not limpio:
+        return []
+    lineas: list[str] = []
+    resto = limpio
+    for i in range(max_lineas):
+        if len(resto) <= max_chars:
+            lineas.append(resto)
+            resto = ""
+            break
+        if i == max_lineas - 1:
+            lineas.append(_truncar(resto, max_chars))
+            resto = ""
+            break
+        corte = resto.rfind(" ", 0, max_chars + 1)
+        if corte < max(4, max_chars // 3):
+            corte = resto.rfind("-", 0, max_chars + 1)
+            if corte >= max(4, max_chars // 3):
+                corte += 1
+        if corte < max(4, max_chars // 3):
+            corte = max_chars
+        lineas.append(resto[:corte].strip())
+        resto = resto[corte:].strip()
+    return [l for l in lineas if l]
+
+
 def _dibujar_etiqueta_50x30(
     c: canvas.Canvas,
     w: float,
@@ -383,10 +411,11 @@ def _dibujar_etiqueta_50x30(
     nombre_tienda: str = "MEGALAPTOP",
     tipo: Literal["auto", "recepcion", "final"] = "auto",
 ) -> None:
-    """Layout horizontal de alta nitidez para rollo térmico adhesivo 50x30mm (NIIMBOT B1).
-    Soporta tipo='recepcion' (ingreso sin specs) y tipo='final' (listo para venta con RAM/Disco).
+    """Layout horizontal 50x30mm (NIIMBOT B1) 50/50 sin código de barras:
+    - Mitad izquierda (~24.5mm): todo el texto justificado/envuelto con alta legibilidad.
+    - Mitad derecha (~22.5mm): QR grande de alta nitidez (22x22mm) para escaneo instantáneo.
     """
-    pad = 1.3 * mm
+    pad = 1.2 * mm
     serial = str(datos.get("serial") or "").strip().upper()
     provisional = bool(datos.get("serial_provisional"))
     estado = str(datos.get("estado") or "").upper()
@@ -396,7 +425,7 @@ def _dibujar_etiqueta_50x30(
     lote = str(datos.get("numero_compra") or "").strip()
     fecha_ing = str(datos.get("fecha_recepcion") or "").strip()
     tipo_efectivo = _resolver_tipo_etiqueta(datos, tipo)
-    cpu_corto, ram_fmt, disco_fmt, franja_hw = _extraer_specs_etiqueta(datos)
+    cpu_corto, ram_fmt, disco_fmt, _ = _extraer_specs_etiqueta(datos)
 
     c.saveState()
 
@@ -421,10 +450,10 @@ def _dibujar_etiqueta_50x30(
     c.setFont("Helvetica-Bold", 5.5)
     c.drawRightString(w - pad - 0.3 * mm, h - header_h + 0.5 * mm, badge_txt)
 
-    # 2. QR en la derecha (11.8x11.8mm)
-    qr_size = 11.8 * mm
+    # 2. QR GRANDE ocupando la mitad derecha (22.0x22.0mm, sin código de barras)
+    qr_size = 22.0 * mm
     qr_x = w - pad - qr_size
-    qr_y = 9.0 * mm
+    qr_y = 2.0 * mm
     try:
         frontend_url = _resolver_frontend_url()
         qr_payload = (
@@ -442,8 +471,11 @@ def _dibujar_etiqueta_50x30(
     except Exception:
         pass
 
-    # 3. Bloque superior izquierdo (Marca/Modelo + S/N)
-    top_y = h - header_h - 1.1 * mm
+    # 3. Mitad izquierda: todo el texto limpio dentro de left_w (~24.6mm)
+    left_x = pad
+    left_w = qr_x - left_x - 1.0 * mm
+    y_cur = h - header_h - 3.0 * mm
+
     titulo_eq = (
         modelo
         if (marca and modelo.lower().startswith(marca.lower()))
@@ -452,67 +484,57 @@ def _dibujar_etiqueta_50x30(
 
     c.setFillColor(colors.black)
     c.setFont("Helvetica-Bold", 6.5)
-    c.drawString(pad, top_y - 2.2 * mm, _truncar(titulo_eq, 28))
+    lineas_mod = _envolver_lineas(titulo_eq, max_chars=18, max_lineas=2)
+    for ln in lineas_mod:
+        c.drawString(left_x, y_cur, ln)
+        y_cur -= 2.6 * mm
 
-    # 4. Línea de Hardware / Recepción destacada
+    # 4. Specs / Hardware en la mitad izquierda
+    y_cur -= 0.4 * mm
     if tipo_efectivo == "final":
-        cpu_compacto = _truncar(cpu_corto, 14) if cpu_corto else ""
-        franja_50 = " | ".join(p for p in [cpu_compacto, ram_fmt, disco_fmt] if p)
-        box_y = top_y - 7.0 * mm
-        box_w = w - 2 * pad - qr_size - 1.0 * mm
+        box_h = 6.2 * mm
+        box_y = y_cur - box_h + 1.8 * mm
         c.setStrokeColor(colors.black)
         c.setLineWidth(0.45)
-        c.rect(pad, box_y, box_w, 3.8 * mm, stroke=1, fill=0)
-        hw_font = 5.0 if len(franja_50) <= 28 else (4.4 if len(franja_50) <= 36 else 4.0)
-        c.setFont("Helvetica-Bold", hw_font)
-        c.drawString(pad + 0.7 * mm, box_y + 1.1 * mm, franja_50)
+        c.rect(left_x, box_y, left_w, box_h, stroke=1, fill=0)
+
+        c.setFont("Helvetica-Bold", 5.2)
+        linea_cpu = _truncar(cpu_corto or "CPU Verificado", 20)
+        c.drawString(left_x + 0.7 * mm, box_y + 3.6 * mm, linea_cpu)
+
+        linea_mem = _truncar(f"{ram_fmt} | {disco_fmt}", 21)
+        c.setFont("Helvetica-Bold", 5.0 if len(linea_mem) <= 19 else 4.5)
+        c.drawString(left_x + 0.7 * mm, box_y + 1.1 * mm, linea_mem)
+        y_cur = box_y - 2.6 * mm
     else:
-        c.setFont("Helvetica-Bold", 5.1)
+        c.setFont("Helvetica-Bold", 5.3)
         if ram_fmt == "Sin RAM" and disco_fmt == "Sin Disco":
-            linea_rec = "Pendiente | Sin RAM | Sin Disco"
+            c.drawString(left_x, y_cur, "Pendiente preparar")
+            y_cur -= 2.3 * mm
+            c.drawString(left_x, y_cur, "Sin RAM | Sin Disco")
         else:
-            linea_rec = franja_hw
-        c.drawString(pad, top_y - 4.9 * mm, _truncar(linea_rec, 38))
-        c.setFont("Helvetica", 4.7)
-        meta_rec = " · ".join(p for p in [lote, fecha_ing] if p) or "Ingreso / Por preparar"
-        c.drawString(pad, top_y - 7.2 * mm, _truncar(meta_rec, 34))
+            c.drawString(left_x, y_cur, _truncar(cpu_corto or "Por verificar", 20))
+            y_cur -= 2.3 * mm
+            c.drawString(left_x, y_cur, _truncar(f"{ram_fmt} | {disco_fmt}", 21))
+        y_cur -= 2.4 * mm
+        c.setFont("Helvetica", 4.8)
+        meta_rec = " · ".join(p for p in [lote, fecha_ing] if p) or "Ingreso / Almacén"
+        c.drawString(left_x, y_cur, _truncar(meta_rec, 22))
+        y_cur -= 2.8 * mm
 
-    # 5. S/N en negrita grande
-    sn_txt = f"S/N: {serial or 'SIN SERIAL'}"
-    sn_font = 7.2 if len(sn_txt) <= 18 else (6.2 if len(sn_txt) <= 23 else 5.4)
+    # 5. Serial S/N en negrita grande en la mitad izquierda
+    sn_y = max(4.2 * mm, y_cur)
+    c.setFont("Helvetica-Bold", 5.0)
+    c.drawString(left_x, sn_y + 2.3 * mm, "SERIAL:")
+    sn_font = 7.0 if len(serial) <= 12 else (6.0 if len(serial) <= 16 else 5.2)
     c.setFont("Helvetica-Bold", sn_font)
-    c.drawString(pad, top_y - 10.6 * mm, _truncar(sn_txt, 28))
+    c.drawString(left_x, sn_y - 0.1 * mm, _truncar(serial or "SIN SERIAL", 19))
 
-    # 6. Código de barras Code128 en la franja inferior
-    bc_y = 3.0 * mm if tipo_efectivo == "final" else 1.4 * mm
-    bc_h = 4.8 * mm if tipo_efectivo == "final" else 5.8 * mm
-    bc_max_w = w - 2 * pad
-    try:
-        bar_w = 0.25 * mm if len(serial) <= 14 else 0.19 * mm
-        bc = code128.Code128(
-            serial or "SIN-SERIAL",
-            barHeight=bc_h,
-            barWidth=bar_w,
-            quiet=False,
-        )
-        if bc.width > bc_max_w and bc.width > 0:
-            scale = bc_max_w / bc.width
-            c.saveState()
-            c.translate(pad, bc_y)
-            c.scale(scale, 1.0)
-            bc.drawOn(c, 0, 0)
-            c.restoreState()
-        else:
-            offset_x = pad + max(0.0, (bc_max_w - bc.width) / 2.0)
-            bc.drawOn(c, offset_x, bc_y)
-    except Exception:
-        pass
-
-    # 7. Pie compacto en Etiqueta Final
+    # 6. Pie compacto en la mitad izquierda (Etiqueta Final)
     if tipo_efectivo == "final":
         c.setFillColor(colors.black)
-        c.setFont("Helvetica-Bold", 4.6)
-        c.drawCentredString(w / 2.0, 1.0 * mm, "Garantia 6 meses | Bateria min. 2h")
+        c.setFont("Helvetica-Bold", 4.5)
+        c.drawString(left_x, 1.3 * mm, "Garantia 6m | Bat. min. 2h")
 
     c.restoreState()
 
@@ -600,8 +622,11 @@ def _dibujar_etiqueta_articulo_50x30(
     datos: dict[str, Any],
     nombre_tienda: str = "MEGALAPTOP",
 ) -> None:
-    """Dibuja una etiqueta térmica horizontal 50x30mm para Componentes y Accesorios (por SKU)."""
-    pad = 1.4 * mm
+    """Etiqueta térmica 50x30mm (NIIMBOT) 50/50 para Componentes y Accesorios (sin código de barras):
+    - Mitad izquierda (~24.5mm): SKU, descripción (hasta 3 líneas) y categoría.
+    - Mitad derecha (~22.5mm): QR grande (22x22mm) apuntando a /escaner?sku=<SKU>.
+    """
+    pad = 1.2 * mm
     sku = str(datos.get("sku") or "").strip().upper()
     descripcion = str(datos.get("descripcion") or "").strip() or "Componente / Accesorio"
     tipo = str(datos.get("tipo") or "COMPONENTE").strip().upper()
@@ -612,17 +637,17 @@ def _dibujar_etiqueta_articulo_50x30(
     # Franja superior (3.4mm)
     header_h = 3.4 * mm
     c.setFillColor(colors.black)
-    c.rect(pad, h - header_h, w - 2 * pad, header_h, stroke=0, fill=1)
+    c.rect(0.8 * mm, h - header_h - 0.5 * mm, w - 1.6 * mm, header_h, stroke=0, fill=1)
     c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 6.2)
-    c.drawString(pad + 0.4 * mm, h - header_h + 0.6 * mm, _truncar(nombre_tienda, 14))
-    c.setFont("Helvetica-Bold", 5.6)
-    c.drawRightString(w - pad - 0.4 * mm, h - header_h + 0.7 * mm, _truncar(tipo, 12))
+    c.setFont("Helvetica-Bold", 6.0)
+    c.drawString(pad + 0.3 * mm, h - header_h + 0.5 * mm, _truncar(nombre_tienda, 14))
+    c.setFont("Helvetica-Bold", 5.5)
+    c.drawRightString(w - pad - 0.3 * mm, h - header_h + 0.5 * mm, _truncar(tipo, 12))
 
-    # QR en la derecha (14.6x14.6mm) apuntando a /escaner?sku=<SKU>
-    qr_size = 14.6 * mm
+    # QR GRANDE ocupando la mitad derecha (22.0x22.0mm)
+    qr_size = 22.0 * mm
     qr_x = w - pad - qr_size
-    qr_y = 8.4 * mm
+    qr_y = 2.0 * mm
     try:
         frontend_url = _resolver_frontend_url()
         qr_payload = f"{frontend_url}/escaner?sku={quote(sku)}" if sku else "SIN-SKU"
@@ -636,54 +661,26 @@ def _dibujar_etiqueta_articulo_50x30(
     except Exception:
         pass
 
-    # Texto a la izquierda del QR
-    top_y = h - header_h - 1.4 * mm
+    # Mitad izquierda: SKU + Descripción + Categoría (sin código de barras)
+    left_x = pad
+    y_cur = h - header_h - 3.2 * mm
     c.setFillColor(colors.black)
-    sku_font = 8.3 if len(sku) <= 13 else (7.0 if len(sku) <= 18 else 5.8)
-    c.setFont("Helvetica-Bold", sku_font)
-    c.drawString(pad, top_y - 2.6 * mm, _truncar(sku or "SIN SKU", 24))
 
-    c.setFont("Helvetica-Bold", 5.8)
-    desc_limpia = " ".join(descripcion.split())
-    linea1 = desc_limpia[:26]
-    resto = desc_limpia[26:].strip()
-    if resto and len(desc_limpia) > 26:
-        corte = desc_limpia.rfind(" ", 0, 27)
-        if corte > 10:
-            linea1 = desc_limpia[:corte]
-            resto = desc_limpia[corte + 1 :].strip()
-    c.drawString(pad, top_y - 5.8 * mm, _truncar(linea1, 27))
-    if resto:
-        c.setFont("Helvetica", 5.4)
-        c.drawString(pad, top_y - 8.4 * mm, _truncar(resto, 29))
+    sku_font = 7.0 if len(sku) <= 13 else (6.0 if len(sku) <= 18 else 5.3)
+    c.setFont("Helvetica-Bold", sku_font)
+    for ln_sku in _envolver_lineas(sku or "SIN SKU", max_chars=16, max_lineas=2):
+        c.drawString(left_x, y_cur, ln_sku)
+        y_cur -= 2.6 * mm
+
+    y_cur -= 0.7 * mm
+    c.setFont("Helvetica-Bold", 5.7)
+    for ln_desc in _envolver_lineas(descripcion, max_chars=20, max_lineas=4):
+        c.drawString(left_x, y_cur, ln_desc)
+        y_cur -= 2.5 * mm
 
     if categoria:
-        c.setFont("Helvetica", 4.9)
-        c.drawString(pad, top_y - 11.1 * mm, _truncar(f"Cat: {categoria}", 29))
-
-    # Código de barras Code128 del SKU en la franja inferior
-    bc_y = 1.4 * mm
-    bc_max_w = w - 2 * pad
-    try:
-        bar_w = 0.25 * mm if len(sku) <= 14 else 0.19 * mm
-        bc = code128.Code128(
-            sku or "SIN-SKU",
-            barHeight=5.8 * mm,
-            barWidth=bar_w,
-            quiet=False,
-        )
-        if bc.width > bc_max_w and bc.width > 0:
-            scale = bc_max_w / bc.width
-            c.saveState()
-            c.translate(pad, bc_y)
-            c.scale(scale, 1.0)
-            bc.drawOn(c, 0, 0)
-            c.restoreState()
-        else:
-            offset_x = pad + max(0.0, (bc_max_w - bc.width) / 2.0)
-            bc.drawOn(c, offset_x, bc_y)
-    except Exception:
-        pass
+        c.setFont("Helvetica", 5.0)
+        c.drawString(left_x, 2.0 * mm, _truncar(f"Cat: {categoria}", 22))
 
     c.restoreState()
 
