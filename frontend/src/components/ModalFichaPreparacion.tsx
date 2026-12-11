@@ -34,6 +34,7 @@ export default function ModalFichaPreparacion({
 }) {
   const [catalogo, setCatalogo] = useState<ArticuloCatalogo[]>([]);
   const [componentes, setComponentes] = useState<CompSel[]>([]);
+  const [cargadorSelId, setCargadorSelId] = useState<string>("");
   const [tipoPrep, setTipoPrep] = useState<"ESTANDAR" | "ESPECIAL">("ESTANDAR");
   const [comisionUsd, setComisionUsd] = useState("1.00");
   const [resultado, setResultado] = useState<"LISTO" | "HOSPITAL" | "CEMENTERIO">("LISTO");
@@ -44,6 +45,7 @@ export default function ModalFichaPreparacion({
   useEffect(() => {
     if (!equipo) return;
     setComponentes([]);
+    setCargadorSelId("");
     setTipoPrep("ESTANDAR");
     setComisionUsd("1.00");
     setResultado("LISTO");
@@ -62,12 +64,26 @@ export default function ModalFichaPreparacion({
     return (equipo.costo_compra_usd ?? 0) + (equipo.costo_flete_usd ?? 0);
   }, [equipo]);
 
+  const cargadoresDisponibles = useMemo(
+    () =>
+      catalogo.filter((a) => {
+        const txt = `${a.sku} ${a.descripcion} ${a.categoria || ""}`.toLowerCase();
+        return txt.includes("cargador") || txt.includes("charger");
+      }),
+    [catalogo]
+  );
+
   const costoCompsNuevos = useMemo(() => {
-    return componentes.reduce((acc, c) => {
+    const base = componentes.reduce((acc, c) => {
       const art = catalogo.find((a) => String(a.id) === c.articulo_id);
       return acc + (art?.costo_referencia_usd ?? 0) * c.cantidad;
     }, 0);
-  }, [componentes, catalogo]);
+    if (cargadorSelId && !componentes.some((c) => c.articulo_id === cargadorSelId)) {
+      const carg = catalogo.find((a) => String(a.id) === cargadorSelId);
+      return base + (carg?.costo_referencia_usd ?? 0);
+    }
+    return base;
+  }, [componentes, catalogo, cargadorSelId]);
 
   const costoFinalEstimado = useMemo(() => {
     const prevComp = equipo?.costo_componentes_usd ?? 0;
@@ -86,6 +102,9 @@ export default function ModalFichaPreparacion({
       const validos = componentes
         .filter((c) => c.articulo_id && c.cantidad > 0)
         .map((c) => ({ articulo_id: Number(c.articulo_id), cantidad: c.cantidad }));
+      if (cargadorSelId && !validos.some((v) => String(v.articulo_id) === cargadorSelId)) {
+        validos.push({ articulo_id: Number(cargadorSelId), cantidad: 1 });
+      }
 
       const res = await solicitarApi<{
         serial: string;
@@ -192,6 +211,27 @@ export default function ModalFichaPreparacion({
                 Agregar Componente
               </button>
             </div>
+            {/* Selector rápido de Cargador */}
+            {cargadoresDisponibles.length > 0 && (
+              <div className="rounded-xl border border-[#1F3673]/25 bg-[#EEF4FB]/60 p-3 space-y-1.5">
+                <label className="block text-[11px] font-bold text-[#1F3673]">
+                  Cargador a incluir con el equipo (descuenta stock y suma al costo)
+                </label>
+                <select
+                  value={cargadorSelId}
+                  onChange={(e) => setCargadorSelId(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
+                >
+                  <option value="">Sin cargador adicional</option>
+                  {cargadoresDisponibles.map((a) => (
+                    <option key={a.id} value={String(a.id)}>
+                      {a.sku} — {a.descripcion} (Costo: {formatearUsd(a.costo_referencia_usd)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {componentes.map((c, idx) => (
               <div key={idx} className="flex items-center gap-2">
                 <select

@@ -14,9 +14,54 @@ import {
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import { usarSesion } from "@/contexto/SesionContexto";
-import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
+import {
+  ErrorApi,
+  abrirPdfEnPestanaApi,
+  formatearUsd,
+  solicitarApi,
+} from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
 import type { CasoPostventa, EstadoCaso, TipoCaso } from "@/tipos/taller";
+
+interface OrdenRecepcionResumen {
+  id: number;
+  codigo: string;
+  tipo_orden: string;
+  estado: string;
+  sucursal_id: number;
+  sucursal_nombre: string;
+  recibido_por_nombre: string;
+  tecnico_asignado_id: number | null;
+  tecnico_asignado_nombre: string;
+  cliente_nombre: string;
+  cliente_telefono: string;
+  marca: string;
+  modelo: string;
+  serial: string;
+  clave_acceso: string;
+  falla_declarada_cliente: string;
+  diagnostico_tecnico?: string;
+  solucion_aplicada?: string;
+  fecha_recepcion: string | null;
+}
+
+const ESTADOS_RECEPCION_TECNICO = [
+  "EN_REVISION",
+  "PRESUPUESTADO",
+  "EN_REPARACION",
+  "LISTO_PARA_ENTREGA",
+];
+
+const ESTADOS_RECEPCION_ADMIN = [
+  "RECIBIDO_EN_TIENDA",
+  "ENVIADO_A_TECNICO",
+  "EN_REVISION",
+  "PRESUPUESTADO",
+  "EN_REPARACION",
+  "LISTO_PARA_ENTREGA",
+  "RESUELTO_ENTREGADO",
+  "NO_REPARADO_ENTREGADO",
+];
 
 import { usarAutoRefresco } from "@/lib/autoSync";
 const ESTADOS_CASO: EstadoCaso[] = [
@@ -36,6 +81,11 @@ export default function PaginaCasosTaller() {
   const { usuario } = usarSesion();
   const esDireccion = usuario?.rol === "DIRECCION";
   const [casos, setCasos] = useState<CasoPostventa[]>([]);
+  const [ordenesRecepcion, setOrdenesRecepcion] = useState<OrdenRecepcionResumen[]>([]);
+  const [ordenEditar, setOrdenEditar] = useState<OrdenRecepcionResumen | null>(null);
+  const [ordenEstado, setOrdenEstado] = useState("EN_REVISION");
+  const [ordenDiagnostico, setOrdenDiagnostico] = useState("");
+  const [ordenSolucion, setOrdenSolucion] = useState("");
   const [eliminandoId, setEliminandoId] = useState<number | null>(null);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [cargando, setCargando] = useState(true);
@@ -81,12 +131,14 @@ export default function PaginaCasosTaller() {
       if (filtroEstado) params.set("estado", filtroEstado);
       const qs = params.toString() ? `?${params.toString()}` : "";
 
-      const [respCasos, respSuc] = await Promise.all([
+      const [respCasos, respSuc, respOrdenes] = await Promise.all([
         solicitarApi<CasoPostventa[]>(`/api/taller/casos${qs}`),
         solicitarApi<Sucursal[]>("/api/sucursales"),
+        solicitarApi<OrdenRecepcionResumen[]>("/api/recepcion-tecnica").catch(() => []),
       ]);
       setCasos(respCasos);
       setSucursales(respSuc);
+      setOrdenesRecepcion(respOrdenes);
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -287,6 +339,60 @@ export default function PaginaCasosTaller() {
     setExito("Texto del presupuesto copiado para WhatsApp.");
   };
 
+  const manejarActualizarOrdenRecepcion = async (
+    e: React.FormEvent<HTMLFormElement>
+  ) => {
+    e.preventDefault();
+    if (!ordenEditar) return;
+    setError(null);
+    setExito(null);
+    setGuardando(true);
+    try {
+      await solicitarApi(`/api/recepcion-tecnica/${ordenEditar.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          estado: ordenEstado,
+          diagnostico_tecnico: ordenDiagnostico.trim(),
+          solucion_aplicada: ordenSolucion.trim(),
+        }),
+      });
+      setOrdenEditar(null);
+      setExito(`Recepción ${ordenEditar.codigo} actualizada correctamente.`);
+      await cargarDatos();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo actualizar la recepción técnica."
+      );
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const ordenesFiltradas = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    return ordenesRecepcion.filter((o) => {
+      if (filtroTipo === "GARANTIA" && o.tipo_orden !== "GARANTIA") return false;
+      if (filtroTipo === "SERVICIO" && o.tipo_orden !== "SERVICIO_TECNICO") return false;
+      if (!q) return true;
+      return [
+        o.codigo,
+        o.tipo_orden,
+        o.serial || "",
+        o.marca || "",
+        o.modelo || "",
+        o.cliente_nombre || "",
+        o.falla_declarada_cliente || "",
+        o.estado,
+        o.tecnico_asignado_nombre || "",
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [ordenesRecepcion, busqueda, filtroTipo]);
+
   const casosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     if (!q) return casos;
@@ -376,6 +482,182 @@ export default function PaginaCasosTaller() {
         </div>
       )}
 
+      {/* Recepciones GT / ST registradas en tienda */}
+      {!cargando && ordenesFiltradas.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-black uppercase tracking-wide text-[#1F3673]">
+              Recepciones GT / ST recibidas ({ordenesFiltradas.length})
+            </h3>
+          </div>
+          {ordenesFiltradas.map((o) => (
+            <div
+              key={`ord-${o.id}`}
+              className="bg-white rounded-2xl border border-[#1F3673]/25 p-5 space-y-3 shadow-xs"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-black text-[#1F3673]">
+                      {o.codigo}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-xs font-bold ${
+                        o.tipo_orden === "GARANTIA"
+                          ? "bg-blue-100 text-blue-800"
+                          : "bg-indigo-100 text-indigo-800"
+                      }`}
+                    >
+                      {o.tipo_orden === "GARANTIA" ? "GARANTÍA (GT)" : "SERVICIO TÉCNICO (ST)"}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-xs font-bold">
+                      {o.estado}
+                    </span>
+                    {o.sucursal_nombre && (
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">
+                        {o.sucursal_nombre}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm font-bold text-slate-900 mt-1">
+                    Cliente: {o.cliente_nombre}
+                    {o.cliente_telefono ? ` (${o.cliente_telefono})` : ""} ·{" "}
+                    {[o.marca, o.modelo].filter(Boolean).join(" ") || "Equipo"}
+                    {o.serial ? ` · Serial: ${o.serial}` : ""}
+                  </p>
+                  <p className="text-xs text-slate-600 mt-1">
+                    <strong>Falla reportada:</strong> {o.falla_declarada_cliente || "—"}
+                    {o.clave_acceso ? ` · Clave: ${o.clave_acceso}` : ""}
+                  </p>
+                  {o.diagnostico_tecnico && (
+                    <p className="text-xs text-slate-700 mt-1">
+                      <strong>Diagnóstico técnico:</strong> {o.diagnostico_tecnico}
+                    </p>
+                  )}
+                  {o.solucion_aplicada && (
+                    <p className="text-xs text-emerald-700 mt-0.5">
+                      <strong>Solución aplicada:</strong> {o.solucion_aplicada}
+                    </p>
+                  )}
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Recibido por: {o.recibido_por_nombre || "—"} · Técnico asignado:{" "}
+                    {o.tecnico_asignado_nombre || "Sin asignar"}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrdenEditar(o);
+                      setOrdenEstado(
+                        usuario?.rol === "TECNICO" &&
+                          !ESTADOS_RECEPCION_TECNICO.includes(o.estado)
+                          ? "EN_REVISION"
+                          : o.estado
+                      );
+                      setOrdenDiagnostico(o.diagnostico_tecnico || "");
+                      setOrdenSolucion(o.solucion_aplicada || "");
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Wrench className="w-3.5 h-3.5" />
+                    Actualizar estado / diagnóstico
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void abrirPdfEnPestanaApi(`/api/recepcion-tecnica/${o.id}/pdf`)
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    PDF
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Modal actualizar Recepción GT / ST */}
+      {ordenEditar && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
+            <h3 className="text-lg font-black text-[#1F3673]">
+              Actualizar Recepción {ordenEditar.codigo}
+            </h3>
+            <p className="text-xs text-slate-600">
+              {ordenEditar.cliente_nombre} ·{" "}
+              {[ordenEditar.marca, ordenEditar.modelo].filter(Boolean).join(" ")}{" "}
+              {ordenEditar.serial ? `(${ordenEditar.serial})` : ""}
+            </p>
+            <form onSubmit={manejarActualizarOrdenRecepcion} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Nuevo estado técnico
+                </label>
+                <select
+                  value={ordenEstado}
+                  onChange={(e) => setOrdenEstado(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                >
+                  {(usuario?.rol === "TECNICO"
+                    ? ESTADOS_RECEPCION_TECNICO
+                    : ESTADOS_RECEPCION_ADMIN
+                  ).map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Diagnóstico técnico
+                </label>
+                <textarea
+                  rows={3}
+                  value={ordenDiagnostico}
+                  onChange={(e) => setOrdenDiagnostico(e.target.value)}
+                  placeholder="Detalle de falla encontrada..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Solución aplicada / Trabajo realizado
+                </label>
+                <textarea
+                  rows={3}
+                  value={ordenSolucion}
+                  onChange={(e) => setOrdenSolucion(e.target.value)}
+                  placeholder="Reparación o cambio realizado..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setOrdenEditar(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardando}
+                  className="px-4 py-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  {guardando ? "Guardando..." : "Guardar cambios"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Lista de casos */}
       {cargando ? (
         <div className="space-y-3">
@@ -383,7 +665,7 @@ export default function PaginaCasosTaller() {
             <div key={i} className="h-24 rounded-2xl bg-slate-200 animate-pulse" />
           ))}
         </div>
-      ) : casosFiltrados.length === 0 ? (
+      ) : casosFiltrados.length === 0 && ordenesFiltradas.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
           <ClipboardList className="w-10 h-10 text-slate-300 mx-auto" />
           <p className="text-sm font-semibold text-slate-600">

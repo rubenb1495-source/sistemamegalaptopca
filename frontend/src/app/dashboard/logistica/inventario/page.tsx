@@ -21,6 +21,7 @@ import { usarSesion } from "@/contexto/SesionContexto";
 import { puedeEditarModulo, usePermisos } from "@/lib/permisos";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
 import PanelReporteDiarioEquipos from "@/components/PanelReporteDiarioEquipos";
+import PanelComponentesDanados from "@/components/PanelComponentesDanados";
 import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 import {
   ErrorApi,
@@ -87,7 +88,7 @@ export default function PaginaInventario() {
   );
 
   const [pestana, setPestana] = useState<
-    "equipos" | "kardex" | "trazabilidad" | "reporte_diario" | "ajustes"
+    "equipos" | "kardex" | "trazabilidad" | "reporte_diario" | "danados" | "ajustes"
   >("equipos");
   const [seleccionadosEstado, setSeleccionadosEstado] = useState<number[]>([]);
   const [estadoLote, setEstadoLote] = useState("DISPONIBLE");
@@ -462,6 +463,7 @@ export default function PaginaInventario() {
           },
           { id: "trazabilidad", label: "Trazabilidad" },
           { id: "reporte_diario", label: "Reporte Diario" },
+          { id: "danados", label: "Componentes Dañados" },
           {
             id: "ajustes",
             label: `Ajustes (${ajustes.filter((a) => a.estado === "PENDIENTE").length} pendientes)`,
@@ -477,6 +479,7 @@ export default function PaginaInventario() {
                   | "kardex"
                   | "trazabilidad"
                   | "reporte_diario"
+                  | "danados"
                   | "ajustes"
               )
             }
@@ -507,6 +510,23 @@ export default function PaginaInventario() {
       {/* Pestaña: Reporte Diario de Equipos Recibidos y Preparados */}
       {pestana === "reporte_diario" && (
         <PanelReporteDiarioEquipos sucursales={sucursales} />
+      )}
+
+      {/* Pestaña: Cementerio / Cuarentena de Componentes Dañados */}
+      {pestana === "danados" && (
+        <PanelComponentesDanados
+          sucursales={sucursales}
+          verCostos={verCostos}
+          puedeGestionarEstado={
+            usuario
+              ? ["DIRECCION", "ADMINISTRACION", "LOGISTICA"].includes(usuario.rol)
+              : false
+          }
+          puedeEliminar={esDireccion}
+          sucursalPorDefectoId={usuario?.sucursal?.id ?? null}
+          origenPorDefecto="STOCK_DANADO"
+          onCambioStock={() => void cargarTodo()}
+        />
       )}
 
       {/* Pestaña 1: Equipos por serial */}

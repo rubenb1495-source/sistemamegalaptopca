@@ -17,6 +17,9 @@ import ModalCargaMasivaPreparacion, {
   descargarPlantillaPreparacion28,
 } from "@/components/ModalCargaMasivaPreparacion";
 import ModalFichaPreparacion from "@/components/ModalFichaPreparacion";
+import PanelComponentesDanados from "@/components/PanelComponentesDanados";
+import { usarSesion } from "@/contexto/SesionContexto";
+import { usePermisos } from "@/lib/permisos";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
 import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 import type { Sucursal } from "@/tipos/dominio";
@@ -57,6 +60,9 @@ function etiquetaDeEstado(estado: string): { texto: string; color: string } {
 }
 
 export default function PaginaPreparaciones() {
+  const { usuario } = usarSesion();
+  const permisos = usePermisos();
+  const [vistaTab, setVistaTab] = useState<"equipos" | "danados">("equipos");
   const [equipos, setEquipos] = useState<EquipoInventario[]>([]);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [cargando, setCargando] = useState(true);
@@ -250,6 +256,48 @@ export default function PaginaPreparaciones() {
         </div>
       )}
 
+      {/* Pestañas: Equipos vs Cementerio de Componentes Dañados */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
+        <button
+          type="button"
+          onClick={() => setVistaTab("equipos")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+            vistaTab === "equipos"
+              ? "bg-[#1F3673] text-white"
+              : "bg-white border border-slate-200 text-slate-700"
+          }`}
+        >
+          Equipos en Preparación ({equipos.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setVistaTab("danados")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+            vistaTab === "danados"
+              ? "bg-[#1F3673] text-white"
+              : "bg-white border border-slate-200 text-slate-700"
+          }`}
+        >
+          Componentes Dañados / Retirados
+        </button>
+      </div>
+
+      {vistaTab === "danados" ? (
+        <PanelComponentesDanados
+          sucursales={sucursales}
+          verCostos={permisos.puedeVerCostos}
+          puedeGestionarEstado={
+            usuario
+              ? ["DIRECCION", "ADMINISTRACION", "LOGISTICA"].includes(usuario.rol)
+              : false
+          }
+          puedeEliminar={usuario?.rol === "DIRECCION"}
+          sucursalPorDefectoId={usuario?.sucursal?.id ?? null}
+          origenPorDefecto="TALLER_PREPARACION"
+          onCambioStock={() => void cargarDatos()}
+        />
+      ) : (
+        <>
       {/* Filtros */}
       <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 md:grid-cols-4">
         <div className="relative md:col-span-2">
@@ -534,6 +582,8 @@ export default function PaginaPreparaciones() {
           void cargarDatos();
         }}
       />
+        </>
+      )}
     </div>
   );
 }

@@ -17,7 +17,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, contabilidad, direccion, escaner_etiquetas, finanzas, flujo_importacion, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, escaner_etiquetas, finanzas, flujo_importacion, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -643,6 +643,37 @@ def asegurar_columnas_compatibles() -> None:
                 """
             )
         )
+        conexion.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS componentes_danados (
+                    id {tipo_pk},
+                    codigo VARCHAR(40) NOT NULL UNIQUE,
+                    articulo_id INTEGER NULL REFERENCES catalogo_articulos(id),
+                    descripcion VARCHAR(255) NOT NULL,
+                    sku VARCHAR(80) NOT NULL DEFAULT '',
+                    sucursal_id INTEGER NOT NULL REFERENCES sucursales(id),
+                    cantidad INTEGER NOT NULL DEFAULT 1,
+                    origen VARCHAR(30) NOT NULL DEFAULT 'STOCK_DANADO',
+                    estado VARCHAR(30) NOT NULL DEFAULT 'PENDIENTE_REVISION',
+                    motivo_falla TEXT NOT NULL DEFAULT '',
+                    observacion_resolucion TEXT NOT NULL DEFAULT '',
+                    equipo_id INTEGER NULL REFERENCES equipos(id),
+                    serial_equipo VARCHAR(100) NOT NULL DEFAULT '',
+                    devolucion_id INTEGER NULL REFERENCES devoluciones_garantias(id),
+                    documento_ref VARCHAR(80) NOT NULL DEFAULT '',
+                    descontado_stock BOOLEAN NOT NULL DEFAULT FALSE,
+                    costo_unitario_usd NUMERIC(12, 2) NOT NULL DEFAULT 0,
+                    costo_total_usd NUMERIC(12, 2) NOT NULL DEFAULT 0,
+                    registrado_por_id INTEGER NOT NULL REFERENCES usuarios(id),
+                    actualizado_por_id INTEGER NULL REFERENCES usuarios(id),
+                    fecha_registro DATE NOT NULL,
+                    creado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    actualizado_en {tipo_ts} NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+        )
 
 
 @asynccontextmanager
@@ -963,3 +994,4 @@ app.include_router(activos_fijos.enrutador)
 app.include_router(auditoria_inventario.enrutador)
 app.include_router(operaciones_rapidas.enrutador)
 app.include_router(escaner_etiquetas.enrutador)
+app.include_router(componentes_danados.enrutador)
