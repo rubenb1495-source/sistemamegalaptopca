@@ -149,7 +149,22 @@ export default function EscanerGlobalTopbar() {
   };
 
   return (
-    <>
+    <div className="inline-flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() =>
+          router.push(
+            sesion?.codigo
+              ? `/escaner?sesion=${encodeURIComponent(sesion.codigo)}`
+              : "/escaner"
+          )
+        }
+        title="Abrir el escáner QR con cámara directamente en este dispositivo"
+        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1F3673] hover:bg-[#152652] text-white text-xs font-bold transition-colors cursor-pointer"
+      >
+        <ScanBarcode className="w-3.5 h-3.5" />
+        <span className="hidden sm:inline">Abrir Escáner</span>
+      </button>
       <button
         type="button"
         onClick={() => {
@@ -173,7 +188,7 @@ export default function EscanerGlobalTopbar() {
           <QrCode className="w-3.5 h-3.5 text-[#1F3673]" />
         )}
         <span className="hidden md:inline">
-          {activo && sesion ? `Escáner (${sesion.codigo})` : "Escáner QR"}
+          {activo && sesion ? `Escáner (${sesion.codigo})` : "Vincular Móvil"}
         </span>
       </button>
 
@@ -377,7 +392,7 @@ export default function EscanerGlobalTopbar() {
           </div>,
           document.body
         )}
-    </>
+    </div>
   );
 }
 
