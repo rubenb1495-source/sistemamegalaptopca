@@ -63,6 +63,11 @@ class VentaCrearEntrada(BaseModel):
     vuelto_usd: Decimal = Field(default=Decimal("0"), ge=0)
     vuelto_pago_movil: VueltoPagoMovilEntrada | None = None
     numero_orden_cashea: str = Field(default="", max_length=80)
+    cashea_inicial_porcentaje: Decimal = Field(default=Decimal("0"), ge=0, le=100)
+    cashea_base_cobrada: str = Field(default="", max_length=20)
+    descuento_usd: Decimal = Field(default=Decimal("0"), ge=0)
+    descuento_porcentaje: Decimal = Field(default=Decimal("0"), ge=0, le=100)
+    descuento_autorizado_por: str = Field(default="", max_length=160)
     queda_con_saldo: bool = False
     sin_cargador: bool = False
     motivo_sin_cargador: str = Field(default="", max_length=300)

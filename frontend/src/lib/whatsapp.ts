@@ -125,21 +125,54 @@ export function formatearWhatsAppVenta(venta: VentaResumen): string {
     }
   }
 
+  const tasaBcv = Number(venta.tasa_bcv_snapshot || 0);
+  const tasaUsdt = Number(venta.tasa_usdt_snapshot || 0);
+  const totalPromo = Number(venta.total_promo_usd || 0);
+  const totalRegular = Number(venta.total_regular_usd || 0);
+  const recargoPctCalc =
+    totalPromo > 0
+      ? Number((((totalRegular - totalPromo) / totalPromo) * 100).toFixed(2))
+      : Number(venta.recargo_porcentaje_snapshot || 0);
+
+  const promoBsTxt = tasaBcv > 0 ? ` | ${formatearBs(totalPromo * tasaBcv)}` : "";
+  const regularBsTxt = tasaBcv > 0 ? ` | ${formatearBs(totalRegular * tasaBcv)}` : "";
+
   lineas.push(
     "",
-    `💵 *Total Promo:* ${formatearUsd(venta.total_promo_usd)} | *Total Regular:* ${formatearUsd(venta.total_regular_usd)}`
+    "💰 *Precios y Recargo:*",
+    `• *Precio Promo:* ${formatearUsd(totalPromo)}${promoBsTxt}`,
+    `• *Precio Regular:* ${formatearUsd(totalRegular)}${regularBsTxt}`,
+    `• *Porcentaje de Recargo:* ${recargoPctCalc.toFixed(2)}%`
   );
 
-  if (venta.tasa_bcv_snapshot > 0) {
+  // Descuento (si aplica)
+  const descUsd = Number(venta.descuento_usd || 0);
+  const descPct = Number(venta.descuento_porcentaje || 0);
+  const descAut = (venta.descuento_autorizado_por || "").trim();
+  if (descUsd > 0) {
+    const pctTxt = descPct > 0 ? ` (${descPct.toFixed(2)}%)` : "";
     lineas.push(
-      `💱 Tasa BCV: ${formatearBs(venta.tasa_bcv_snapshot)} · Recargo: ${venta.recargo_porcentaje_snapshot}%`
+      `• *Descuento aplicado:* ${formatearUsd(descUsd)}${pctTxt}`,
+      `• *Autorizado por:* ${descAut || "No especificado"}`
     );
+  } else {
+    lineas.push("• *Descuento:* $0.00");
+  }
+
+  // Tasas del día aplicadas
+  if (tasaBcv > 0 || tasaUsdt > 0) {
+    lineas.push("", "💱 *Tasas del día aplicadas:*");
+    if (tasaBcv > 0) lineas.push(`• *Tasa BCV:* ${formatearBs(tasaBcv)}`);
+    if (tasaUsdt > 0) lineas.push(`• *Tasa USDT / Paralelo:* ${formatearBs(tasaUsdt)}`);
   }
 
   const pagosActivos = (venta.pagos || []).filter((p) => !p.anulado);
+  let totalCashea = 0;
+  let totalCobradoUsd = 0;
+  let ordenCasheaDetectada = (venta.numero_orden_cashea || "").trim();
+
   if (pagosActivos.length > 0) {
-    lineas.push("", "💳 *Desglose de pagos:*");
-    let totalCashea = 0;
+    lineas.push("", "💳 *Métodos de pago:*");
     for (const p of pagosActivos) {
       const montoTxt =
         p.moneda === "BS"
@@ -147,19 +180,60 @@ export function formatearWhatsAppVenta(venta: VentaResumen): string {
           : `${formatearUsd(p.monto_moneda_origen)} ${p.moneda}`;
       const refTxt = p.referencia ? ` · Ref: ${p.referencia}` : "";
       lineas.push(`• ${p.instrumento || "Pago"}: ${montoTxt}${refTxt}`);
+      totalCobradoUsd += Number(p.usd_nominal || 0);
       if ((p.instrumento || "").toLowerCase().includes("cashea")) {
         totalCashea += Number(p.usd_nominal || 0);
+        if (!ordenCasheaDetectada && p.referencia) {
+          ordenCasheaDetectada = p.referencia.trim();
+        }
       }
     }
-    if (totalCashea > 0) {
-      const casheaBs =
-        venta.tasa_bcv_snapshot > 0
-          ? ` (≈ ${formatearBs(totalCashea * venta.tasa_bcv_snapshot)} BCV)`
-          : "";
-      lineas.push(
-        `🟣 *Financiado Cashea:* ${formatearUsd(totalCashea)}${casheaBs}`
-      );
-    }
+    lineas.push(`• *Total cobrado:* ${formatearUsd(totalCobradoUsd)}`);
+  }
+
+  // Bloque especial comparativo Cashea (Cálculo Promo y Cálculo Regular)
+  const usaCashea = Boolean(venta.es_cashea) || totalCashea > 0;
+  if (usaCashea) {
+    const finReg =
+      Number(venta.cashea_financiado_usd || 0) > 0
+        ? Number(venta.cashea_financiado_usd)
+        : totalCashea;
+    const iniReg =
+      Number(venta.cashea_inicial_usd || 0) > 0
+        ? Number(venta.cashea_inicial_usd)
+        : Math.max(0, totalRegular - finReg);
+    const pctInicial =
+      Number(venta.cashea_inicial_porcentaje || 0) > 0
+        ? Number(venta.cashea_inicial_porcentaje)
+        : totalRegular > 0
+        ? Number(((iniReg / totalRegular) * 100).toFixed(2))
+        : 40;
+
+    const iniPromo = Number(((totalPromo * pctInicial) / 100).toFixed(2));
+    const finPromo = Math.max(0, Number((totalPromo - iniPromo).toFixed(2)));
+    const iniRegCalc =
+      Number(venta.cashea_inicial_usd || 0) > 0
+        ? iniReg
+        : Number(((totalRegular * pctInicial) / 100).toFixed(2));
+    const finRegCalc = Math.max(0, Number((totalRegular - iniRegCalc).toFixed(2)));
+
+    const iniPromoBs = tasaBcv > 0 ? ` | ${formatearBs(iniPromo * tasaBcv)}` : "";
+    const iniRegBs = tasaBcv > 0 ? ` | ${formatearBs(iniRegCalc * tasaBcv)}` : "";
+    const baseCobrada = (venta.cashea_base_cobrada || "REGULAR").toUpperCase();
+
+    lineas.push(
+      "",
+      "🟣 *Detalle Cashea:*",
+      `• *N° Orden Cashea:* ${ordenCasheaDetectada || "—"}`,
+      `• *Porcentaje de Inicial:* ${pctInicial % 1 === 0 ? pctInicial.toFixed(0) : pctInicial.toFixed(2)}%`,
+      `• *Cálculo Promo (${formatearUsd(totalPromo)}):*`,
+      `  - Inicial (${pctInicial % 1 === 0 ? pctInicial.toFixed(0) : pctInicial.toFixed(2)}%): ${formatearUsd(iniPromo)}${iniPromoBs}`,
+      `  - Monto financiado (saldo): ${formatearUsd(finPromo)}`,
+      `• *Cálculo Regular (${formatearUsd(totalRegular)}):*`,
+      `  - Inicial (${pctInicial % 1 === 0 ? pctInicial.toFixed(0) : pctInicial.toFixed(2)}%): ${formatearUsd(iniRegCalc)}${iniRegBs}`,
+      `  - Monto financiado (saldo): ${formatearUsd(finRegCalc)}`,
+      `• *Base cobrada efectivamente en caja:* ${baseCobrada === "PROMO" ? "Precio Promo" : "Precio Regular"}`
+    );
   }
 
   if (venta.vuelto_caja_chica_usd && venta.vuelto_caja_chica_usd > 0) {

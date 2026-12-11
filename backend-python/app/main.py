@@ -627,6 +627,19 @@ def asegurar_columnas_compatibles() -> None:
             if col_et not in columnas_eq_et:
                 with motor.begin() as conexion:
                     conexion.execute(text(f"ALTER TABLE equipos ADD COLUMN {col_et} {ddl_et}"))
+    if inspector.has_table("ventas"):
+        columnas_vta_wa = {col["name"] for col in inspector.get_columns("ventas")}
+        for col_v, ddl_v in (
+            ("descuento_usd", "NUMERIC(14, 2) NOT NULL DEFAULT 0"),
+            ("descuento_porcentaje", "NUMERIC(6, 2) NOT NULL DEFAULT 0"),
+            ("descuento_autorizado_por", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("numero_orden_cashea", "VARCHAR(80) NOT NULL DEFAULT ''"),
+            ("cashea_inicial_porcentaje", "NUMERIC(6, 2) NOT NULL DEFAULT 0"),
+            ("cashea_base_cobrada", "VARCHAR(20) NOT NULL DEFAULT ''"),
+        ):
+            if col_v not in columnas_vta_wa:
+                with motor.begin() as conexion:
+                    conexion.execute(text(f"ALTER TABLE ventas ADD COLUMN {col_v} {ddl_v}"))
     with motor.begin() as conexion:
         conexion.execute(
             text(

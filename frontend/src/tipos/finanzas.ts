@@ -85,6 +85,15 @@ export interface VentaResumen {
   recargo_porcentaje_snapshot: number;
   total_promo_usd: number;
   total_regular_usd: number;
+  es_cashea?: boolean;
+  numero_orden_cashea?: string;
+  cashea_inicial_usd?: number;
+  cashea_financiado_usd?: number;
+  cashea_inicial_porcentaje?: number;
+  cashea_base_cobrada?: string;
+  descuento_usd?: number;
+  descuento_porcentaje?: number;
+  descuento_autorizado_por?: string;
   vuelto_caja_chica_usd?: number;
   creado_en?: string | null;
   estado: "CUADRADA" | "CON_SALDO" | "ANULADA" | "DEVUELTA";

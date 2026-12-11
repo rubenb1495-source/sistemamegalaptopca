@@ -499,6 +499,15 @@ def serializar_venta(venta: Venta, incluir_costos: bool) -> dict[str, Any]:
         "recargo_porcentaje_snapshot": float(venta.recargo_porcentaje_snapshot),
         "total_promo_usd": redondear_usd(venta.total_promo_usd),
         "total_regular_usd": redondear_usd(venta.total_regular_usd),
+        "es_cashea": bool(getattr(venta, "es_cashea", False)),
+        "numero_orden_cashea": getattr(venta, "numero_orden_cashea", "") or "",
+        "cashea_inicial_usd": redondear_usd(getattr(venta, "cashea_inicial_usd", Decimal("0")) or Decimal("0")),
+        "cashea_financiado_usd": redondear_usd(getattr(venta, "cashea_financiado_usd", Decimal("0")) or Decimal("0")),
+        "cashea_inicial_porcentaje": float(getattr(venta, "cashea_inicial_porcentaje", Decimal("0")) or Decimal("0")),
+        "cashea_base_cobrada": getattr(venta, "cashea_base_cobrada", "") or "",
+        "descuento_usd": redondear_usd(getattr(venta, "descuento_usd", Decimal("0")) or Decimal("0")),
+        "descuento_porcentaje": float(getattr(venta, "descuento_porcentaje", Decimal("0")) or Decimal("0")),
+        "descuento_autorizado_por": getattr(venta, "descuento_autorizado_por", "") or "",
         "vuelto_caja_chica_usd": redondear_usd(venta.vuelto_caja_chica_usd),
         "creado_en": venta.creado_en.isoformat() if venta.creado_en else None,
         "estado": venta.estado,
@@ -848,6 +857,30 @@ def crear_venta(
             tasa_usdt=calc["tasa_usdt"],
         )
 
+    # Validar autorizador obligatorio si existe descuento aplicado
+    descuento_usd_final = Decimal(datos.descuento_usd or 0).quantize(Decimal("0.01"))
+    descuento_pct_final = Decimal(datos.descuento_porcentaje or 0).quantize(Decimal("0.01"))
+    autorizador_desc = (datos.descuento_autorizado_por or "").strip()
+    if (descuento_usd_final > Decimal("0") or descuento_pct_final > Decimal("0")) and not autorizador_desc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Debes indicar quién autorizó el descuento (descuento_autorizado_por es obligatorio cuando hay descuento).",
+        )
+    if descuento_usd_final > Decimal("0") and descuento_pct_final == Decimal("0") and calc["total_promo_usd"] > Decimal("0"):
+        base_antes_desc = Decimal(calc["total_promo_usd"]) + descuento_usd_final
+        if base_antes_desc > Decimal("0"):
+            descuento_pct_final = (descuento_usd_final / base_antes_desc * Decimal("100")).quantize(Decimal("0.01"))
+
+    cashea_inicial_pct_final = Decimal(datos.cashea_inicial_porcentaje or 0).quantize(Decimal("0.01"))
+    cashea_base_final = (datos.cashea_base_cobrada or "").strip().upper()
+    if cashea_calc is not None:
+        if cashea_inicial_pct_final <= Decimal("0") and Decimal(calc["total_regular_usd"] or 0) > Decimal("0"):
+            cashea_inicial_pct_final = (
+                Decimal(cashea_calc["inicial_cobrada_usd"]) / Decimal(calc["total_regular_usd"]) * Decimal("100")
+            ).quantize(Decimal("0.01"))
+        if cashea_base_final not in ("PROMO", "REGULAR"):
+            cashea_base_final = "REGULAR"
+
     numero_venta = generar_correlativo_corto(bd, Venta, Venta.numero_venta, "N")
     venta = Venta(
         numero_venta=numero_venta,
@@ -872,6 +905,9 @@ def crear_venta(
         total_promo_usd=calc["total_promo_usd"],
         total_regular_usd=calc["total_regular_usd"],
         es_cashea=bool(cashea_calc is not None),
+        numero_orden_cashea=orden_cashea_final if cashea_calc is not None else "",
+        cashea_inicial_porcentaje=cashea_inicial_pct_final if cashea_calc is not None else Decimal("0"),
+        cashea_base_cobrada=cashea_base_final if cashea_calc is not None else "",
         cashea_inicial_usd=cashea_calc["inicial_cobrada_usd"] if cashea_calc else Decimal("0"),
         cashea_financiado_usd=cashea_calc["monto_financiado_usd"] if cashea_calc else Decimal("0"),
         cashea_comision_venta_usd=cashea_calc["cashea_comision_venta_usd"] if cashea_calc else Decimal("0"),
@@ -882,6 +918,9 @@ def crear_venta(
         cashea_neto_por_cobrar_usd=cashea_calc["cashea_neto_por_cobrar_usd"] if cashea_calc else Decimal("0"),
         tasa_bcv_aplicada=calc["tasa_bcv"],
         tasa_usdt_aplicada=calc["tasa_usdt"],
+        descuento_usd=descuento_usd_final,
+        descuento_porcentaje=descuento_pct_final,
+        descuento_autorizado_por=autorizador_desc if (descuento_usd_final > Decimal("0") or descuento_pct_final > Decimal("0")) else "",
         vuelto_caja_chica_usd=datos.vuelto_usd,
         es_factura=datos.es_factura,
         numero_control=datos.numero_control.strip(),

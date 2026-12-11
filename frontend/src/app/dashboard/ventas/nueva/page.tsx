@@ -224,6 +224,8 @@ export default function PaginaNuevaVentaPOS() {
 
   const [simulacion, setSimulacion] = useState<SimulacionVenta | null>(null);
   const [numeroOrdenCashea, setNumeroOrdenCashea] = useState("");
+  const [descuentoUsd, setDescuentoUsd] = useState("");
+  const [descuentoAutorizadoPor, setDescuentoAutorizadoPor] = useState("");
   const [vueltoPmActivo, setVueltoPmActivo] = useState(false);
   const [vueltoPmTipoTasa, setVueltoPmTipoTasa] = useState<"USDT" | "BCV" | "BS_EXACTO">("USDT");
   const [vueltoPmUsd, setVueltoPmUsd] = useState("");
@@ -996,6 +998,12 @@ export default function PaginaNuevaVentaPOS() {
       return;
     }
 
+    const descNum = Number(descuentoUsd || 0);
+    if (descNum > 0 && !descuentoAutorizadoPor.trim()) {
+      setError("Debes indicar el nombre y/o rol de quien autorizó el descuento.");
+      return;
+    }
+
     const vueltoPmPayload =
       vueltoPmActivo && Number(vueltoPmUsd) > 0
         ? {
@@ -1034,6 +1042,8 @@ export default function PaginaNuevaVentaPOS() {
           })),
           pagos: pagosValidos,
           numero_orden_cashea: usaCasheaEfectivo ? numeroOrdenCashea.trim() : "",
+          descuento_usd: descNum > 0 ? descNum : 0,
+          descuento_autorizado_por: descNum > 0 ? descuentoAutorizadoPor.trim() : "",
           vuelto_pago_movil: vueltoPmPayload,
           queda_con_saldo: quedaConSaldo,
           sin_cargador: faltaCargador && sinCargadorAutorizado,
@@ -2355,6 +2365,42 @@ export default function PaginaNuevaVentaPOS() {
                 </table>
               </div>
             )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Descuento aplicado (USD, opcional)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={descuentoUsd}
+                onChange={(e) => setDescuentoUsd(e.target.value)}
+                placeholder="0.00"
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Autorizado por{" "}
+                {Number(descuentoUsd || 0) > 0 && (
+                  <span className="text-rose-600">* obligatorio</span>
+                )}
+              </label>
+              <input
+                type="text"
+                value={descuentoAutorizadoPor}
+                onChange={(e) => setDescuentoAutorizadoPor(e.target.value)}
+                placeholder="Ej. Rubén Bonilla (Dirección)"
+                className={`w-full px-3 py-1.5 rounded-xl border bg-white text-xs ${
+                  Number(descuentoUsd || 0) > 0 && !descuentoAutorizadoPor.trim()
+                    ? "border-rose-400"
+                    : "border-slate-300"
+                }`}
+              />
+            </div>
           </div>
 
           <input
