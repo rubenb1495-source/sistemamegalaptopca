@@ -101,6 +101,14 @@ export default function GestionLaboralPage() {
   const [refPagoNom, setRefPagoNom] = useState<string>("");
   const [pagandoNom, setPagandoNom] = useState(false);
   const [exitoNom, setExitoNom] = useState<string | null>(null);
+  const [modalDiasPend, setModalDiasPend] = useState(false);
+  const [dpUsuarioId, setDpUsuarioId] = useState("");
+  const [dpDias, setDpDias] = useState("1");
+  const [dpInicio, setDpInicio] = useState(fechaHoyCaracas());
+  const [dpFin, setDpFin] = useState(fechaHoyCaracas());
+  const [dpMontoManual, setDpMontoManual] = useState("");
+  const [dpObs, setDpObs] = useState("");
+  const [guardandoDp, setGuardandoDp] = useState(false);
   const [comisionesAsesores, setComisionesAsesores] = useState<ComisionAsesorResumen[]>([]);
   const [fichaId, setFichaId] = useState<number | null>(null);
   const [modalIngreso, setModalIngreso] = useState(false);
@@ -324,9 +332,29 @@ export default function GestionLaboralPage() {
                   Incluye días pendientes de meses anteriores (ej. Ariadna 27–30 nov) y comisiones pendientes de pago.
                 </p>
               </div>
-              <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-black">
-                {nominas.filter((n) => n.estado === "BORRADOR").length} pendiente(s)
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-black">
+                  {nominas.filter((n) => n.estado === "BORRADOR").length} pendiente(s)
+                </span>
+                {esAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const primero = personal.find((p) => p.activo) || personal[0];
+                      setDpUsuarioId(primero ? String(primero.id) : "");
+                      setDpDias("1");
+                      setDpInicio(fechaHoyCaracas());
+                      setDpFin(fechaHoyCaracas());
+                      setDpMontoManual("");
+                      setDpObs("");
+                      setModalDiasPend(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-[11px] font-black cursor-pointer"
+                  >
+                    + Cargar Días Pendientes
+                  </button>
+                )}
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left tabular-nums">
@@ -512,6 +540,179 @@ export default function GestionLaboralPage() {
               </div>
             </div>
           )}
+
+          {/* Modal para cargar nuevos Días Pendientes por Pagar */}
+          {modalDiasPend && (() => {
+            const empSel = personal.find((p) => String(p.id) === dpUsuarioId);
+            const sueldoBase = Number(empSel?.sueldo_base_usd ?? empSel?.salario_base_usd ?? 0);
+            const tarifaDiaria = sueldoBase > 0 ? sueldoBase / 30 : 0;
+            const diasNum = Math.max(0, Number(dpDias) || 0);
+            const montoCalc = dpMontoManual.trim()
+              ? Math.max(0, Number(dpMontoManual) || 0)
+              : tarifaDiaria * diasNum;
+
+            return (
+              <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900">
+                      Cargar Días Pendientes por Pagar
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Crea un pendiente individual en estado <strong>PENDIENTE</strong> para pagarlo cuando corresponda.
+                    </p>
+                  </div>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!dpUsuarioId || diasNum <= 0) return;
+                      setGuardandoDp(true);
+                      setError(null);
+                      try {
+                        const resp = await solicitarApi<{ codigo: string; trabajador: string; total_neto_usd: number }>(
+                          "/api/admin/nominas/dias-pendientes",
+                          {
+                            method: "POST",
+                            body: JSON.stringify({
+                              usuario_id: Number(dpUsuarioId),
+                              dias: diasNum,
+                              fecha_inicio: dpInicio,
+                              fecha_fin: dpFin,
+                              monto_personalizado_usd: dpMontoManual.trim() ? Number(dpMontoManual) : null,
+                              observacion: dpObs.trim(),
+                            }),
+                          }
+                        );
+                        setExitoNom(
+                          `Días pendientes cargados: ${resp.codigo} (${resp.trabajador}) por ${formatearUsd(resp.total_neto_usd)}.`
+                        );
+                        setModalDiasPend(false);
+                        await cargar();
+                      } catch (err) {
+                        setError(err instanceof ErrorApi ? err.message : "No se pudieron cargar los días pendientes.");
+                      } finally {
+                        setGuardandoDp(false);
+                      }
+                    }}
+                    className="space-y-3"
+                  >
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Colaborador
+                      </label>
+                      <select
+                        required
+                        value={dpUsuarioId}
+                        onChange={(e) => setDpUsuarioId(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold bg-white"
+                      >
+                        {personal.filter((p) => p.activo).map((p) => {
+                          const sb = Number(p.sueldo_base_usd ?? p.salario_base_usd ?? 0);
+                          return (
+                            <option key={p.id} value={p.id}>
+                              {p.nombre} ({sb > 0 ? `$${(sb / 30).toFixed(2)}/día` : "Sin sueldo base"})
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Días
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0.5"
+                          max="60"
+                          required
+                          value={dpDias}
+                          onChange={(e) => setDpDias(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-black tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Desde
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={dpInicio}
+                          onChange={(e) => setDpInicio(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Hasta
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={dpFin}
+                          onChange={(e) => setDpFin(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 items-end">
+                      <div className="p-2.5 rounded-xl bg-[#EDF3FA] border border-[#1F3673]/20">
+                        <p className="text-[10px] font-bold uppercase text-slate-500">Total a registrar</p>
+                        <p className="text-base font-black text-[#1F3673] tabular-nums">
+                          {formatearUsd(montoCalc)}
+                        </p>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Monto manual USD (opcional)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={dpMontoManual}
+                          onChange={(e) => setDpMontoManual(e.target.value)}
+                          placeholder={tarifaDiaria > 0 ? "Automático" : "Requerido"}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold tabular-nums"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Observación
+                      </label>
+                      <input
+                        type="text"
+                        value={dpObs}
+                        onChange={(e) => setDpObs(e.target.value)}
+                        placeholder="Ej. Días pendientes del mes pasado..."
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setModalDiasPend(false)}
+                        disabled={guardandoDp}
+                        className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={guardandoDp || montoCalc <= 0}
+                        className="px-4 py-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-xs font-black disabled:opacity-50 cursor-pointer"
+                      >
+                        {guardandoDp ? "Guardando..." : "Guardar Días Pendientes"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 

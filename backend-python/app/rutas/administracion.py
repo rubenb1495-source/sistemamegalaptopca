@@ -1419,6 +1419,103 @@ class PagarNominaEntrada(BaseModel):
     referencia_pago: str = Field(default="", max_length=120)
 
 
+class DiasPendientesEntrada(BaseModel):
+    usuario_id: int
+    dias: Decimal = Field(..., gt=0, le=60)
+    fecha_inicio: date
+    fecha_fin: date
+    monto_personalizado_usd: Decimal | None = Field(default=None, ge=0)
+    observacion: str = Field(default="", max_length=240)
+
+
+@enrutador.post("/nominas/dias-pendientes", status_code=status.HTTP_201_CREATED)
+def crear_dias_pendientes_nomina(
+    datos: DiasPendientesEntrada,
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Crea un registro individual de días pendientes por pagar (estado BORRADOR) para un colaborador."""
+    emp = bd.query(Usuario).filter(Usuario.id == datos.usuario_id).first()
+    if emp is None:
+        raise HTTPException(status_code=404, detail="Colaborador no encontrado.")
+
+    sueldo_base = Decimal(
+        getattr(emp, "sueldo_base_usd", None) or getattr(emp, "salario_base_usd", None) or 0
+    )
+    if datos.monto_personalizado_usd is not None and datos.monto_personalizado_usd > 0:
+        monto_usd = _q2(datos.monto_personalizado_usd)
+    else:
+        if sueldo_base <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail="El colaborador no tiene sueldo base configurado. Indica el monto manual o configura su sueldo en Ficha.",
+            )
+        monto_usd = _q2((sueldo_base / Decimal("30")) * datos.dias)
+
+    tasa_bcv = _obtener_tasa_bcv_o_1(bd, datos.fecha_fin)
+    prefijo = f"NOM-PEND-{datos.fecha_fin.strftime('%Y%m%d')}-{emp.id}"
+    codigo = prefijo
+    suf = 2
+    while bd.query(Nomina).filter(Nomina.codigo == codigo).first() is not None:
+        codigo = f"{prefijo}-{suf}"
+        suf += 1
+
+    nom = Nomina(
+        codigo=codigo,
+        tipo_periodo="DIAS_PENDIENTES",
+        fecha_inicio=datos.fecha_inicio,
+        fecha_fin=datos.fecha_fin,
+        tasa_bcv_aplicada=tasa_bcv,
+        total_asignaciones_usd=monto_usd,
+        total_deducciones_usd=Decimal("0.00"),
+        total_neto_usd=monto_usd,
+        estado="BORRADOR",
+        referencia_pago="",
+        creado_por_id=usuario_actual.id,
+    )
+    bd.add(nom)
+    bd.flush()
+
+    obs_final = datos.observacion.strip() or f"{datos.dias} día(s) pendiente(s) ({datos.fecha_inicio} al {datos.fecha_fin})"
+    bd.add(
+        NominaDetalle(
+            nomina_id=nom.id,
+            personal_id=emp.id,
+            nombre_trabajador=emp.nombre,
+            cargo=emp.cargo or emp.rol,
+            salario_periodo_usd=monto_usd,
+            cestaticket_usd=Decimal("0.00"),
+            bonos_extras_usd=Decimal("0.00"),
+            ivss_usd=Decimal("0.00"),
+            rpe_usd=Decimal("0.00"),
+            faov_usd=Decimal("0.00"),
+            otras_deducciones_usd=Decimal("0.00"),
+            neto_pagar_usd=monto_usd,
+            neto_pagar_bs=_q2(monto_usd * tasa_bcv),
+            observacion=obs_final,
+        )
+    )
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "NOMINA",
+        "CREAR_DIAS_PENDIENTES",
+        codigo,
+        None,
+        {"usuario": emp.nombre, "dias": float(datos.dias), "monto_usd": float(monto_usd)},
+    )
+    bd.commit()
+    return {
+        "ok": True,
+        "id": nom.id,
+        "codigo": nom.codigo,
+        "trabajador": emp.nombre,
+        "dias": float(datos.dias),
+        "total_neto_usd": float(monto_usd),
+        "estado": nom.estado,
+    }
+
+
 @enrutador.get("/nominas")
 def listar_nominas(
     _usuario: Usuario = Depends(require_permission("gestion_laboral", modo="ver")),
