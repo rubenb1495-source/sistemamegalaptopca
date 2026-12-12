@@ -303,15 +303,15 @@ def test_flujo_integral_completo_alfa(entorno_e2e):
     )
     assert r_vta_dup.status_code in (400, 409)
 
-    # Comisión de Alfa: 8% sobre Precio Promo USD ($200) = $16.00 en PENDIENTE
+    # Comisión de Asesora MegaLaptop: 1% sobre Precio Promo USD ($200) = $2.00 en PENDIENTE
     rep_com = client.get(
         f"/api/comisiones/reporte?fecha_inicio={hoy_str}&fecha_fin={hoy_str}&personal_id={asesor_id}",
         headers=headers,
     ).json()
-    assert rep_com["resumen_general"]["total_comisiones_usd"] == 16.0
-    assert rep_com["resumen_general"]["lead_usd"] == 16.0
+    assert rep_com["resumen_general"]["total_comisiones_usd"] == 2.0
+    assert rep_com["resumen_general"]["lead_usd"] == 2.0
 
-    # Costeo y Rentabilidad Real: Venta $200 - Costo $120 = Bruta $80 - Comisión $16 = Neta $64
+    # Costeo y Rentabilidad Real: Venta $200 - Costo $120 = Bruta $80 - Comisión $2 = Neta $78
     rent = client.get(
         f"/api/contabilidad/rentabilidad-ventas?fecha_inicio={hoy_str}&fecha_fin={hoy_str}",
         headers=headers,
@@ -320,8 +320,8 @@ def test_flujo_integral_completo_alfa(entorno_e2e):
     assert v_rent["precio_venta_usd"] == 200.0
     assert v_rent["costo_total_real_usd"] == 120.0
     assert round(v_rent["precio_venta_usd"] - v_rent["costo_total_real_usd"], 2) == 80.0
-    assert v_rent["comision_usd"] == 16.0
-    assert v_rent["utilidad_neta_usd"] == 64.0
+    assert v_rent["comision_usd"] == 2.0
+    assert v_rent["utilidad_neta_usd"] == 78.0
 
     # Saldo de Caja (Efectivo USD) subió exactamente +$200.00
     insts_fin = client.get("/api/finanzas/instrumentos", headers=headers).json()
@@ -333,13 +333,13 @@ def test_flujo_integral_completo_alfa(entorno_e2e):
     assert len(asientos_vta) >= 1
     as_v = asientos_vta[0]
     assert as_v["total_debe_usd"] == as_v["total_haber_usd"]
-    assert as_v["total_debe_usd"] == 336.0  # $200 cobro + $120 COGS + $16 comisión
+    assert as_v["total_debe_usd"] == 322.0  # $200 cobro + $120 COGS + $2 comisión
 
     # Balance General cuadrado
     bal = client.get("/api/contabilidad/balance-general", headers=headers).json()
     assert bal["ecuacion_cuadrada"] is True
     p2102 = next(x for x in bal["pasivos"]["detalle"] if x["codigo"] == "2.1.02")
-    assert p2102["saldo_usd"] >= 16.0
+    assert p2102["saldo_usd"] >= 2.0
 
     # Cierre Diario refleja la venta del día
     cierre = client.get(f"/api/cierre-diario?fecha={hoy_str}", headers=headers)

@@ -220,8 +220,8 @@ def test_2_costeo_real_preparacion_venta_y_rentabilidad_post_comision(entorno):
     assert v_row["precio_venta_usd"] == 350.0
     assert v_row["costo_preparacion_usd"] == 25.0
     assert v_row["costo_total_real_usd"] == 225.0
-    assert v_row["comision_usd"] == 28.0
-    assert v_row["utilidad_neta_usd"] == 97.0
+    assert v_row["comision_usd"] == 3.5
+    assert v_row["utilidad_neta_usd"] == 121.5
 
 
 def test_3_prestamos_balance_y_rbac(entorno):

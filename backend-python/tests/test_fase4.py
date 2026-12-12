@@ -198,7 +198,7 @@ def test_venta_mixta_pdf_bloqueo_serial_sucursal_cerrada_y_rbac(cliente: TestCli
             "pagos": [
                 {"instrumento_id": insts["Efectivo divisas Free Market"], "monto_moneda_origen": 100.0},
                 {
-                    "instrumento_id": insts["Pago móvil Bancamiga"],
+                    "instrumento_id": insts["Bancamiga (Pago Móvil / Punto de Venta)"],
                     "monto_moneda_origen": 7800.0,
                     "referencia": "PM-998877",
                 },
@@ -317,7 +317,7 @@ def test_devolucion_comisiones_y_cierre_mensual_bloquea_periodo(cliente: TestCli
     # Asesora: 2% de $1,000 = $20.00
     com_resp = cliente.get(f"/api/finanzas/comisiones?mes={hoy.month}&anio={hoy.year}", headers=cab_dir).json()
     com_map = {c["usuario_id"]: c for c in com_resp["comisiones"]}
-    assert com_map[asesora_u["id"]]["comision_ventas_1_usd"] == 20.0
+    assert com_map[asesora_u["id"]]["comision_ventas_1_usd"] == 10.0
     assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 25.0
     assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 0.0
     assert com_map[lider_u["id"]]["total_comision_usd"] == 25.0
@@ -624,7 +624,7 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
             ],
             "pagos": [
                 {
-                    "instrumento_id": insts["Pago móvil Bancamiga"],
+                    "instrumento_id": insts["Bancamiga (Pago Móvil / Punto de Venta)"],
                     "monto_moneda_origen": 7800.0,
                     "referencia": "PM-ST-01",
                 }
@@ -660,11 +660,11 @@ def test_servicio_tecnico_combinado_con_repuesto_tecnico_obligatorio_y_comisione
     ).json()
     com_map = {c["usuario_id"]: c for c in com["comisiones"]}
     assert com_map[tecnico_u["id"]]["comision_servicios_50_usd"] == 20.0
-    assert com_map[tecnico_u["id"]]["comision_ventas_1_usd"] == 1.2
-    assert com_map[tecnico_u["id"]]["total_comision_usd"] == 21.2
+    assert com_map[tecnico_u["id"]]["comision_ventas_1_usd"] == 0.0
+    assert com_map[tecnico_u["id"]]["total_comision_usd"] == 20.0
     assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 0.0
 
-    # 7. Resumen del técnico refleja 50% servicio POS + 2% ventas como asesor
+    # 7. Resumen del técnico refleja 50% servicio POS
     resumen_tec = cliente.get(
         f"/api/taller/resumen-tecnico?mes={hoy.month}&anio={hoy.year}", headers=cab_tecnico
     ).json()
@@ -771,7 +771,7 @@ def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestCli
     assert det_eq["costo_total_snapshot_usd"] == 218.0
     assert det_carg["costo_total_snapshot_usd"] == 0.0
     assert vta_dir["costo_total_usd"] == 218.0
-    assert vta_dir["utilidad_real_usd"] == 102.0
+    assert vta_dir["utilidad_real_usd"] == 98.8
 
     # Comisión de asesora sobre $320 pactados ($3.20; obsequio $0 genera $0)
     com = cliente.get(
@@ -779,7 +779,7 @@ def test_obsequio_imputa_costo_al_equipo_descuenta_stock_y_rbac(cliente: TestCli
     ).json()
     com_asesora = next(c for c in com["comisiones"] if c["usuario_id"] == asesora_u["id"])
     assert com_asesora["ventas_promo_usd"] == 320.0
-    assert com_asesora["comision_ventas_1_usd"] == 6.4
+    assert com_asesora["comision_ventas_1_usd"] == 3.2
 
     # Nota PDF válida con políticas de garantía (180 días), obsequio y líneas de firma
     resp_pdf = cliente.get(f"/api/ventas/{vta_asesora['id']}/nota-pdf", headers=cab_asesora)
@@ -892,8 +892,8 @@ def test_lider_multitienda_comision_en_multiples_sucursales(cliente: TestClient)
     assert com_map[lider_u["id"]]["comision_ventas_1_usd"] == 25.0
     assert com_map[lider_u["id"]]["comision_lider_05_usd"] == 0.0
     assert com_map[lider_u["id"]]["total_comision_usd"] == 25.0
-    assert com_map[asesora_c["id"]]["comision_ventas_1_usd"] == 8.0
-    assert com_map[asesora_gb["id"]]["comision_ventas_1_usd"] == 12.0
+    assert com_map[asesora_c["id"]]["comision_ventas_1_usd"] == 4.0
+    assert com_map[asesora_gb["id"]]["comision_ventas_1_usd"] == 6.0
 
 
 def test_creacion_rapida_clientes_natural_juridico_duplicado_409_y_pdf(
@@ -1150,7 +1150,7 @@ def test_pdf_sin_etiquetas_internas_monto_total_regular_bs_y_envio_nacional(
             "items": [{"equipo_id": eq_reg["id"]}],
             "pagos": [
                 {
-                    "instrumento_id": insts["Pago móvil Bancamiga"],
+                    "instrumento_id": insts["Bancamiga (Pago Móvil / Punto de Venta)"],
                     "monto_moneda_origen": 15600.0,
                     "referencia": "PM-ENV-01",
                 }

@@ -299,7 +299,7 @@ def test_lider_ventas_visibilidad_comisiones_origen_y_bloqueo_costos_tesoreria(e
     assert r_lead.status_code == 200, r_lead.text
     d_lead = r_lead.json()
     assert d_lead["totales"]["cantidad_ventas"] == 1
-    assert d_lead["totales"]["comision_total_usd"] == pytest.approx(32.00, abs=0.01)  # 8% de $400
+    assert d_lead["totales"]["comision_total_usd"] == pytest.approx(4.00, abs=0.01)  # 1% de $400
 
     r_pas = cliente.get(
         f"/api/ventas/lider/comisiones?desde={hoy.isoformat()}&hasta={hoy.isoformat()}&origen_venta=PASILLO",

@@ -138,10 +138,10 @@ def test_liquidacion_exitosa_bloqueo_doble_pago_y_anulacion(cliente: TestClient)
         f"/api/comisiones/reporte?fecha_inicio={hoy.isoformat()}&fecha_fin={hoy.isoformat()}&estado_comision=PENDIENTE",
         headers=cab,
     ).json()
-    assert rep_antes["resumen_general"]["pendiente_usd"] == pytest.approx(28.0)
+    assert rep_antes["resumen_general"]["pendiente_usd"] == pytest.approx(5.0)
     assert rep_antes["resumen_general"]["pagado_usd"] == pytest.approx(0.0)
 
-    # 1. Liquidar ambas ventas (en Pago Móvil Bs a tasa 100 -> 2600 Bs)
+    # 1. Liquidar ambas ventas (en Pago Móvil Bs a tasa 100 -> 500 Bs)
     resp_liq = cliente.post(
         "/api/comisiones/liquidaciones",
         headers=cab,
@@ -160,10 +160,10 @@ def test_liquidacion_exitosa_bloqueo_doble_pago_y_anulacion(cliente: TestClient)
     liq = resp_liq.json()
     assert liq["codigo"].startswith(f"LIQ-{hoy.year}-")
     assert liq["cantidad_ventas"] == 2
-    assert liq["monto_pasillo_usd"] == pytest.approx(4.0)
-    assert liq["monto_lead_usd"] == pytest.approx(24.0)
-    assert liq["monto_total_usd"] == pytest.approx(28.0)
-    assert liq["monto_bs"] == pytest.approx(2800.0)
+    assert liq["monto_pasillo_usd"] == pytest.approx(2.0)
+    assert liq["monto_lead_usd"] == pytest.approx(3.0)
+    assert liq["monto_total_usd"] == pytest.approx(5.0)
+    assert liq["monto_bs"] == pytest.approx(500.0)
     assert liq["estado"] == "PAGADA"
 
     # Verificar comprobante PDF generado
@@ -205,7 +205,7 @@ def test_liquidacion_exitosa_bloqueo_doble_pago_y_anulacion(cliente: TestClient)
         f"/api/comisiones/reporte?fecha_inicio={hoy.isoformat()}&fecha_fin={hoy.isoformat()}&estado_comision=PENDIENTE",
         headers=cab,
     ).json()
-    assert rep_rev["resumen_general"]["pendiente_usd"] == pytest.approx(28.0)
+    assert rep_rev["resumen_general"]["pendiente_usd"] == pytest.approx(5.0)
     assert len(rep_rev["detalle_ventas"]) == 2
 
 
@@ -317,11 +317,11 @@ def test_integracion_liquidacion_con_finanzas_usd_bs_reversion_y_bloqueo(cliente
             "referencia": "EFE-001",
         },
     ).json()
-    assert liq_usd["monto_total_usd"] == pytest.approx(16.0)
+    assert liq_usd["monto_total_usd"] == pytest.approx(2.0)
     assert liq_usd["egreso_registrado"] is True
     mov_usd_id = liq_usd["movimiento_financiero_id"]
     assert mov_usd_id is not None
-    assert saldo_inst(inst_usd["id"]) == pytest.approx(484.0)
+    assert saldo_inst(inst_usd["id"]) == pytest.approx(498.0)
 
     # Verificar el egreso en GET /api/finanzas/pagos
     pagos = cliente.get("/api/finanzas/pagos", headers=cab).json()
@@ -329,13 +329,13 @@ def test_integracion_liquidacion_con_finanzas_usd_bs_reversion_y_bloqueo(cliente
     assert egreso_usd["tipo_movimiento"] == "EGRESO"
     assert egreso_usd["categoria"] == "Pago de Comisiones"
     assert egreso_usd["origen_tipo"] == "LIQUIDACION_COMISION"
-    assert egreso_usd["monto_moneda_origen"] == pytest.approx(16.0)
+    assert egreso_usd["monto_moneda_origen"] == pytest.approx(2.0)
 
     # 2. Bloqueo de eliminación manual desde Finanzas -> 403 Forbidden
     resp_del = cliente.delete(f"/api/finanzas/pagos/{mov_usd_id}", headers=cab)
     assert resp_del.status_code == 403, resp_del.text
 
-    # 3. Liquidar v2 ($24.00) en Bs desde inst_bs con tasa BCV 100 -> 2400 Bs
+    # 3. Liquidar v2 ($3.00) en Bs desde inst_bs con tasa BCV 100 -> 300 Bs
     saldo_bs_antes = saldo_inst(inst_bs["id"])
     liq_bs = cliente.post(
         "/api/comisiones/liquidaciones",
@@ -350,9 +350,9 @@ def test_integracion_liquidacion_con_finanzas_usd_bs_reversion_y_bloqueo(cliente
             "referencia": "PM-2400",
         },
     ).json()
-    assert liq_bs["monto_total_usd"] == pytest.approx(24.0)
-    assert liq_bs["monto_bs"] == pytest.approx(2400.0)
-    assert saldo_inst(inst_bs["id"]) == pytest.approx(saldo_bs_antes - 2400.0)
+    assert liq_bs["monto_total_usd"] == pytest.approx(3.0)
+    assert liq_bs["monto_bs"] == pytest.approx(300.0)
+    assert saldo_inst(inst_bs["id"]) == pytest.approx(saldo_bs_antes - 300.0)
 
     # 4. Anular liquidación USD -> revierte v1 a PENDIENTE y restaura saldo USD a $500.00
     resp_anular = cliente.post(

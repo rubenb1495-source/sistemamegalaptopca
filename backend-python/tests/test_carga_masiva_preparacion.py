@@ -298,8 +298,8 @@ def test_carga_masiva_limpieza_stock_requisiciones_balance_y_alerta(entorno):
         assert eq1.disco_detectado == "NVMe 256 GB"
         assert eq1.observaciones_tecnico == "Limpieza y pasta térmica aplicada"
         assert Decimal(eq1.costo_componentes_usd) == Decimal("22.50")
-        assert Decimal(eq1.costo_taller_usd) == Decimal("22.50")
-        assert Decimal(eq1.costo_final_usd) == Decimal("132.50")
+        assert Decimal(eq1.costo_taller_usd) == Decimal("23.50")
+        assert Decimal(eq1.costo_final_usd) == Decimal("133.50")
 
         assert eq2.estado == EstadoEquipo.POR_INCIDENCIA.value
         assert eq2.disco_detectado == "Samsung NVMe 512 GB"

@@ -572,7 +572,14 @@ def obtener_balance_general(
     # 2.1.02 Comisiones por pagar
     com_pend = Decimal("0")
     for v in bd.query(Venta).options(joinedload(Venta.asesor)).filter(Venta.estado.notin_([EstadoVenta.ANULADA.value, EstadoVenta.DEVUELTA.value]), Venta.estado_comision == EstadoComision.PENDIENTE.value, Venta.asesor_id.isnot(None)).all():
-        pct = Decimal("0.08") if v.origen_venta == OrigenVenta.LEAD.value else (Decimal("0.05") if (v.asesor and v.asesor.rol == "ENCARGADO_TIENDA") else (Decimal("0.02") if (v.asesor and v.asesor.rol == "ASESORA") else Decimal("0")))
+        if v.asesor and v.asesor.rol == "ASESORA":
+            pct = Decimal("0.01")
+        elif v.origen_venta == OrigenVenta.LEAD.value:
+            pct = Decimal("0.08")
+        elif v.asesor and v.asesor.rol == "ENCARGADO_TIENDA":
+            pct = Decimal("0.05")
+        else:
+            pct = Decimal("0")
         com_pend += Decimal(v.total_promo_usd or 0) * pct
     com_pend_apertura = sum(
         (
@@ -888,12 +895,12 @@ def obtener_rentabilidad_real_ventas(
         costo_total = costo_base + costo_flete + costo_prep
         pct_com = Decimal("0")
         if v.asesor is not None:
-            if v.origen_venta == OrigenVenta.LEAD.value:
+            if v.asesor.rol == RolUsuario.ASESORA.value:
+                pct_com = Decimal("0.01")
+            elif v.origen_venta == OrigenVenta.LEAD.value:
                 pct_com = Decimal("0.08")
             elif v.asesor.rol in (RolUsuario.ENCARGADO_TIENDA.value, RolUsuario.LIDER.value):
                 pct_com = Decimal("0.05")
-            elif v.asesor.rol == RolUsuario.ASESORA.value:
-                pct_com = Decimal("0.02")
         com_usd = _q2(precio_v * pct_com)
         cargos_cashea = Decimal(getattr(v, "cashea_total_cargos_usd", 0) or 0)
         utilidad = precio_v - costo_total - com_usd - cargos_cashea

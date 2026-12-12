@@ -243,15 +243,15 @@ def test_comisiones_alfa_cuatro_escenarios_y_exclusiones(cliente: TestClient) ->
     assert resp_com.status_code == 200, resp_com.text
     comisiones = {c["usuario_id"]: c for c in resp_com.json()["comisiones"]}
 
-    # Validar ASESORA: Pasillo $200 * 2% = $4.00 | Lead $300 * 8% = $24.00 | Total = $28.00
+    # Validar ASESORA (regla MegaLaptop 1%): Pasillo $200 * 1% = $2.00 | Lead $300 * 1% = $3.00 | Total = $5.00
     com_as = comisiones[asesora["id"]]
     assert com_as["ventas_pasillo_usd"] == pytest.approx(200.0)
-    assert com_as["porcentaje_pasillo"] == 2
-    assert com_as["comision_pasillo_usd"] == pytest.approx(4.0)
+    assert com_as["porcentaje_pasillo"] == 1
+    assert com_as["comision_pasillo_usd"] == pytest.approx(2.0)
     assert com_as["ventas_leads_usd"] == pytest.approx(300.0)
-    assert com_as["porcentaje_leads"] == 8
-    assert com_as["comision_leads_usd"] == pytest.approx(24.0)
-    assert com_as["total_comision_usd"] == pytest.approx(28.0)
+    assert com_as["porcentaje_leads"] == 1
+    assert com_as["comision_leads_usd"] == pytest.approx(3.0)
+    assert com_as["total_comision_usd"] == pytest.approx(5.0)
 
     # Validar ENCARGADO_TIENDA: Pasillo $400 * 5% = $20.00 | Lead $500 * 8% = $40.00 | Total = $60.00
     com_enc = comisiones[encargado["id"]]

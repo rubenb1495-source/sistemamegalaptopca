@@ -150,8 +150,8 @@ def test_personal_sin_acceso_pos_comisiones_y_validaciones(cliente: TestClient) 
     assert resp_com.status_code == 200, resp_com.text
     com_map = {c["usuario_id"]: c for c in resp_com.json()["comisiones"]}
     assert com_map[valeria["id"]]["ventas_leads_usd"] == pytest.approx(250.0)
-    assert com_map[valeria["id"]]["comision_leads_usd"] == pytest.approx(20.0)
-    assert com_map[valeria["id"]]["total_comision_usd"] == pytest.approx(20.0)
+    assert com_map[valeria["id"]]["comision_leads_usd"] == pytest.approx(2.5)
+    assert com_map[valeria["id"]]["total_comision_usd"] == pytest.approx(2.5)
 
     # 3. Confirmar que un colaborador sin acceso NO puede iniciar sesión en /api/auth/login
     resp_login_fail = cliente.post(
