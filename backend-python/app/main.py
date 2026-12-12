@@ -902,6 +902,164 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         except Exception as _exc_av:
             print(f"[SYNC-FIX-ASIENTOS-VENTAS-ANULADAS] ERROR {_exc_av}", flush=True)
             bd.rollback()
+
+        # Corrección idempotente Nota N-0063 (DARIANA ZAMBRANO · 2026-12-12):
+        # Agregar pago inicial por Punto de Venta Bancamiga Bs 112.343,07 (Ref 000133 · Lote 24)
+        # y rebajar el financiado Cashea al saldo real ($179.40) + CxC Cashea + asiento reclasificación
+        try:
+            from decimal import Decimal as _D63, ROUND_HALF_UP as _R63
+            from app.modelos_finanzas import (
+                CuentaPorCobrar as _CxC63,
+                EstadoVerificacionPago as _EstVer63,
+                InstrumentoFinanciero as _Inst63,
+                MonedaInstrumento as _Mon63,
+                Pago as _Pago63,
+                TipoDocumentoPago as _TipDoc63,
+                TipoMovimientoPago as _TipMov63,
+                Venta as _Venta63,
+            )
+            from app.modelos_contabilidad import AsientoContable as _As63
+            from app.servicios.contabilidad_service import (
+                asegurar_plan_cuentas as _aseg_pc63,
+                registrar_asiento as _reg_as63,
+            )
+
+            _v63 = bd.query(_Venta63).filter(_Venta63.numero_venta == "N-0063").first()
+            if _v63 is not None:
+                _ya_pos = (
+                    bd.query(_Pago63)
+                    .filter(
+                        _Pago63.venta_id == _v63.id,
+                        _Pago63.anulado.is_(False),
+                        _Pago63.moneda == _Mon63.BS.value,
+                        _Pago63.monto_moneda_origen == _D63("112343.07"),
+                    )
+                    .first()
+                )
+                if _ya_pos is None:
+                    _inst_pos = (
+                        bd.query(_Inst63)
+                        .filter(
+                            _Inst63.nombre.ilike("%Bancamiga%Punto de Venta%"),
+                            _Inst63.activo.is_(True),
+                        )
+                        .first()
+                    ) or (
+                        bd.query(_Inst63)
+                        .filter(
+                            _Inst63.nombre.ilike("%Bancamiga%"),
+                            _Inst63.moneda == _Mon63.BS.value,
+                            _Inst63.activo.is_(True),
+                        )
+                        .order_by(_Inst63.id.asc())
+                        .first()
+                    )
+                    _pagos_v63 = (
+                        bd.query(_Pago63)
+                        .filter(_Pago63.venta_id == _v63.id, _Pago63.anulado.is_(False))
+                        .all()
+                    )
+                    _pago_cashea = next(
+                        (
+                            p
+                            for p in _pagos_v63
+                            if p.instrumento and "cashea" in (p.instrumento.nombre or "").lower()
+                        ),
+                        None,
+                    )
+                    if _inst_pos is not None and _pago_cashea is not None:
+                        _tasa_bcv = _D63(_v63.tasa_bcv_aplicada or _v63.tasa_bcv_snapshot or 0)
+                        _tasa_usdt = _D63(_v63.tasa_usdt_aplicada or _v63.tasa_usdt_snapshot or 0)
+                        if _tasa_bcv <= 0:
+                            _tasa_bcv = _D63("939.3233")
+                        _monto_bs = _D63("112343.07")
+                        _usd_nom_pos = (_monto_bs / _tasa_bcv).quantize(_D63("0.01"), rounding=_R63)
+                        _usd_real_pos = (
+                            (_monto_bs / _tasa_usdt).quantize(_D63("0.01"), rounding=_R63)
+                            if _tasa_usdt > 0
+                            else _usd_nom_pos
+                        )
+                        _total_reg = _D63(_v63.total_regular_usd or _D63("299.00"))
+                        _cashea_nuevo = (_total_reg - _usd_nom_pos).quantize(_D63("0.01"), rounding=_R63)
+                        if _cashea_nuevo > _D63("0.00"):
+                            _total_promo = _D63(_v63.total_promo_usd or _total_reg)
+                            _prop_pos = (_usd_nom_pos / _total_reg) if _total_reg > 0 else _D63("0.40")
+                            _cubre_promo_pos = (_total_promo * _prop_pos).quantize(_D63("0.01"), rounding=_R63)
+                            _cubre_promo_cashea = (_total_promo - _cubre_promo_pos).quantize(_D63("0.01"), rounding=_R63)
+
+                            # 1. Rebajar pago Cashea financiado al saldo real ($179.40)
+                            _pago_cashea.monto_moneda_origen = _cashea_nuevo
+                            _pago_cashea.usd_nominal = _cashea_nuevo
+                            _pago_cashea.usd_real = _cashea_nuevo
+                            _pago_cashea.cubre_promo_usd = _cubre_promo_cashea
+
+                            # 2. Insertar pago inicial Punto de Venta Bancamiga Bs 112.343,07 (Ref 000133 · Lote 24)
+                            bd.add(
+                                _Pago63(
+                                    venta_id=_v63.id,
+                                    instrumento_id=_inst_pos.id,
+                                    fecha=_v63.fecha,
+                                    tipo_movimiento=_TipMov63.INGRESO.value,
+                                    tipo_documento=_TipDoc63.VENTA.value,
+                                    monto_moneda_origen=_monto_bs,
+                                    moneda=_Mon63.BS.value,
+                                    tasa_bcv_dia=_tasa_bcv,
+                                    tasa_usdt_dia=_tasa_usdt,
+                                    usd_nominal=_usd_nom_pos,
+                                    usd_real=_usd_real_pos,
+                                    cubre_promo_usd=_cubre_promo_pos,
+                                    referencia="000133",
+                                    estado_verificacion=_EstVer63.CONFIRMADO.value,
+                                    nota="Punto de venta Bancamiga · Ref 000133 · Lote 24 (Inicial Cashea N-0063)",
+                                )
+                            )
+
+                            # 3. Actualizar campos Cashea en Venta
+                            _v63.cashea_inicial_usd = _usd_nom_pos
+                            _v63.cashea_financiado_usd = _cashea_nuevo
+
+                            # 4. Actualizar CxC Cashea vinculada a N-0063
+                            _cxc63 = (
+                                bd.query(_CxC63)
+                                .filter(_CxC63.venta_id == _v63.id)
+                                .first()
+                            )
+                            if _cxc63 is not None:
+                                _cxc63.monto_original_usd = _cashea_nuevo
+                                if _cxc63.estado != "PAGADA":
+                                    _cxc63.saldo_pendiente_usd = _cashea_nuevo
+
+                            # 5. Asiento de reclasificación cuadrado (Debe 1.1.01 / Haber 1.1.02.02)
+                            if bd.query(_As63).filter(_As63.referencia == "CORR-N-0063-POS").first() is None:
+                                _aseg_pc63(bd)
+                                _reg_as63(
+                                    bd,
+                                    fecha=_v63.fecha,
+                                    referencia="CORR-N-0063-POS",
+                                    modulo_origen="VENTA",
+                                    entidad_id=str(_v63.id),
+                                    descripcion="Corrección N-0063: Inicial Punto de Venta Bancamiga Bs 112.343,07 (Ref 000133 · Lote 24)",
+                                    lineas=[
+                                        {
+                                            "codigo_cuenta": "1.1.01",
+                                            "debe_usd": _usd_nom_pos,
+                                            "descripcion": "Ingreso Punto de Venta Bancamiga Bs 112.343,07 (Ref 000133 · Lote 24)",
+                                        },
+                                        {
+                                            "codigo_cuenta": "1.1.02.02",
+                                            "haber_usd": _usd_nom_pos,
+                                            "descripcion": "Rebaja CxC Cashea N-0063 por inicial cobrada en POS",
+                                        },
+                                    ],
+                                )
+                            bd.commit()
+                            print(
+                                f"[SYNC-FIX-N0063] OK POS={_monto_bs} Bs ({_usd_nom_pos} USD) + Cashea={_cashea_nuevo} USD",
+                                flush=True,
+                            )
+        except Exception as _exc_63:
+            print(f"[SYNC-FIX-N0063] ERROR {_exc_63}", flush=True)
+            bd.rollback()
     finally:
         bd.close()
     yield
