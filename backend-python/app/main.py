@@ -919,9 +919,8 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 Venta as _Venta63,
             )
             from app.modelos_contabilidad import AsientoContable as _As63
-            from app.servicios.contabilidad_service import (
-                asegurar_plan_cuentas as _aseg_pc63,
-                registrar_asiento as _reg_as63,
+            from app.servicios.contabilidad import (
+                crear_asiento_contable as _reg_as63,
             )
 
             _v63 = bd.query(_Venta63).filter(_Venta63.numero_venta == "N-0063").first()
@@ -1030,25 +1029,26 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                                     _cxc63.saldo_pendiente_usd = _cashea_nuevo
 
                             # 5. Asiento de reclasificación cuadrado (Debe 1.1.01 / Haber 1.1.02.02)
-                            if bd.query(_As63).filter(_As63.referencia == "CORR-N-0063-POS").first() is None:
-                                _aseg_pc63(bd)
+                            if bd.query(_As63).filter(_As63.origen_id == "CORR-N-0063-POS").first() is None:
                                 _reg_as63(
-                                    bd,
-                                    fecha=_v63.fecha,
-                                    referencia="CORR-N-0063-POS",
-                                    modulo_origen="VENTA",
-                                    entidad_id=str(_v63.id),
+                                    bd=bd,
+                                    usuario=None,
+                                    fecha_op=_v63.fecha,
                                     descripcion="Corrección N-0063: Inicial Punto de Venta Bancamiga Bs 112.343,07 (Ref 000133 · Lote 24)",
+                                    origen_tipo="VENTA",
+                                    origen_id="CORR-N-0063-POS",
                                     lineas=[
                                         {
-                                            "codigo_cuenta": "1.1.01",
+                                            "cuenta_codigo": "1.1.01",
                                             "debe_usd": _usd_nom_pos,
-                                            "descripcion": "Ingreso Punto de Venta Bancamiga Bs 112.343,07 (Ref 000133 · Lote 24)",
+                                            "haber_usd": _D63("0"),
+                                            "nota": "Ingreso Punto de Venta Bancamiga Bs 112.343,07 (Ref 000133 · Lote 24)",
                                         },
                                         {
-                                            "codigo_cuenta": "1.1.02.02",
+                                            "cuenta_codigo": "1.1.02.02",
+                                            "debe_usd": _D63("0"),
                                             "haber_usd": _usd_nom_pos,
-                                            "descripcion": "Rebaja CxC Cashea N-0063 por inicial cobrada en POS",
+                                            "nota": "Rebaja CxC Cashea N-0063 por inicial cobrada en POS",
                                         },
                                     ],
                                 )
