@@ -141,11 +141,15 @@ interface CasoPostventaItem {
   estado: string;
   fecha_ingreso?: string;
   sucursal?: string;
+  cliente?: string;
   cliente_nombre?: string;
   descripcion_equipo?: string;
   serial_o_codigo?: string;
+  tecnico?: string | null;
   tecnico_nombre?: string;
   diagnostico?: string;
+  es_venta_historica?: boolean;
+  fecha_compra_original?: string | null;
 }
 
 async function descargarBinario(ruta: string, nombreArchivo: string) {
@@ -998,16 +1002,25 @@ function TablaCasosSeguimiento({
             ) : (
               casos.map((c) => (
                 <tr key={c.id}>
-                  <td className="px-4 py-2.5 font-mono font-bold text-[#1F3673]">{c.numero_caso}</td>
+                  <td className="px-4 py-2.5 font-mono font-bold text-[#1F3673]">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span>{c.numero_caso}</span>
+                      {c.es_venta_historica && (
+                        <span className="rounded-full bg-amber-100 text-amber-800 border border-amber-200 px-2 py-0.5 text-[10px] font-bold font-sans">
+                          Histórica
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td className="px-4 py-2.5 text-slate-600">{c.sucursal || "—"}</td>
-                  <td className="px-4 py-2.5 font-semibold">{c.cliente_nombre || "—"}</td>
+                  <td className="px-4 py-2.5 font-semibold">{c.cliente || c.cliente_nombre || "—"}</td>
                   <td className="px-4 py-2.5">
                     <div className="font-semibold text-slate-800">{c.descripcion_equipo || "—"}</div>
                     {c.serial_o_codigo && (
                       <div className="text-[10px] font-mono text-slate-500">{c.serial_o_codigo}</div>
                     )}
                   </td>
-                  <td className="px-4 py-2.5 text-slate-600">{c.tecnico_nombre || "Sin asignar"}</td>
+                  <td className="px-4 py-2.5 text-slate-600">{c.tecnico || c.tecnico_nombre || "Sin asignar"}</td>
                   <td className="px-4 py-2.5">
                     <span className="rounded-full bg-[#EDF3FA] text-[#1F3673] px-2.5 py-0.5 text-[10px] font-bold">
                       {c.estado}

@@ -17,7 +17,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, escaner_etiquetas, estantes_cristal, finanzas, flujo_importacion, inventario_exportar, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, escaner_etiquetas, estantes_cristal, finanzas, flujo_importacion, garantias_historicas, inventario_exportar, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -642,6 +642,32 @@ def asegurar_columnas_compatibles() -> None:
             if col_v not in columnas_vta_wa:
                 with motor.begin() as conexion:
                     conexion.execute(text(f"ALTER TABLE ventas ADD COLUMN {col_v} {ddl_v}"))
+    if inspector.has_table("casos_postventa"):
+        columnas_cp = {col["name"] for col in inspector.get_columns("casos_postventa")}
+        for col_cp, ddl_cp in (
+            ("es_venta_historica", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("venta_id", "INTEGER NULL"),
+            ("tipo_item", "VARCHAR(20) NOT NULL DEFAULT 'EQUIPO'"),
+            ("fecha_compra_original", "DATE NULL"),
+            ("nro_nota_historica", "VARCHAR(80) NULL"),
+            ("serial_historico", "VARCHAR(100) NULL"),
+            ("marca_modelo_historico", "VARCHAR(200) NULL"),
+            ("descripcion_componente_historico", "TEXT NULL"),
+            ("sucursal_venta_original", "VARCHAR(120) NULL"),
+            ("trae_cargador", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("excepcion_fuera_plazo", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("resolucion_garantia", "VARCHAR(40) NULL"),
+            ("costo_garantia_usd", "NUMERIC(14, 2) NOT NULL DEFAULT 0"),
+        ):
+            if col_cp not in columnas_cp:
+                with motor.begin() as conexion:
+                    conexion.execute(text(f"ALTER TABLE casos_postventa ADD COLUMN {col_cp} {ddl_cp}"))
+    if inspector.has_table("devoluciones_garantias") and not str(motor.url).startswith("sqlite"):
+        try:
+            with motor.begin() as conexion:
+                conexion.execute(text("ALTER TABLE devoluciones_garantias ALTER COLUMN venta_id DROP NOT NULL"))
+        except Exception:
+            pass
     with motor.begin() as conexion:
         conexion.execute(
             text(
@@ -1032,3 +1058,4 @@ app.include_router(escaner_etiquetas.enrutador)
 app.include_router(componentes_danados.enrutador)
 app.include_router(estantes_cristal.enrutador)
 app.include_router(inventario_exportar.enrutador)
+app.include_router(garantias_historicas.enrutador)

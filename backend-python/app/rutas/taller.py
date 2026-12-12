@@ -501,6 +501,22 @@ def serializar_caso(caso: CasoPostventa, hoy_date) -> dict[str, Any]:
         "fecha_ingreso": caso.fecha_ingreso.isoformat(),
         "fecha_cierre": caso.fecha_cierre.isoformat() if caso.fecha_cierre else None,
         "presupuesto": presupuesto_dict,
+        "es_venta_historica": bool(getattr(caso, "es_venta_historica", False)),
+        "venta_id": getattr(caso, "venta_id", None),
+        "tipo_item": getattr(caso, "tipo_item", "EQUIPO") or "EQUIPO",
+        "fecha_compra_original": (
+            caso.fecha_compra_original.isoformat()
+            if getattr(caso, "fecha_compra_original", None)
+            else None
+        ),
+        "nro_nota_historica": getattr(caso, "nro_nota_historica", None),
+        "serial_historico": getattr(caso, "serial_historico", None),
+        "marca_modelo_historico": getattr(caso, "marca_modelo_historico", None),
+        "descripcion_componente_historico": getattr(caso, "descripcion_componente_historico", None),
+        "sucursal_venta_original": getattr(caso, "sucursal_venta_original", None),
+        "trae_cargador": bool(getattr(caso, "trae_cargador", False)),
+        "excepcion_fuera_plazo": bool(getattr(caso, "excepcion_fuera_plazo", False)),
+        "resolucion_garantia": getattr(caso, "resolucion_garantia", None),
     }
 
 

@@ -527,6 +527,7 @@ RUTAS_API_A_PERMISO: tuple[tuple[str, str | tuple[str, ...]], ...] = (
     ("/api/taller/resumen-tecnico", "taller_resumen"),
     ("/api/taller/mi-resumen", "taller_resumen"),
     ("/api/taller", "taller_servicio"),
+    ("/api/garantias", ("garantias", "taller_servicio", "taller_recepcion", "ventas_pos", "panel_lider")),
     # Finanzas y Gestión Administrativa
     ("/api/direccion", "panel_direccion"),
     ("/api/finanzas/tablero", "panel_direccion"),

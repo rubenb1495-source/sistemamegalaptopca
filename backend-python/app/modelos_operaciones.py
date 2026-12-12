@@ -36,7 +36,7 @@ class DevolucionGarantia(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     numero_operacion: Mapped[str] = mapped_column(String(30), unique=True, index=True, nullable=False)
-    venta_id: Mapped[int] = mapped_column(ForeignKey("ventas.id"), index=True, nullable=False)
+    venta_id: Mapped[int | None] = mapped_column(ForeignKey("ventas.id"), index=True, nullable=True)
     equipo_origen_id: Mapped[int | None] = mapped_column(ForeignKey("equipos.id"), nullable=True)
     equipo_destino_id: Mapped[int | None] = mapped_column(ForeignKey("equipos.id"), nullable=True)
     caso_taller_id: Mapped[int | None] = mapped_column(ForeignKey("casos_postventa.id"), nullable=True)

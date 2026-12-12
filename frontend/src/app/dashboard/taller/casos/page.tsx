@@ -9,10 +9,13 @@ import {
   Copy,
   FileText,
   Plus,
+  ShieldCheck,
   Trash2,
   Wrench,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import ModalNuevaGarantia from "@/componentes/ModalNuevaGarantia";
+import ModalResolverGarantia from "@/componentes/ModalResolverGarantia";
 import { usarSesion } from "@/contexto/SesionContexto";
 import {
   ErrorApi,
@@ -98,6 +101,8 @@ export default function PaginaCasosTaller() {
 
   // Modal nuevo caso
   const [modalCrear, setModalCrear] = useState(false);
+  const [modalGarantia, setModalGarantia] = useState(false);
+  const [garantiaResolver, setGarantiaResolver] = useState<CasoPostventa | null>(null);
   const [tipoCaso, setTipoCaso] = useState<TipoCaso>("SERVICIO");
   const [sucursalId, setSucursalId] = useState("");
   const [serialCodigo, setSerialCodigo] = useState("");
@@ -426,14 +431,24 @@ export default function PaginaCasosTaller() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setModalCrear(true)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-sm font-bold cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Nuevo caso GT / ST
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModalGarantia(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold cursor-pointer"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            Nueva Garantía
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalCrear(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-sm font-bold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Nuevo caso GT / ST
+          </button>
+        </div>
       </div>
 
       {/* Filtros */}
@@ -685,6 +700,11 @@ export default function PaginaCasosTaller() {
                     <span className="font-mono font-black text-slate-900">
                       {c.numero_caso}
                     </span>
+                    {c.es_venta_historica && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold">
+                        Histórica
+                      </span>
+                    )}
                     <span className="px-2 py-0.5 rounded-md bg-orange-100 text-[#001D3D] text-xs font-bold">
                       {c.estado}
                     </span>
@@ -698,6 +718,12 @@ export default function PaginaCasosTaller() {
                   </p>
                   <p className="text-xs text-slate-600 mt-0.5">
                     Falla: {c.falla_reportada} · Sucursal: {c.sucursal}
+                    {c.fecha_compra_original
+                      ? ` · Compra original: ${c.fecha_compra_original}`
+                      : ""}
+                    {c.nro_nota_historica
+                      ? ` · Nota previa: ${c.nro_nota_historica}`
+                      : ""}
                   </p>
                 </div>
 
@@ -740,6 +766,31 @@ export default function PaginaCasosTaller() {
                         </button>
                       </>
                     )}
+
+                  {c.tipo === "GARANTIA" && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void abrirPdfEnPestanaApi(`/api/garantias/${c.id}/pdf`)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        Comprobante PDF
+                      </button>
+                      {c.estado !== "ENTREGADO" && (
+                        <button
+                          type="button"
+                          onClick={() => setGarantiaResolver(c)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Resolver
+                        </button>
+                      )}
+                    </>
+                  )}
 
                   <button
                     type="button"
@@ -1055,6 +1106,25 @@ export default function PaginaCasosTaller() {
           </div>
         </div>
       )}
+      <ModalNuevaGarantia
+        abierto={modalGarantia}
+        onCerrar={() => setModalGarantia(false)}
+        onCreada={(msg) => {
+          setExito(msg);
+          void cargarDatos();
+        }}
+        sucursales={sucursales}
+        rolUsuario={usuario?.rol}
+      />
+
+      <ModalResolverGarantia
+        caso={garantiaResolver}
+        onCerrar={() => setGarantiaResolver(null)}
+        onResuelta={(msg) => {
+          setExito(msg);
+          void cargarDatos();
+        }}
+      />
     </div>
   );
 }

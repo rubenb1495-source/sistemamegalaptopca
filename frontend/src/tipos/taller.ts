@@ -89,6 +89,18 @@ export interface CasoPostventa {
   fecha_ingreso: string;
   fecha_cierre: string | null;
   presupuesto: PresupuestoCaso | null;
+  es_venta_historica?: boolean;
+  venta_id?: number | null;
+  tipo_item?: "EQUIPO" | "COMPONENTE";
+  fecha_compra_original?: string | null;
+  nro_nota_historica?: string | null;
+  serial_historico?: string | null;
+  marca_modelo_historico?: string | null;
+  descripcion_componente_historico?: string | null;
+  sucursal_venta_original?: string | null;
+  trae_cargador?: boolean;
+  excepcion_fuera_plazo?: boolean;
+  resolucion_garantia?: string | null;
 }
 
 export interface ResumenTecnico {
