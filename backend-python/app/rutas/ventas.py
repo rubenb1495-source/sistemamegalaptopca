@@ -1312,6 +1312,85 @@ def descargar_nota_entrega_pdf(
     )
 
 
+from pydantic import BaseModel, Field
+
+
+class VentaCambiarClienteEntrada(BaseModel):
+    cliente_id: int
+    motivo: str = Field(default="Corrección de cliente", max_length=300)
+
+
+@enrutador.patch("/ventas/{venta_id}/cliente")
+def cambiar_cliente_venta(
+    venta_id: int,
+    datos: VentaCambiarClienteEntrada,
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Corrige el cliente titular de una venta y sus CxC/asientos asociados sin alterar montos ni comisiones."""
+    venta = (
+        bd.query(Venta)
+        .options(
+            joinedload(Venta.cliente),
+            joinedload(Venta.cuentas_por_cobrar),
+        )
+        .filter(Venta.id == venta_id)
+        .first()
+    )
+    if venta is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Venta no encontrada.")
+
+    nuevo_cliente = bd.query(Tercero).filter(Tercero.id == datos.cliente_id).first()
+    if nuevo_cliente is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente destino no encontrado.")
+
+    cliente_anterior_id = venta.cliente_id
+    cliente_anterior_nombre = venta.cliente.nombre if venta.cliente else ""
+
+    venta.cliente_id = nuevo_cliente.id
+    cxc_actualizadas = 0
+    for cxc in venta.cuentas_por_cobrar:
+        cxc.cliente_id = nuevo_cliente.id
+        if cliente_anterior_nombre and cliente_anterior_nombre in (cxc.observaciones or ""):
+            cxc.observaciones = cxc.observaciones.replace(cliente_anterior_nombre, nuevo_cliente.nombre)
+        cxc_actualizadas += 1
+
+    from app.modelos_contabilidad import AsientoContable
+    from app.rutas.administracion import registrar_auditoria
+
+    asientos_actualizados = 0
+    if cliente_anterior_nombre:
+        asientos = (
+            bd.query(AsientoContable)
+            .filter(AsientoContable.origen_id == venta.numero_venta)
+            .all()
+        )
+        for a in asientos:
+            if cliente_anterior_nombre in (a.descripcion or ""):
+                a.descripcion = a.descripcion.replace(cliente_anterior_nombre, nuevo_cliente.nombre)
+                asientos_actualizados += 1
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "VENTAS",
+        "CAMBIAR_CLIENTE_VENTA",
+        venta.numero_venta,
+        {"cliente_id": cliente_anterior_id, "cliente": cliente_anterior_nombre},
+        {"cliente_id": nuevo_cliente.id, "cliente": nuevo_cliente.nombre, "motivo": datos.motivo},
+    )
+    bd.commit()
+    return {
+        "venta_id": venta.id,
+        "numero_venta": venta.numero_venta,
+        "cliente_anterior": cliente_anterior_nombre,
+        "cliente_nuevo_id": nuevo_cliente.id,
+        "cliente_nuevo": nuevo_cliente.nombre,
+        "cxc_actualizadas": cxc_actualizadas,
+        "asientos_actualizados": asientos_actualizados,
+    }
+
+
 @enrutador.post("/ventas/{venta_id}/anular")
 def anular_venta(
     venta_id: int,
