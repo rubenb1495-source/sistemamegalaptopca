@@ -28,6 +28,7 @@ import ModalEstantesCristal from "@/components/ModalEstantesCristal";
 import ModalExportarInventario, {
   type TipoExportInventario,
 } from "@/components/ModalExportarInventario";
+import PanelMatrizMultisede from "@/components/PanelMatrizMultisede";
 import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 import {
   ErrorApi,
@@ -77,6 +78,15 @@ export default function PaginaInventario() {
   const permisos = usePermisos();
   const verCostos = permisos.puedeVerCostos;
   const esDireccion = usuario?.rol === "DIRECCION";
+  const esMultisede = Boolean(
+    usuario &&
+      (["DIRECCION", "ADMINISTRACION", "DIRECTOR", "LOGISTICA", "LIDER", "LIDER_VENTAS"].includes(
+        usuario.rol
+      ) ||
+        !usuario.sucursal)
+  );
+  const [vistaInventario, setVistaInventario] = useState<"matriz" | "detallada">("matriz");
+  const [tipoMatrizKardex, setTipoMatrizKardex] = useState<"componentes" | "accesorios">("componentes");
   const puedeExportarConCosto =
     usuario?.rol === "DIRECCION" || usuario?.rol === "ADMINISTRACION";
   const [modalExportarAbierto, setModalExportarAbierto] = useState(false);
@@ -658,9 +668,51 @@ export default function PaginaInventario() {
         />
       )}
 
-      {/* Pestaña 1: Equipos por serial */}
+      {/* Pestaña 1: Equipos por serial / Matriz Multi-Sede */}
       {pestana === "equipos" && (
         <div className="space-y-4">
+          {esMultisede && (
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-2.5 rounded-2xl border border-slate-200">
+              <span className="text-xs font-bold text-slate-600">
+                Modo de visualización (Equipos):
+              </span>
+              <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setVistaInventario("matriz")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    vistaInventario === "matriz"
+                      ? "bg-[#1F3673] text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Vista Matriz (por Sede)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVistaInventario("detallada")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    vistaInventario === "detallada"
+                      ? "bg-[#1F3673] text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Vista Detallada (lista tradicional)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {esMultisede && vistaInventario === "matriz" ? (
+            <PanelMatrizMultisede
+              tipo="equipos"
+              alCompletarTraslado={(msg) => {
+                setExito(msg);
+                void cargarTodo();
+              }}
+            />
+          ) : (
+          <>
           <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
               <div className="md:col-span-2 relative">
@@ -992,6 +1044,8 @@ export default function PaginaInventario() {
               </div>
             )}
           </div>
+          </>
+          )}
         </div>
       )}
 
@@ -1108,9 +1162,79 @@ export default function PaginaInventario() {
         </div>
       )}
 
-      {/* Pestaña 2: Componentes y Accesorios (Stock por SKU y Sucursal) */}
+      {/* Pestaña 2: Componentes y Accesorios (Stock por SKU y Sucursal / Matriz Multi-Sede) */}
       {pestana === "kardex" && (
         <div className="space-y-4">
+          {esMultisede && (
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-2.5 rounded-2xl border border-slate-200">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-slate-600">
+                  Modo de visualización:
+                </span>
+                {vistaInventario === "matriz" && (
+                  <div className="inline-flex rounded-xl bg-amber-50 border border-amber-200 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setTipoMatrizKardex("componentes")}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                        tipoMatrizKardex === "componentes"
+                          ? "bg-amber-600 text-white"
+                          : "text-amber-900"
+                      }`}
+                    >
+                      Componentes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTipoMatrizKardex("accesorios")}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                        tipoMatrizKardex === "accesorios"
+                          ? "bg-amber-600 text-white"
+                          : "text-amber-900"
+                      }`}
+                    >
+                      Accesorios
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setVistaInventario("matriz")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    vistaInventario === "matriz"
+                      ? "bg-[#1F3673] text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Vista Matriz (por Sede)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVistaInventario("detallada")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    vistaInventario === "detallada"
+                      ? "bg-[#1F3673] text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Vista Detallada (lista tradicional)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {esMultisede && vistaInventario === "matriz" ? (
+            <PanelMatrizMultisede
+              tipo={tipoMatrizKardex}
+              alCompletarTraslado={(msg) => {
+                setExito(msg);
+                void cargarTodo();
+              }}
+            />
+          ) : (
+          <>
           <div className="bg-white p-4 rounded-2xl border border-slate-200 grid grid-cols-1 md:grid-cols-5 gap-3 items-center">
             <div className="md:col-span-2 relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1279,6 +1403,8 @@ export default function PaginaInventario() {
               </div>
             )}
           </div>
+          </>
+          )}
 
           {compEditar && (
             <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
