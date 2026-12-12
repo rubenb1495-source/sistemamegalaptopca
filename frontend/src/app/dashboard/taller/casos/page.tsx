@@ -438,7 +438,7 @@ export default function PaginaCasosTaller() {
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold cursor-pointer"
           >
             <ShieldCheck className="w-4 h-4" />
-            Nueva Garantía
+            + Garantía Histórica / Nueva
           </button>
           <button
             type="button"

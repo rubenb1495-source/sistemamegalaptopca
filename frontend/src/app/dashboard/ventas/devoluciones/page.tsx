@@ -7,18 +7,22 @@ import {
   CheckCircle2,
   Copy,
   FileDown,
+  History,
   Loader2,
   RotateCcw,
   ShieldAlert,
   Wrench,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import ModalNuevaGarantia from "@/componentes/ModalNuevaGarantia";
+import ModalResolverGarantia from "@/componentes/ModalResolverGarantia";
 import { usarSesion } from "@/contexto/SesionContexto";
 import {
   copiarTextoPortapapeles,
   formatearWhatsAppDevolucion,
 } from "@/lib/whatsapp";
 import {
+  abrirPdfEnPestanaApi,
   descargarPdfApi,
   ErrorApi,
   esRolAdministrativo,
@@ -26,7 +30,8 @@ import {
   puedeVerCostos,
   solicitarApi,
 } from "@/servicios/api";
-import type { ArticuloCatalogo, CatalogoPaginado } from "@/tipos/dominio";
+import type { ArticuloCatalogo, CatalogoPaginado, Sucursal } from "@/tipos/dominio";
+import type { CasoPostventa } from "@/tipos/taller";
 import type { InstrumentoFinanciero, VentaResumen } from "@/tipos/finanzas";
 import type { EquipoInventario } from "@/tipos/logistica";
 import type {
@@ -75,6 +80,10 @@ export default function PaginaDevolucionesGarantias() {
   const verCostos = usuario ? puedeVerCostos(usuario.rol) : false;
 
   const [devoluciones, setDevoluciones] = useState<DevolucionGarantiaResumen[]>([]);
+  const [garantiasHistoricas, setGarantiasHistoricas] = useState<CasoPostventa[]>([]);
+  const [sucursales, setSucursales] = useState<Sucursal[]>([]);
+  const [modalGarantiaHist, setModalGarantiaHist] = useState(false);
+  const [garantiaResolver, setGarantiaResolver] = useState<CasoPostventa | null>(null);
   const [ventas, setVentas] = useState<VentaResumen[]>([]);
   const [equiposListos, setEquiposListos] = useState<EquipoInventario[]>([]);
   const [repuestos, setRepuestos] = useState<ArticuloCatalogo[]>([]);
@@ -108,14 +117,18 @@ export default function PaginaDevolucionesGarantias() {
     setCargando(true);
     setError(null);
     try {
-      const [respDev, respVentas, respEq, respCat, respInst] = await Promise.all([
+      const [respDev, respVentas, respEq, respCat, respInst, respSuc, respHist] = await Promise.all([
         solicitarApi<DevolucionGarantiaResumen[]>("/api/devoluciones-garantias"),
         solicitarApi<VentaResumen[]>("/api/ventas"),
         solicitarApi<EquipoInventario[]>("/api/logistica/inventario/equipos?estado=LISTO"),
         solicitarApi<CatalogoPaginado>("/api/catalogo?limite=200"),
         solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
+        solicitarApi<Sucursal[]>("/api/sucursales").catch(() => []),
+        solicitarApi<CasoPostventa[]>("/api/garantias?solo_historicas=true").catch(() => []),
       ]);
       setDevoluciones(respDev);
+      setSucursales(respSuc);
+      setGarantiasHistoricas(respHist);
       setVentas(
         respVentas.filter((v) => v.estado !== "ANULADA" && v.estado !== "DEVUELTA")
       );
@@ -297,9 +310,17 @@ export default function PaginaDevolucionesGarantias() {
             Devoluciones, Cambios y Garantías
           </h2>
           <p className="text-sm text-neutral-500">
-            Flujo guiado para cambios iguales, garantías de componentes, upgrades, downgrades y reembolsos totales.
+            Flujo guiado para cambios iguales, garantías de componentes, upgrades, downgrades, reembolsos y garantías históricas.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => setModalGarantiaHist(true)}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold shadow-xs cursor-pointer"
+        >
+          <History className="w-4 h-4" />
+          + Garantía Histórica (Venta Anterior)
+        </button>
       </div>
 
       {error && (
@@ -729,6 +750,121 @@ export default function PaginaDevolucionesGarantias() {
           </div>
         )}
       </div>
+
+      {/* Garantías Históricas registradas */}
+      {garantiasHistoricas.length > 0 && (
+        <div className="bg-white/75 backdrop-blur-md border border-amber-200/80 shadow-[0_8px_30px_rgb(0,0,0,0.04)] rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-black text-brand-ink flex items-center gap-2">
+                <History className="w-4 h-4 text-amber-600" />
+                Garantías Históricas (Ventas Anteriores al Sistema)
+              </h3>
+              <p className="text-xs text-neutral-500">
+                Sin impacto en ventas, caja ni comisiones del mes actual.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-bold">
+              {garantiasHistoricas.length} registradas
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-neutral-200 text-left text-[11px] uppercase tracking-wide text-neutral-500">
+                  <th className="py-2.5 px-3">Caso</th>
+                  <th className="py-2.5 px-3">Cliente</th>
+                  <th className="py-2.5 px-3">Ítem / Serial</th>
+                  <th className="py-2.5 px-3">Compra Original</th>
+                  <th className="py-2.5 px-3">Estado</th>
+                  <th className="py-2.5 px-3 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100">
+                {garantiasHistoricas.map((g) => (
+                  <tr key={g.id} className="hover:bg-amber-50/40">
+                    <td className="py-2.5 px-3 font-mono font-bold text-[#1F3673]">
+                      <div className="flex items-center gap-1.5">
+                        <span>{g.numero_caso}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-sans font-bold">
+                          Histórica
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 font-semibold text-slate-800">
+                      {g.cliente || "—"}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <div className="font-semibold text-slate-800">
+                        {g.descripcion_equipo || "—"}
+                      </div>
+                      {g.serial_o_codigo && (
+                        <div className="text-[11px] font-mono text-slate-500">
+                          {g.serial_o_codigo}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-xs text-slate-600">
+                      {g.fecha_compra_original || "—"}
+                      {g.nro_nota_historica ? ` · Nota ${g.nro_nota_historica}` : ""}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 text-xs font-bold">
+                        {g.estado}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void abrirPdfEnPestanaApi(`/api/garantias/${g.id}/pdf`)
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 px-2.5 py-1.5 text-xs font-semibold text-brand-ink cursor-pointer"
+                        >
+                          <FileDown className="w-3.5 h-3.5 text-brand-primary" />
+                          PDF
+                        </button>
+                        {g.estado !== "ENTREGADO" && (
+                          <button
+                            type="button"
+                            onClick={() => setGarantiaResolver(g)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-xs font-bold cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Resolver
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <ModalNuevaGarantia
+        abierto={modalGarantiaHist}
+        onCerrar={() => setModalGarantiaHist(false)}
+        onCreada={(msg) => {
+          setExito(msg);
+          void cargarTodo();
+        }}
+        sucursales={sucursales}
+        rolUsuario={usuario?.rol}
+      />
+
+      <ModalResolverGarantia
+        caso={garantiaResolver}
+        onCerrar={() => setGarantiaResolver(null)}
+        onResuelta={(msg) => {
+          setExito(msg);
+          void cargarTodo();
+        }}
+      />
     </div>
   );
 }

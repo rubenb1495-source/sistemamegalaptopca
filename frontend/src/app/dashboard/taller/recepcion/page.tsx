@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   FileText,
+  History,
   MessageCircle,
   Printer,
   Search,
@@ -13,9 +14,11 @@ import {
   Shield,
   Wrench,
 } from "lucide-react";
+import ModalNuevaGarantia from "@/componentes/ModalNuevaGarantia";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { descargarPdfApi, solicitarApi } from "@/servicios/api";
 import { MARCA_MEGALAPTOP } from "@/config/brand";
+import type { Sucursal } from "@/tipos/dominio";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
 interface TecnicoItem {
@@ -168,6 +171,8 @@ export default function PaginaRecepcionTecnica() {
   const [editDiagnostico, setEditDiagnostico] = useState("");
   const [editSolucion, setEditSolucion] = useState("");
   const [editRepAprobada, setEditRepAprobada] = useState(false);
+  const [sucursales, setSucursales] = useState<Sucursal[]>([]);
+  const [modalGarantiaHist, setModalGarantiaHist] = useState(false);
 
   // Formulario Nueva Recepción
   const [tipoOrden, setTipoOrden] = useState<"GARANTIA" | "SERVICIO_TECNICO">("GARANTIA");
@@ -208,14 +213,16 @@ export default function PaginaRecepcionTecnica() {
       if (filtroTecnico) params.set("tecnico_asignado_id", filtroTecnico);
       if (filtroTexto.trim()) params.set("q", filtroTexto.trim());
 
-      const [tecs, ords] = await Promise.all([
+      const [tecs, ords, sucs] = await Promise.all([
         solicitarApi<TecnicoItem[]>("/api/recepcion-tecnica/tecnicos"),
         solicitarApi<OrdenRecepcion[]>(
           `/api/recepcion-tecnica${params.toString() ? `?${params.toString()}` : ""}`
         ),
+        solicitarApi<Sucursal[]>("/api/sucursales").catch(() => []),
       ]);
       setTecnicos(tecs);
       setOrdenes(ords);
+      setSucursales(sucs);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Error cargando órdenes.");
     } finally {
@@ -460,19 +467,29 @@ export default function PaginaRecepcionTecnica() {
             cláusulas legales y seguimiento en Cierre Diario.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {puedeCrear && (
-            <button
-              type="button"
-              onClick={() => setPestana("nueva")}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
-                pestana === "nueva"
-                  ? "bg-blue-700 text-white shadow-sm"
-                  : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              + Nueva Recepción
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setModalGarantiaHist(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-sm cursor-pointer"
+              >
+                <History className="w-4 h-4" />
+                + Garantía Histórica
+              </button>
+              <button
+                type="button"
+                onClick={() => setPestana("nueva")}
+                className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+                  pestana === "nueva"
+                    ? "bg-blue-700 text-white shadow-sm"
+                    : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                + Nueva Recepción
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -1192,6 +1209,16 @@ export default function PaginaRecepcionTecnica() {
           </div>
         </div>
       )}
+      <ModalNuevaGarantia
+        abierto={modalGarantiaHist}
+        onCerrar={() => setModalGarantiaHist(false)}
+        onCreada={(msg) => {
+          setMensaje(msg);
+          void cargarDatos();
+        }}
+        sucursales={sucursales}
+        rolUsuario={usuario?.rol}
+      />
     </div>
   );
 }
