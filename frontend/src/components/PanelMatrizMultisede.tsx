@@ -12,13 +12,15 @@ import {
   Filter,
   Loader2,
   Package,
+  Printer,
+  QrCode,
   RefreshCw,
   Search,
   Truck,
   Warehouse,
   X,
 } from "lucide-react";
-import { ErrorApi, solicitarApi } from "@/servicios/api";
+import { ErrorApi, abrirPdfEnPestanaApi, solicitarApi } from "@/servicios/api";
 
 export type TipoMatrizMultisede = "equipos" | "componentes" | "accesorios";
 
@@ -489,21 +491,60 @@ export default function PanelMatrizMultisede({
                         </td>
 
                         <td
-                          className="px-4 py-3 text-right"
+                          className="px-4 py-3 text-right whitespace-nowrap"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {fila.estado_reposicion === "REPONER" ? (
-                            <button
-                              type="button"
-                              onClick={() => abrirModalReponer(fila)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs cursor-pointer"
-                            >
-                              <Truck className="w-3.5 h-3.5" />
-                              Reponer / Trasladar
-                            </button>
-                          ) : (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
+                          <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                            {!esEquipo && fila.articulo_id && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void abrirPdfEnPestanaApi(
+                                      `/api/inventario/articulos/${fila.articulo_id}/etiqueta-pdf?formato=termica&copias=1`
+                                    )
+                                  }
+                                  title="Imprimir etiqueta térmica 50×30mm con QR del SKU"
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-[#1F3673] hover:text-white text-xs font-bold text-[#1F3673] transition-colors cursor-pointer"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  QR 50×30
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void abrirPdfEnPestanaApi(
+                                      `/api/inventario/articulos/${fila.articulo_id}/etiqueta-pdf?formato=carta&copias=1`
+                                    )
+                                  }
+                                  title="Imprimir etiqueta en hoja Carta con QR del SKU"
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+                                >
+                                  Carta
+                                </button>
+                              </>
+                            )}
+                            {fila.estado_reposicion === "REPONER" ? (
+                              <button
+                                type="button"
+                                onClick={() => abrirModalReponer(fila)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                              >
+                                <Truck className="w-3.5 h-3.5" />
+                                Reponer / Trasladar
+                              </button>
+                            ) : esEquipo ? (
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandir(fila.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-[#1F3673] hover:text-white text-xs font-bold text-[#1F3673] transition-colors cursor-pointer"
+                                title="Desplegar seriales para imprimir QR"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                Seriales / QR
+                              </button>
+                            ) : null}
+                          </div>
                         </td>
                       </tr>
 
@@ -552,15 +593,47 @@ export default function PanelMatrizMultisede({
                                               </span>
                                             )}
                                           </div>
-                                          <span
-                                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                                              s.disponible
-                                                ? "bg-emerald-100 text-emerald-800"
-                                                : "bg-amber-100 text-amber-800"
-                                            }`}
-                                          >
-                                            {s.estado}
-                                          </span>
+                                          <div className="flex items-center gap-1 shrink-0">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                void abrirPdfEnPestanaApi(
+                                                  `/api/inventario/equipos/${encodeURIComponent(
+                                                    s.serial
+                                                  )}/etiqueta-pdf?formato=termica&tipo=recepcion`
+                                                )
+                                              }
+                                              title="Imprimir etiqueta QR Recepción 50×30mm"
+                                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-600 hover:text-white text-[10px] font-bold cursor-pointer"
+                                            >
+                                              <QrCode className="w-2.5 h-2.5" />
+                                              Recep.
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                void abrirPdfEnPestanaApi(
+                                                  `/api/inventario/equipos/${encodeURIComponent(
+                                                    s.serial
+                                                  )}/etiqueta-pdf?formato=termica&tipo=final`
+                                                )
+                                              }
+                                              title="Imprimir etiqueta QR Final 50×30mm"
+                                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[#1F3673] hover:bg-[#1F3673] hover:text-white text-[10px] font-bold cursor-pointer"
+                                            >
+                                              <QrCode className="w-2.5 h-2.5" />
+                                              Final
+                                            </button>
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                                s.disponible
+                                                  ? "bg-emerald-100 text-emerald-800"
+                                                  : "bg-amber-100 text-amber-800"
+                                              }`}
+                                            >
+                                              {s.estado}
+                                            </span>
+                                          </div>
                                         </div>
                                       ))}
                                     </div>
