@@ -262,6 +262,76 @@ def confirmar_pago_digital(
     }
 
 
+from pydantic import BaseModel as _BaseModelPago, Field as _FieldPago
+
+
+class PagoCambiarInstrumentoEntrada(_BaseModelPago):
+    instrumento_id: int
+    referencia: str | None = _FieldPago(default=None, max_length=120)
+    nota: str | None = _FieldPago(default=None, max_length=300)
+
+
+@enrutador.patch("/pagos/{pago_id}/instrumento")
+def cambiar_instrumento_pago(
+    pago_id: int,
+    datos: PagoCambiarInstrumentoEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Reasigna el instrumento financiero de un pago (ej. Efectivo -> Binance) con auditoría y sin alterar el cuadre."""
+    pago = (
+        bd.query(Pago)
+        .options(joinedload(Pago.instrumento))
+        .filter(Pago.id == pago_id)
+        .first()
+    )
+    if pago is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pago no encontrado.")
+
+    verificar_mes_abierto(bd, pago.fecha)
+
+    nuevo_inst = (
+        bd.query(InstrumentoFinanciero)
+        .filter(InstrumentoFinanciero.id == datos.instrumento_id)
+        .first()
+    )
+    if nuevo_inst is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instrumento destino no encontrado.")
+
+    inst_anterior_id = pago.instrumento_id
+    inst_anterior_nombre = pago.instrumento.nombre if pago.instrumento else ""
+
+    pago.instrumento_id = nuevo_inst.id
+    pago.moneda = nuevo_inst.moneda
+    if datos.referencia is not None and datos.referencia.strip():
+        pago.referencia = datos.referencia.strip()
+    if datos.nota is not None and datos.nota.strip():
+        pago.nota = datos.nota.strip()
+
+    from app.rutas.administracion import registrar_auditoria
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "TESORERIA",
+        "CAMBIAR_INSTRUMENTO_PAGO",
+        str(pago.id),
+        {"instrumento_id": inst_anterior_id, "instrumento": inst_anterior_nombre},
+        {"instrumento_id": nuevo_inst.id, "instrumento": nuevo_inst.nombre, "nota": pago.nota},
+    )
+    bd.commit()
+    return {
+        "pago_id": pago.id,
+        "venta_id": pago.venta_id,
+        "instrumento_anterior": inst_anterior_nombre,
+        "instrumento_nuevo_id": nuevo_inst.id,
+        "instrumento_nuevo": nuevo_inst.nombre,
+        "moneda": pago.moneda,
+        "monto_moneda_origen": float(pago.monto_moneda_origen),
+        "referencia": pago.referencia,
+    }
+
+
 @enrutador.delete("/pagos/{pago_id}")
 def eliminar_movimiento_financiero(
     pago_id: int,
