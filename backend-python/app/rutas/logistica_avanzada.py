@@ -569,6 +569,9 @@ def _ejecutar_ingreso_inventario(
                             status_code=status.HTTP_404_NOT_FOUND,
                             detail=f"Instrumento ID {p_item.instrumento_id} no encontrado.",
                         )
+                    from app.servicios.tesoreria_guard import exigir_instrumento_liquido
+
+                    exigir_instrumento_liquido(inst, f"pago de compra {numero_compra}")
                     etiqueta_inst = inst.nombre
                     bd.add(
                         Pago(

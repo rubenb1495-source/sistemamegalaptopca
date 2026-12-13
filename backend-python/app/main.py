@@ -623,6 +623,8 @@ def asegurar_columnas_compatibles() -> None:
             ("version_etiqueta", "INTEGER NOT NULL DEFAULT 1"),
             ("etiqueta_impresa_en", "TIMESTAMP NULL"),
             ("estante_ubicacion", "VARCHAR(40) NULL"),
+            ("marca", "VARCHAR(80) NOT NULL DEFAULT ''"),
+            ("trae_cargador", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("especificaciones_verificadas", "BOOLEAN NOT NULL DEFAULT TRUE"),
             ("serial_provisional", "BOOLEAN NOT NULL DEFAULT FALSE"),
         ):

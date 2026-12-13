@@ -406,6 +406,8 @@ def _construir_cierre_diario_comercial(
     monto_total = Decimal("0.00")
     por_origen: dict[str, dict[str, Any]] = {}
     por_metodo_pago: dict[str, Decimal] = {}
+    canjes_parte_pago_usd = Decimal("0.00")
+    canjes_no_liquidos: dict[str, Decimal] = {}
     asesores_map: dict[int, dict[str, Any]] = {}
     detalle: list[dict[str, Any]] = []
 
@@ -428,8 +430,14 @@ def _construir_cierre_diario_comercial(
             if p.anulado:
                 continue
             nom_m = p.instrumento.nombre if p.instrumento else (p.moneda or "Pago")
-            metodos_v.append(nom_m)
-            por_metodo_pago[nom_m] = por_metodo_pago.get(nom_m, Decimal("0.00")) + _q2(p.usd_nominal)
+            es_canje_pp = "parte de pago" in (nom_m or "").lower()
+            if es_canje_pp:
+                metodos_v.append("Canje (Parte de Pago · No Líquido)")
+                canjes_parte_pago_usd += _q2(p.usd_nominal)
+                canjes_no_liquidos[nom_m] = canjes_no_liquidos.get(nom_m, Decimal("0.00")) + _q2(p.usd_nominal)
+            else:
+                metodos_v.append(nom_m)
+                por_metodo_pago[nom_m] = por_metodo_pago.get(nom_m, Decimal("0.00")) + _q2(p.usd_nominal)
         if v.es_cashea and _q2(v.cashea_financiado_usd) > Decimal("0"):
             metodos_v.append("Cashea (Financiado)")
             por_metodo_pago["Cashea (Financiado)"] = (
@@ -507,6 +515,7 @@ def _construir_cierre_diario_comercial(
         for k, v in por_origen.items()
     }
     por_metodo_out = {k: _r2(v) for k, v in sorted(por_metodo_pago.items(), key=lambda kv: -kv[1])}
+    canjes_no_liq_out = {k: _r2(v) for k, v in sorted(canjes_no_liquidos.items(), key=lambda kv: -kv[1])}
 
     # Texto WhatsApp listo para Gerencia
     lineas_wa = [
@@ -523,7 +532,11 @@ def _construir_cierre_diario_comercial(
         lineas_wa.append(f"• Por Origen: {orig_txt}")
     if por_metodo_out:
         met_txt = " | ".join(f"{k}: ${v:,.2f}" for k, v in por_metodo_out.items())
-        lineas_wa.append(f"• Métodos de Pago: {met_txt}")
+        lineas_wa.append(f"• Cobros Líquidos / Financiados: {met_txt}")
+    if canjes_parte_pago_usd > Decimal("0"):
+        lineas_wa.append(
+            f"• Canjes / No Líquidos (Entran a Inventario): ${_r2(canjes_parte_pago_usd):,.2f}"
+        )
 
     lineas_wa.append("")
     lineas_wa.append("*RESUMEN POR ASESOR*")
@@ -554,6 +567,8 @@ def _construir_cierre_diario_comercial(
             "monto_total_usd": _r2(monto_total),
             "por_origen": por_origen_out,
             "por_metodo_pago": por_metodo_out,
+            "canjes_parte_pago_usd": _r2(canjes_parte_pago_usd),
+            "canjes_no_liquidos": canjes_no_liq_out,
         },
         "resumen_asesores": resumen_asesores,
         "detalle": detalle,
@@ -624,6 +639,19 @@ def exportar_cierre_diario_comercial_excel(
         "",
         data["totales"]["monto_total_usd"],
     ])
+    if (data["totales"].get("canjes_parte_pago_usd") or 0) > 0:
+        ws1.append([])
+        ws1.append([
+            "CANJES / NO LÍQUIDOS (ENTRAN A INVENTARIO)",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            data["totales"]["canjes_parte_pago_usd"],
+        ])
     _autoajustar_columnas_xlsx(ws1, 9)
 
     ws2 = wb.create_sheet("Detalle de Ventas y Equipos")
@@ -694,7 +722,12 @@ def exportar_cierre_diario_comercial_pdf(
         Paragraph(
             f"Fecha: <b>{data['fecha']}</b> (America/Caracas) · Sede: <b>{data['sucursal']}</b> · "
             f"Ventas: <b>{data['totales']['cantidad_ventas']}</b> · Unidades: <b>{data['totales']['unidades_vendidas']}</b> · "
-            f"Total Facturado: <b>${data['totales']['monto_total_usd']:,.2f}</b>",
+            f"Total Facturado: <b>${data['totales']['monto_total_usd']:,.2f}</b>"
+            + (
+                f" · Canjes / No Líquidos (Inventario): <b>${data['totales']['canjes_parte_pago_usd']:,.2f}</b>"
+                if (data["totales"].get("canjes_parte_pago_usd") or 0) > 0
+                else ""
+            ),
             st_sub,
         ),
         Paragraph("1. Resumen por Asesor", st_sec),

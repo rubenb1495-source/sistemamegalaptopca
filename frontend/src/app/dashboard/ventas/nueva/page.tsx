@@ -97,7 +97,10 @@ interface FilaPago {
   monto_moneda_origen: string;
   referencia: string;
   parte_pago_serial: string;
+  parte_pago_marca: string;
   parte_pago_modelo: string;
+  parte_pago_trae_cargador: boolean;
+  parte_pago_observaciones: string;
 }
 
 const ROLES_VENDEDORES = new Set([
@@ -218,7 +221,10 @@ export default function PaginaNuevaVentaPOS() {
       monto_moneda_origen: "",
       referencia: "",
       parte_pago_serial: "",
+      parte_pago_marca: "",
       parte_pago_modelo: "",
+      parte_pago_trae_cargador: false,
+      parte_pago_observaciones: "",
     },
   ]);
 
@@ -340,7 +346,10 @@ export default function PaginaNuevaVentaPOS() {
             monto_moneda_origen: "",
             referencia: "",
             parte_pago_serial: "",
+            parte_pago_marca: "",
             parte_pago_modelo: "",
+            parte_pago_trae_cargador: false,
+            parte_pago_observaciones: "",
           },
         ]);
       }
@@ -1015,7 +1024,10 @@ export default function PaginaNuevaVentaPOS() {
         monto_moneda_origen: Number(p.monto_moneda_origen),
         referencia: p.referencia.trim(),
         parte_pago_serial: p.parte_pago_serial.trim() || null,
+        parte_pago_marca: p.parte_pago_marca.trim() || null,
         parte_pago_modelo: p.parte_pago_modelo.trim() || null,
+        parte_pago_trae_cargador: Boolean(p.parte_pago_trae_cargador),
+        parte_pago_observaciones: p.parte_pago_observaciones.trim() || null,
       }));
 
     const datosEntregaPayload =
@@ -1227,7 +1239,10 @@ export default function PaginaNuevaVentaPOS() {
         monto_moneda_origen: "",
         referencia: "",
         parte_pago_serial: "",
+        parte_pago_marca: "",
         parte_pago_modelo: "",
+        parte_pago_trae_cargador: false,
+        parte_pago_observaciones: "",
       },
     ]);
     setTimeout(() => {
@@ -2486,7 +2501,10 @@ export default function PaginaNuevaVentaPOS() {
                     monto_moneda_origen: "",
                     referencia: "",
                     parte_pago_serial: "",
+                    parte_pago_marca: "",
                     parte_pago_modelo: "",
+                    parte_pago_trae_cargador: false,
+                    parte_pago_observaciones: "",
                   },
                 ])
               }
@@ -2618,37 +2636,85 @@ export default function PaginaNuevaVentaPOS() {
                   )}
 
                   {esPartePago && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        required
-                        placeholder="Serial recibido *"
-                        value={p.parte_pago_serial}
-                        onChange={(e) => {
-                          const copia = [...pagos];
-                          copia[idx] = {
-                            ...copia[idx],
-                            parte_pago_serial: e.target.value,
-                          };
-                          setPagos(copia);
-                        }}
-                        className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white font-mono"
-                      />
-                      <input
-                        type="text"
-                        required
-                        placeholder="Modelo recibido *"
-                        value={p.parte_pago_modelo}
-                        onChange={(e) => {
-                          const copia = [...pagos];
-                          copia[idx] = {
-                            ...copia[idx],
-                            parte_pago_modelo: e.target.value,
-                          };
-                          setPagos(copia);
-                        }}
-                        className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
-                      />
+                    <div className="space-y-2 p-2.5 rounded-xl bg-amber-50/70 border border-amber-200">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          required
+                          placeholder="Marca recibida * (ej. Dell)"
+                          value={p.parte_pago_marca}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_marca: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder="Modelo recibido * (ej. Latitude 5420)"
+                          value={p.parte_pago_modelo}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_modelo: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder="Serial recibido *"
+                          value={p.parte_pago_serial}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_serial: e.target.value.toUpperCase(),
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white font-mono uppercase"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900 cursor-pointer shrink-0">
+                          <input
+                            type="checkbox"
+                            checked={p.parte_pago_trae_cargador}
+                            onChange={(e) => {
+                              const copia = [...pagos];
+                              copia[idx] = {
+                                ...copia[idx],
+                                parte_pago_trae_cargador: e.target.checked,
+                              };
+                              setPagos(copia);
+                            }}
+                          />
+                          ¿Trae cargador?
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Observaciones físicas (opcional: carcasa, pantalla, batería...)"
+                          value={p.parte_pago_observaciones}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_observaciones: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                        />
+                      </div>
                     </div>
                   )}
                 </div>

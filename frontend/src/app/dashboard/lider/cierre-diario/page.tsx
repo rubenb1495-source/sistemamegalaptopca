@@ -39,6 +39,8 @@ interface CierreComercialResp {
     monto_total_usd: number;
     por_origen: Record<string, { ventas: number; unidades: number; monto_usd: number }>;
     por_metodo_pago: Record<string, number>;
+    canjes_parte_pago_usd?: number;
+    canjes_no_liquidos?: Record<string, number>;
   };
   resumen_asesores: Array<{
     asesor_id: number;
@@ -475,6 +477,22 @@ export default function PanelLiderComercialPage() {
                   </div>
                 </div>
               </div>
+
+              {(cierre.totales.canjes_parte_pago_usd ?? 0) > 0 && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-black uppercase text-amber-900">
+                      Canjes / No Líquidos (Entran a Inventario)
+                    </p>
+                    <p className="text-[11px] text-amber-800">
+                      Equipos recibidos como parte de pago — separados de los cobros líquidos del día.
+                    </p>
+                  </div>
+                  <span className="text-lg font-black tabular-nums text-amber-900">
+                    {formatearUsd(cierre.totales.canjes_parte_pago_usd || 0)}
+                  </span>
+                </div>
+              )}
 
               {/* Resumen por Asesor */}
               <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
