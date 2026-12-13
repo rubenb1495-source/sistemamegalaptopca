@@ -29,6 +29,7 @@ import ModalExportarInventario, {
   type TipoExportInventario,
 } from "@/components/ModalExportarInventario";
 import PanelMatrizMultisede from "@/components/PanelMatrizMultisede";
+import ModalPrecioManualEquipo from "@/components/ModalPrecioManualEquipo";
 import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 import {
   ErrorApi,
@@ -90,6 +91,9 @@ export default function PaginaInventario() {
   const puedeExportarConCosto =
     usuario?.rol === "DIRECCION" || usuario?.rol === "ADMINISTRACION";
   const [modalExportarAbierto, setModalExportarAbierto] = useState(false);
+  const [equipoPrecioManual, setEquipoPrecioManual] = useState<EquipoInventario | null>(null);
+  const puedeVerAlertaMargen =
+    usuario?.rol === "DIRECCION" || usuario?.rol === "ADMINISTRACION";
   const puedeEditarInventario = puedeEditarModulo(
     usuario?.permisos_efectivos,
     "inventario_equipos",
@@ -976,8 +980,38 @@ export default function PaginaInventario() {
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right font-bold text-emerald-700">
-                          {formatearUsd(eq.precio_promo_usd)}
+                        <td className="px-4 py-3 text-right">
+                          <div className="font-bold text-emerald-700">
+                            {formatearUsd(eq.precio_promo_usd)}
+                          </div>
+                          <div className="flex flex-wrap justify-end gap-1 mt-0.5">
+                            {eq.precio_personalizado && (
+                              <span
+                                title={eq.motivo_precio_personalizado || "Precio personalizado"}
+                                className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold"
+                              >
+                                Precio manual
+                              </span>
+                            )}
+                            {puedeVerAlertaMargen && eq.alerta_margen_bajo && (
+                              <span
+                                title={
+                                  eq.margen_bruto_pct != null
+                                    ? `Margen: ${eq.margen_bruto_pct}%`
+                                    : "Revisar margen vs costo"
+                                }
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                                  eq.tipo_alerta_margen === "BAJO_COSTO"
+                                    ? "bg-red-100 text-red-800 border border-red-200"
+                                    : "bg-amber-100 text-amber-900 border border-amber-200"
+                                }`}
+                              >
+                                {eq.tipo_alerta_margen === "BAJO_COSTO"
+                                  ? "Bajo costo"
+                                  : "Margen bajo"}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         {verCostos && (
                           <>
@@ -1011,6 +1045,16 @@ export default function PaginaInventario() {
                             <QrCode className="w-3 h-3" />
                             Final
                           </button>
+                          {esDireccion && (
+                            <button
+                              type="button"
+                              onClick={() => setEquipoPrecioManual(eq)}
+                              title="Editar precio manual o restaurar al Tabulador 2026 (solo Dirección)"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-600 hover:text-white text-xs font-bold cursor-pointer"
+                            >
+                              Precio
+                            </button>
+                          )}
                           {puedeCambiarEstado && (
                             <button
                               type="button"
@@ -1053,6 +1097,15 @@ export default function PaginaInventario() {
         abierto={modalEstantesCristal}
         alCerrar={() => setModalEstantesCristal(false)}
         alCompletar={(msg) => {
+          setExito(msg);
+          void cargarTodo();
+        }}
+      />
+
+      <ModalPrecioManualEquipo
+        equipo={equipoPrecioManual}
+        onCerrar={() => setEquipoPrecioManual(null)}
+        onActualizado={(msg) => {
           setExito(msg);
           void cargarTodo();
         }}

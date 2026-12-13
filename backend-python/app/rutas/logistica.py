@@ -150,6 +150,23 @@ def serializar_equipo(equipo: Equipo, incluir_costos: bool) -> dict[str, Any]:
         "estante_ubicacion": getattr(equipo, "estante_ubicacion", None) or None,
         "estado": equipo.estado,
         "precio_promo_usd": redondear_usd(equipo.precio_promo_usd),
+        "precio_tabulador_usd": (
+            redondear_usd(equipo.precio_tabulador_usd)
+            if getattr(equipo, "precio_tabulador_usd", None) is not None
+            else None
+        ),
+        "precio_personalizado": bool(getattr(equipo, "precio_personalizado", False)),
+        "motivo_precio_personalizado": getattr(equipo, "motivo_precio_personalizado", None),
+        "marca_cpu": getattr(equipo, "marca_cpu", None),
+        "familia_cpu": getattr(equipo, "familia_cpu", None),
+        "generacion_cpu": getattr(equipo, "generacion_cpu", None),
+        "es_serie_h": bool(getattr(equipo, "es_serie_h", False)),
+        "ram_gb": getattr(equipo, "ram_gb", None),
+        "tipo_ram": getattr(equipo, "tipo_ram", "DDR4") or "DDR4",
+        "ssd_gb": getattr(equipo, "ssd_gb", None),
+        "pantalla_pulgadas": getattr(equipo, "pantalla_pulgadas", '14"') or '14"',
+        "es_tactil": bool(getattr(equipo, "es_tactil", False)),
+        "tiene_grafica_dedicada": bool(getattr(equipo, "tiene_grafica_dedicada", False)),
         "recibido_por": equipo.recibido_por.nombre if equipo.recibido_por else None,
         "verificado_por": equipo.verificado_por.nombre if equipo.verificado_por else None,
         "fecha_recepcion": equipo.fecha_recepcion.isoformat() if equipo.fecha_recepcion else None,
@@ -158,7 +175,13 @@ def serializar_equipo(equipo: Equipo, incluir_costos: bool) -> dict[str, Any]:
         "consignante_nombre": getattr(equipo, "consignante_nombre", "") or "",
     }
     if incluir_costos:
-        costo_total = equipo.costo_compra_usd + equipo.costo_flete_usd + equipo.costo_taller_usd
+        from app.servicios.tabulador_precios import calcular_costo_total_equipo, evaluar_alerta_margen
+
+        costo_total = calcular_costo_total_equipo(equipo)
+        tipo_alerta, alerta_activa, margen_pct = evaluar_alerta_margen(
+            equipo.precio_promo_usd,
+            costo_total,
+        )
         datos["costo_compra_usd"] = redondear_usd(equipo.costo_compra_usd)
         datos["costo_flete_usd"] = redondear_usd(equipo.costo_flete_usd)
         datos["costo_taller_usd"] = redondear_usd(equipo.costo_taller_usd)
@@ -168,6 +191,9 @@ def serializar_equipo(equipo: Equipo, incluir_costos: bool) -> dict[str, Any]:
             if getattr(equipo, "costo_acordado_usd", None) is not None
             else None
         )
+        datos["alerta_margen_bajo"] = bool(getattr(equipo, "alerta_margen_bajo", False) or alerta_activa)
+        datos["tipo_alerta_margen"] = tipo_alerta
+        datos["margen_bruto_pct"] = margen_pct
     return datos
 
 

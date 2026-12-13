@@ -532,6 +532,17 @@ class FichaTecnicaEquipoEntrada(BaseModel):
     observaciones_tecnico: str | None = Field(default=None, max_length=1000)
     especificaciones_verificadas: bool | None = None
     confirmar_cambio_modelo: bool = False
+    # Campos estructurados del Tabulador de Precios 2026
+    marca_cpu: str | None = Field(default=None, max_length=20)
+    familia_cpu: str | None = Field(default=None, max_length=30)
+    generacion_cpu: str | None = Field(default=None, max_length=40)
+    es_serie_h: bool | None = None
+    ram_gb: int | None = Field(default=None, ge=1, le=256)
+    tipo_ram: str | None = Field(default=None, max_length=12)
+    ssd_gb: int | None = Field(default=None, ge=32, le=8192)
+    pantalla_pulgadas: str | None = Field(default=None, max_length=12)
+    es_tactil: bool | None = None
+    tiene_grafica_dedicada: bool | None = None
 
 
 @enrutador.patch("/inventario/equipos/{id_o_serial}/ficha-tecnica")
@@ -616,6 +627,32 @@ def actualizar_ficha_tecnica_equipo(
     else:
         equipo.especificaciones_verificadas = True
 
+    # Campos estructurados del Tabulador de Precios 2026
+    if datos.marca_cpu is not None:
+        equipo.marca_cpu = datos.marca_cpu.strip().upper() or None
+    if datos.familia_cpu is not None:
+        equipo.familia_cpu = datos.familia_cpu.strip().upper() or None
+    if datos.generacion_cpu is not None:
+        equipo.generacion_cpu = datos.generacion_cpu.strip() or None
+    if datos.es_serie_h is not None:
+        equipo.es_serie_h = bool(datos.es_serie_h)
+    if datos.ram_gb is not None:
+        equipo.ram_gb = int(datos.ram_gb)
+    if datos.tipo_ram is not None and datos.tipo_ram.strip():
+        equipo.tipo_ram = datos.tipo_ram.strip().upper()
+    if datos.ssd_gb is not None:
+        equipo.ssd_gb = int(datos.ssd_gb)
+    if datos.pantalla_pulgadas is not None and datos.pantalla_pulgadas.strip():
+        equipo.pantalla_pulgadas = datos.pantalla_pulgadas.strip()
+    if datos.es_tactil is not None:
+        equipo.es_tactil = bool(datos.es_tactil)
+    if datos.tiene_grafica_dedicada is not None:
+        equipo.tiene_grafica_dedicada = bool(datos.tiene_grafica_dedicada)
+
+    from app.servicios.tabulador_precios import aplicar_tabulador_a_equipo
+
+    res_tabulador = aplicar_tabulador_a_equipo(bd, equipo)
+
     if serial_cambio:
         bd.add(
             HistorialProcesoEquipo(
@@ -656,7 +693,11 @@ def actualizar_ficha_tecnica_equipo(
         },
     )
     bd.commit()
-    return {
+    puede_ver_alertas = usuario_actual.rol in (
+        RolUsuario.DIRECCION.value,
+        RolUsuario.ADMINISTRACION.value,
+    )
+    respuesta_ficha: dict[str, Any] = {
         "id": equipo.id,
         "serial": equipo.serial,
         "serial_cambio": serial_cambio,
@@ -667,8 +708,25 @@ def actualizar_ficha_tecnica_equipo(
         "disco_detectado": equipo.disco_detectado,
         "especificaciones_verificadas": bool(equipo.especificaciones_verificadas),
         "version_etiqueta": int(equipo.version_etiqueta or 1),
+        "precio_venta_usd": float(equipo.precio_promo_usd or 0),
+        "precio_tabulador_usd": (
+            float(equipo.precio_tabulador_usd)
+            if equipo.precio_tabulador_usd is not None
+            else None
+        ),
+        "precio_personalizado": bool(equipo.precio_personalizado),
+        "tabulador": res_tabulador if puede_ver_alertas else {
+            "encontrado": res_tabulador.get("encontrado", False),
+            "precio_tabulador_usd": res_tabulador.get("precio_tabulador_usd"),
+            "desglose": res_tabulador.get("desglose", {}),
+        },
         "etiqueta_pdf_url": f"/api/inventario/equipos/{equipo.serial}/etiqueta-pdf?formato=termica",
     }
+    if puede_ver_alertas:
+        respuesta_ficha["alerta_margen_bajo"] = bool(equipo.alerta_margen_bajo)
+        respuesta_ficha["tipo_alerta_margen"] = res_tabulador.get("tipo_alerta_margen")
+        respuesta_ficha["margen_bruto_pct"] = res_tabulador.get("margen_bruto_pct")
+    return respuesta_ficha
 
 
 @enrutador.post("/ventas/escaner-sesion", status_code=status.HTTP_201_CREATED)

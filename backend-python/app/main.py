@@ -16,8 +16,9 @@ from app import modelos_contabilidad as _modelos_contabilidad  # noqa: F401
 from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
+from app import modelos_tabulador as _modelos_tabulador  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, escaner_etiquetas, estantes_cristal, finanzas, flujo_importacion, garantias_historicas, inventario_exportar, inventario_matriz, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, escaner_etiquetas, estantes_cristal, finanzas, flujo_importacion, garantias_historicas, inventario_exportar, inventario_matriz, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -625,6 +626,20 @@ def asegurar_columnas_compatibles() -> None:
             ("estante_ubicacion", "VARCHAR(40) NULL"),
             ("marca", "VARCHAR(80) NOT NULL DEFAULT ''"),
             ("trae_cargador", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("marca_cpu", "VARCHAR(20) NULL"),
+            ("familia_cpu", "VARCHAR(30) NULL"),
+            ("generacion_cpu", "VARCHAR(40) NULL"),
+            ("es_serie_h", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("ram_gb", "INTEGER NULL"),
+            ("tipo_ram", "VARCHAR(12) NOT NULL DEFAULT 'DDR4'"),
+            ("ssd_gb", "INTEGER NULL"),
+            ("pantalla_pulgadas", "VARCHAR(12) NOT NULL DEFAULT '14\"'"),
+            ("es_tactil", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("tiene_grafica_dedicada", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("precio_tabulador_usd", "NUMERIC(12, 2) NULL"),
+            ("precio_personalizado", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("motivo_precio_personalizado", "VARCHAR(500) NULL"),
+            ("alerta_margen_bajo", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("especificaciones_verificadas", "BOOLEAN NOT NULL DEFAULT TRUE"),
             ("serial_provisional", "BOOLEAN NOT NULL DEFAULT FALSE"),
         ):
@@ -748,6 +763,9 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         ejecutar_semilla(bd)
         ejecutar_semilla_finanzas(bd)
         ejecutar_semilla_contabilidad(bd)
+        from app.servicios.tabulador_precios import asegurar_semilla_tabulador
+
+        asegurar_semilla_tabulador(bd)
         vueltos_y_metas.asegurar_equipos_ventas_base(bd)
         # Migración segura: asignar usuario = nombre a usuarios existentes con acceso sin usuario
         from app.modelos import Usuario
@@ -1219,4 +1237,5 @@ app.include_router(componentes_danados.enrutador)
 app.include_router(estantes_cristal.enrutador)
 app.include_router(inventario_exportar.enrutador)
 app.include_router(inventario_matriz.enrutador)
+app.include_router(tabulador_precios.enrutador)
 app.include_router(garantias_historicas.enrutador)

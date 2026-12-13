@@ -911,7 +911,12 @@ def _construir_lista_precios(
             caract = ""
         descripcion_completa = f"{modelo_base} · {caract}" if caract else modelo_base
 
-        p_promo = Decimal(str(eq.precio_promo_usd or 0))
+        if getattr(eq, "precio_personalizado", False):
+            p_promo = Decimal(str(eq.precio_promo_usd or 0))
+        elif getattr(eq, "precio_tabulador_usd", None) is not None and Decimal(str(eq.precio_tabulador_usd)) > 0:
+            p_promo = Decimal(str(eq.precio_tabulador_usd))
+        else:
+            p_promo = Decimal(str(eq.precio_promo_usd or 0))
         p_reg_fijo: Decimal | None = None
         if art:
             cat_promo, cat_reg_fijo, _ = obtener_precio_y_costo_articulo(bd, art.id, hoy)
@@ -962,6 +967,7 @@ def _construir_lista_precios(
             "bateria": "Batería con aval mínimo de duración de 2 horas.",
         },
         "contacto_asesora": contacto_asesora,
+        "telefono_asesoras": contacto_asesora.get("telefono", ""),
         "asesoras_disponibles": asesoras_disponibles,
         "items": items,
     }

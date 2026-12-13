@@ -17,6 +17,7 @@ import ModalCargaMasivaPreparacion, {
   descargarPlantillaPreparacion28,
 } from "@/components/ModalCargaMasivaPreparacion";
 import ModalFichaPreparacion from "@/components/ModalFichaPreparacion";
+import ModalFichaTecnicaTabulador from "@/components/ModalFichaTecnicaTabulador";
 import PanelComponentesDanados from "@/components/PanelComponentesDanados";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { usePermisos } from "@/lib/permisos";
@@ -93,6 +94,7 @@ export default function PaginaPreparaciones() {
   // Modal carga masiva e historial
   const [modalMasivo, setModalMasivo] = useState(false);
   const [fichaEquipo, setFichaEquipo] = useState<EquipoInventario | null>(null);
+  const [tabuladorEquipo, setTabuladorEquipo] = useState<EquipoInventario | null>(null);
   const [historialEquipo, setHistorialEquipo] = useState<EquipoInventario | null>(null);
   const [historialItems, setHistorialItems] = useState<HistorialEstadoItem[]>([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
@@ -480,6 +482,14 @@ export default function PaginaPreparaciones() {
                           <Wrench className="h-3.5 w-3.5" />
                           Preparar
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setTabuladorEquipo(eq)}
+                          title="Completar ficha estructurada y calcular precio automático con Tabulador 2026"
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-600 hover:text-white px-2.5 py-1 text-xs font-bold text-emerald-800 cursor-pointer transition-colors"
+                        >
+                          Tabulador
+                        </button>
                         <Link
                           href={`/dashboard/logistica/trazabilidad?serial=${encodeURIComponent(eq.serial)}`}
                           className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-[#1F3673] hover:bg-sky-100"
@@ -584,6 +594,16 @@ export default function PaginaPreparaciones() {
       />
         </>
       )}
+      <ModalFichaTecnicaTabulador
+        abierto={Boolean(tabuladorEquipo)}
+        serial={tabuladorEquipo?.serial || ""}
+        modeloActual={tabuladorEquipo?.modelo || ""}
+        onCerrar={() => setTabuladorEquipo(null)}
+        onGuardado={(msg) => {
+          setExito(msg);
+          void cargarDatos();
+        }}
+      />
     </div>
   );
 }
