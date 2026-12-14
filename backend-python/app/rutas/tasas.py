@@ -372,10 +372,11 @@ def sincronizar_tasas_hoy(
 
     externas = consultar_tasas_automaticas(timeout_segundos=5.0)
     if externas is not None:
+        alerta_sync: str | None = None
         if tasa is None:
             tasa = TasaDiaria(
                 fecha=hoy,
-                fecha_valor_bcv=fecha_valor_obj,
+                fecha_valor_bcv=externas.get("fecha_valor_bcv") or fecha_valor_obj,
                 tasa_bcv=externas["tasa_bcv"],
                 tasa_usdt=externas["tasa_usdt"],
                 recargo_porcentaje=ultimo_recargo if ultimo_recargo is not None else Decimal("0"),
@@ -387,10 +388,20 @@ def sincronizar_tasas_hoy(
             )
             bd.add(tasa)
         else:
-            tasa.tasa_bcv = externas["tasa_bcv"]
-            tasa.tasa_usdt = externas["tasa_usdt"]
-            tasa.fecha_valor_bcv = fecha_valor_obj
-            tasa.fuente_tasa = "API_VIVO"
+            es_manual = (
+                tasa.origen == OrigenTasa.MANUAL.value
+                or (getattr(tasa, "fuente_tasa", "") or "").upper() == "MANUAL"
+            )
+            bcv_en_vivo = str(externas.get("fuente_tasa") or "").upper() == "BCV_OFICIAL"
+            if es_manual and not bcv_en_vivo:
+                # Preservar tasa BCV manual cuando bcv.org.ve no respondió directamente (evitar fallback rezagado de dolarapi)
+                tasa.tasa_usdt = externas["tasa_usdt"]
+                alerta_sync = "bcv.org.ve no respondió en vivo; se conservó tu tasa BCV manual y se actualizó USDT."
+            else:
+                tasa.tasa_bcv = externas["tasa_bcv"]
+                tasa.tasa_usdt = externas["tasa_usdt"]
+                tasa.fecha_valor_bcv = externas.get("fecha_valor_bcv") or fecha_valor_obj
+                tasa.fuente_tasa = "API_VIVO"
         bd.commit()
         tasa_refrescada = (
             bd.query(TasaDiaria)
@@ -398,7 +409,7 @@ def sincronizar_tasas_hoy(
             .filter(TasaDiaria.fecha == hoy)
             .first()
         )
-        return _construir_tasa_hoy_salida(tasa_refrescada, ultimo_recargo)
+        return _construir_tasa_hoy_salida(tasa_refrescada, ultimo_recargo, alerta_extra=alerta_sync)
 
     if tasa is not None:
         tasa.fuente_tasa = "RESPALDO_MANUAL"
