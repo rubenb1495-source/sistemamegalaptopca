@@ -177,7 +177,7 @@ def parsear_html_bcv(html: str) -> tuple[Decimal | None, date | None]:
     return tasa_bcv, fecha_valor
 
 
-def consultar_tasa_bcv_oficial(timeout_segundos: float = 5.0) -> dict[str, Any] | None:
+def consultar_tasa_bcv_oficial(timeout_segundos: float = 10.0) -> dict[str, Any] | None:
     """
     Consulta directamente la tasa oficial USD y fecha valor desde https://www.bcv.org.ve/.
     Incluye fallback de contexto SSL para el certificado raíz heredado del BCV.
@@ -186,7 +186,7 @@ def consultar_tasa_bcv_oficial(timeout_segundos: float = 5.0) -> dict[str, Any] 
         URL_BCV_OFICIAL,
         headers={
             "Accept": "text/html,application/xhtml+xml",
-            "User-Agent": "Mozilla/5.0 (compatible; MegaLaptopAdmin/1.0)",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
         },
         method="GET",
     )
@@ -203,7 +203,11 @@ def consultar_tasa_bcv_oficial(timeout_segundos: float = 5.0) -> dict[str, Any] 
             if usar_ssl_relajado:
                 return None
             continue
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        except urllib.error.URLError as exc:
+            if not usar_ssl_relajado and isinstance(exc.reason, ssl.SSLError):
+                continue
+            return None
+        except (TimeoutError, OSError, ValueError):
             return None
 
     tasa_bcv, fecha_valor = parsear_html_bcv(html)
@@ -276,7 +280,7 @@ def consultar_tasas_automaticas(timeout_segundos: float = 5.0) -> dict[str, Any]
     (que además sirve de respaldo si bcv.org.ve no responde).
     Nunca lanza excepción.
     """
-    bcv_oficial = consultar_tasa_bcv_oficial(timeout_segundos=max(timeout_segundos, 6.0))
+    bcv_oficial = consultar_tasa_bcv_oficial(timeout_segundos=max(timeout_segundos, 10.0))
     dolarapi = _consultar_dolarapi(timeout_segundos=timeout_segundos)
 
     tasa_bcv: Decimal | None = None

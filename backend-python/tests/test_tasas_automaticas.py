@@ -174,3 +174,46 @@ def test_fallback_cuando_falla_api_externa(
     assert datos["tasa_usdt"] == pytest.approx(61.25)
     assert datos["recargo_confirmado"] is False
     assert datos["ultimo_recargo_usado"] == pytest.approx(15.0)
+
+
+def test_bcv_oficial_reintenta_cuando_urlerror_envuelve_ssl_error(monkeypatch):
+    import ssl
+    import urllib.error
+    import urllib.request
+    from app.servicios.tasas_externas import consultar_tasa_bcv_oficial
+
+    html_bcv = (
+        '<div id="dolar"><span>USD</span><strong>939,5581</strong></div>'
+        '<span class="date-display-single" content="2026-12-15T00:00:00-04:00">Martes, 15 Diciembre 2026</span>'
+    ).encode("utf-8")
+
+    llamadas = []
+
+    class _RespSimulada:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return html_bcv
+
+    def _fake_urlopen(req, timeout=5.0, context=None):
+        llamadas.append(context is not None)
+        if context is None:
+            raise urllib.error.URLError(
+                ssl.SSLCertVerificationError(1, "certificate verify failed")
+            )
+        return _RespSimulada()
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+
+    res = consultar_tasa_bcv_oficial(timeout_segundos=10.0)
+    assert llamadas == [False, True]
+    assert res is not None
+    assert res["tasa_bcv"] == Decimal("939.5581")
+    assert res["fecha_valor_bcv"].isoformat() == "2026-12-15"
+    assert res["fuente_tasa"] == "BCV_OFICIAL"
