@@ -354,3 +354,23 @@ def test_caso_st_bloquea_terminado_sin_presupuesto_y_calcula_resumen_tecnico(cli
     assert resumen["comision_servicios_usd"] == 20.0
     assert resumen["total_mes_usd"] == 21.0
     assert "costo_taller_usd" not in resumen
+    assert len(resumen["detalle_preparaciones"]) == 1
+    assert resumen["detalle_preparaciones"][0]["modelo"] == "Lenovo T14"
+    assert resumen["detalle_preparaciones"][0]["componentes"] == []
+
+    # Verificar endpoint detallado /api/taller/preparaciones/realizadas (Dirección y Técnico)
+    resp_real_dir = cliente.get("/api/taller/preparaciones/realizadas", headers=cab_dir)
+    assert resp_real_dir.status_code == 200, resp_real_dir.text
+    real_dir = resp_real_dir.json()
+    assert real_dir["total_preparaciones"] == 1
+    assert real_dir["total_pago_usd"] == 1.0
+    assert real_dir["con_componentes"] == 0
+    assert len(real_dir["por_tecnico"]) == 1
+    assert real_dir["por_tecnico"][0]["tecnico_id"] == tec_user["id"]
+    assert len(real_dir["tecnicos_disponibles"]) >= 1
+    assert real_dir["elementos"][0]["serial"] == "LAP-RES-1"
+    assert real_dir["elementos"][0]["modelo"] == "Lenovo T14"
+
+    resp_real_tec = cliente.get("/api/taller/preparaciones/realizadas", headers=cab_tec)
+    assert resp_real_tec.status_code == 200, resp_real_tec.text
+    assert resp_real_tec.json()["total_preparaciones"] == 1

@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { AlertCircle, Award } from "lucide-react";
+import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
 import type { ResumenTecnico } from "@/tipos/taller";
 
@@ -22,9 +24,12 @@ const MESES = [
 ];
 
 export default function PaginaMiResumenTecnico() {
+  const { usuario } = usarSesion();
+  const esTecnico = usuario?.rol === "TECNICO";
   const hoy = new Date();
   const [mes, setMes] = useState(hoy.getMonth() + 1);
   const [anio, setAnio] = useState(hoy.getFullYear());
+  const [tecnicoSeleccionado, setTecnicoSeleccionado] = useState<string>("");
   const [resumen, setResumen] = useState<ResumenTecnico | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -33,10 +38,32 @@ export default function PaginaMiResumenTecnico() {
     setCargando(true);
     setError(null);
     try {
+      const qs = new URLSearchParams({
+        mes: String(mes),
+        anio: String(anio),
+      });
+      if (!esTecnico && tecnicoSeleccionado) {
+        qs.set("tecnico_id", tecnicoSeleccionado);
+      }
       const datos = await solicitarApi<ResumenTecnico>(
-        `/api/taller/resumen-tecnico?mes=${mes}&anio=${anio}`
+        `/api/taller/resumen-tecnico?${qs.toString()}`
       );
       setResumen(datos);
+      // Si Dirección/Admin entra sin técnico elegido y hay un técnico activo disponible, seleccionarlo automáticamente
+      if (
+        !esTecnico &&
+        !tecnicoSeleccionado &&
+        datos.cantidad_preparaciones === 0 &&
+        datos.tecnicos_disponibles &&
+        datos.tecnicos_disponibles.length > 0
+      ) {
+        const primerTec =
+          datos.tecnicos_disponibles.find((t) => t.rol === "TECNICO") ||
+          datos.tecnicos_disponibles[0];
+        if (primerTec && primerTec.id !== datos.tecnico_id) {
+          setTecnicoSeleccionado(String(primerTec.id));
+        }
+      }
     } catch (err) {
       setError(
         err instanceof ErrorApi
@@ -46,7 +73,7 @@ export default function PaginaMiResumenTecnico() {
     } finally {
       setCargando(false);
     }
-  }, [mes, anio]);
+  }, [mes, anio, esTecnico, tecnicoSeleccionado]);
 
   useEffect(() => {
     void cargarResumen();
@@ -68,7 +95,21 @@ export default function PaginaMiResumenTecnico() {
           </p>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {!esTecnico && (resumen?.tecnicos_disponibles?.length ?? 0) > 0 && (
+            <select
+              value={tecnicoSeleccionado || String(resumen?.tecnico_id ?? "")}
+              onChange={(e) => setTecnicoSeleccionado(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white font-medium"
+              title="Seleccionar técnico"
+            >
+              {resumen!.tecnicos_disponibles!.map((t) => (
+                <option key={t.id} value={String(t.id)}>
+                  {t.nombre}
+                </option>
+              ))}
+            </select>
+          )}
           <select
             value={mes}
             onChange={(e) => setMes(Number(e.target.value))}
@@ -151,30 +192,59 @@ export default function PaginaMiResumenTecnico() {
                   Sin preparaciones este mes.
                 </p>
               ) : (
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
-                    <tr>
-                      <th className="px-4 py-2">Fecha</th>
-                      <th className="px-4 py-2">Serial</th>
-                      <th className="px-4 py-2">Resultado</th>
-                      <th className="px-4 py-2 text-right">Pago</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {resumen.detalle_preparaciones.map((p) => (
-                      <tr key={p.id}>
-                        <td className="px-4 py-2">{p.fecha}</td>
-                        <td className="px-4 py-2 font-mono font-bold">
-                          {p.serial}
-                        </td>
-                        <td className="px-4 py-2">{p.resultado}</td>
-                        <td className="px-4 py-2 text-right font-bold text-emerald-700">
-                          {formatearUsd(p.pago_tecnico_usd)}
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+                      <tr>
+                        <th className="px-4 py-2">Fecha</th>
+                        <th className="px-4 py-2">Serial</th>
+                        <th className="px-4 py-2">Equipo / Componentes</th>
+                        <th className="px-4 py-2">Resultado</th>
+                        <th className="px-4 py-2 text-right">Pago</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {resumen.detalle_preparaciones.map((p) => (
+                        <tr key={p.id}>
+                          <td className="px-4 py-2 whitespace-nowrap">{p.fecha}</td>
+                          <td className="px-4 py-2 font-mono font-bold whitespace-nowrap">
+                            {p.serial ? (
+                              <Link
+                                href={`/dashboard/logistica/trazabilidad?serial=${encodeURIComponent(p.serial)}`}
+                                className="text-[#1F3673] hover:underline"
+                              >
+                                {p.serial}
+                              </Link>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="px-4 py-2">
+                            <div className="font-semibold text-slate-800">
+                              {p.modelo || "Sin modelo"}
+                            </div>
+                            {p.componentes && p.componentes.length > 0 && (
+                              <div className="text-[11px] text-sky-700">
+                                {p.componentes
+                                  .map((c) => `${c.cantidad}x ${c.nombre}`)
+                                  .join(" · ")}
+                              </div>
+                            )}
+                            {p.nota && (
+                              <div className="text-[11px] text-slate-500 truncate max-w-[200px]" title={p.nota}>
+                                {p.nota}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-2 whitespace-nowrap">{p.resultado}</td>
+                          <td className="px-4 py-2 text-right font-bold text-emerald-700 whitespace-nowrap">
+                            {formatearUsd(p.pago_tecnico_usd)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
 

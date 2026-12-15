@@ -19,6 +19,7 @@ import ModalCargaMasivaPreparacion, {
 import ModalFichaPreparacion from "@/components/ModalFichaPreparacion";
 import ModalFichaTecnicaTabulador from "@/components/ModalFichaTecnicaTabulador";
 import PanelComponentesDanados from "@/components/PanelComponentesDanados";
+import PanelPreparacionesRealizadas from "@/components/PanelPreparacionesRealizadas";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { usePermisos } from "@/lib/permisos";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
@@ -63,7 +64,7 @@ function etiquetaDeEstado(estado: string): { texto: string; color: string } {
 export default function PaginaPreparaciones() {
   const { usuario } = usarSesion();
   const permisos = usePermisos();
-  const [vistaTab, setVistaTab] = useState<"equipos" | "danados">("equipos");
+  const [vistaTab, setVistaTab] = useState<"equipos" | "realizadas" | "danados">("equipos");
   const [equipos, setEquipos] = useState<EquipoInventario[]>([]);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [cargando, setCargando] = useState(true);
@@ -258,7 +259,7 @@ export default function PaginaPreparaciones() {
         </div>
       )}
 
-      {/* Pestañas: Equipos vs Cementerio de Componentes Dañados */}
+      {/* Pestañas: Equipos vs Preparaciones Realizadas vs Cementerio de Componentes Dañados */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
         <button
           type="button"
@@ -273,6 +274,17 @@ export default function PaginaPreparaciones() {
         </button>
         <button
           type="button"
+          onClick={() => setVistaTab("realizadas")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+            vistaTab === "realizadas"
+              ? "bg-[#1F3673] text-white"
+              : "bg-white border border-slate-200 text-slate-700"
+          }`}
+        >
+          Preparaciones Realizadas
+        </button>
+        <button
+          type="button"
           onClick={() => setVistaTab("danados")}
           className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
             vistaTab === "danados"
@@ -284,7 +296,9 @@ export default function PaginaPreparaciones() {
         </button>
       </div>
 
-      {vistaTab === "danados" ? (
+      {vistaTab === "realizadas" ? (
+        <PanelPreparacionesRealizadas esTecnico={usuario?.rol === "TECNICO"} />
+      ) : vistaTab === "danados" ? (
         <PanelComponentesDanados
           sucursales={sucursales}
           verCostos={permisos.puedeVerCostos}

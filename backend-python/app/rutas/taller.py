@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
@@ -917,6 +917,147 @@ def eliminar_caso(
     }
 
 
+def _listar_tecnicos_disponibles(bd: Session) -> list[dict[str, Any]]:
+    ids_con_prep = {
+        r[0]
+        for r in bd.query(Preparacion.tecnico_id).distinct().all()
+        if r[0] is not None
+    }
+    consulta = bd.query(Usuario).filter(Usuario.activo.is_(True))
+    if ids_con_prep:
+        consulta = consulta.filter(
+            or_(
+                Usuario.rol == RolUsuario.TECNICO.value,
+                Usuario.id.in_(ids_con_prep),
+            )
+        )
+    else:
+        consulta = consulta.filter(Usuario.rol == RolUsuario.TECNICO.value)
+    usuarios = consulta.order_by(Usuario.nombre.asc()).all()
+    return [
+        {"id": u.id, "nombre": u.nombre, "rol": u.rol}
+        for u in usuarios
+    ]
+
+
+def _serializar_preparacion_detalle(p: Preparacion) -> dict[str, Any]:
+    eq = p.equipo
+    componentes = [
+        {
+            "articulo_id": pc.articulo_id,
+            "sku": pc.articulo.sku if pc.articulo else None,
+            "nombre": pc.articulo.nombre if pc.articulo else f"Artículo #{pc.articulo_id}",
+            "cantidad": pc.cantidad,
+        }
+        for pc in (p.componentes or [])
+    ]
+    return {
+        "id": p.id,
+        "fecha": p.fecha.isoformat(),
+        "creado_en": p.creado_en.isoformat() if p.creado_en else None,
+        "tecnico_id": p.tecnico_id,
+        "tecnico_nombre": p.tecnico.nombre if p.tecnico else f"Usuario #{p.tecnico_id}",
+        "equipo_id": p.equipo_id,
+        "serial": eq.serial if eq else None,
+        "modelo": eq.modelo if eq else "",
+        "configuracion": eq.configuracion if eq else "",
+        "ubicacion": eq.ubicacion.nombre if (eq and eq.ubicacion) else None,
+        "estado_actual_equipo": eq.estado if eq else None,
+        "tipo": p.tipo,
+        "resultado": p.resultado,
+        "pago_tecnico_usd": redondear_usd(p.pago_tecnico_usd),
+        "nota": p.nota or "",
+        "componentes": componentes,
+    }
+
+
+@enrutador.get("/preparaciones/realizadas")
+def listar_preparaciones_realizadas(
+    tecnico_id: int | None = Query(default=None),
+    desde: date | None = Query(default=None),
+    hasta: date | None = Query(default=None),
+    busqueda: str | None = Query(default=None),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Listado detallado de preparaciones realizadas por técnico (serial, modelo, componentes, pago y nota)."""
+    consulta = (
+        bd.query(Preparacion)
+        .options(
+            joinedload(Preparacion.equipo).joinedload(Equipo.ubicacion),
+            joinedload(Preparacion.tecnico),
+            joinedload(Preparacion.componentes).joinedload(PreparacionComponente.articulo),
+        )
+    )
+
+    # Si es técnico, solo puede consultar sus propias preparaciones
+    if usuario_actual.rol == RolUsuario.TECNICO.value:
+        consulta = consulta.filter(Preparacion.tecnico_id == usuario_actual.id)
+    elif tecnico_id is not None:
+        consulta = consulta.filter(Preparacion.tecnico_id == tecnico_id)
+
+    if desde is not None:
+        consulta = consulta.filter(Preparacion.fecha >= desde)
+    if hasta is not None:
+        consulta = consulta.filter(Preparacion.fecha <= hasta)
+
+    preparaciones = consulta.order_by(Preparacion.fecha.desc(), Preparacion.id.desc()).all()
+
+    q = (busqueda or "").strip().lower()
+    if q:
+        preparaciones = [
+            p
+            for p in preparaciones
+            if q in (p.equipo.serial.lower() if p.equipo and p.equipo.serial else "")
+            or q in (p.equipo.modelo.lower() if p.equipo and p.equipo.modelo else "")
+            or q in (p.equipo.configuracion.lower() if p.equipo and p.equipo.configuracion else "")
+            or q in (p.tecnico.nombre.lower() if p.tecnico and p.tecnico.nombre else "")
+            or q in (p.nota or "").lower()
+        ]
+
+    elementos = [_serializar_preparacion_detalle(p) for p in preparaciones]
+    total_pago = sum((p.pago_tecnico_usd for p in preparaciones), Decimal("0.00"))
+    con_componentes = sum(1 for item in elementos if len(item["componentes"]) > 0)
+
+    resumen_tecnicos: dict[int, dict[str, Any]] = {}
+    for p in preparaciones:
+        tid = p.tecnico_id
+        if tid not in resumen_tecnicos:
+            resumen_tecnicos[tid] = {
+                "tecnico_id": tid,
+                "tecnico_nombre": p.tecnico.nombre if p.tecnico else f"Usuario #{tid}",
+                "cantidad": 0,
+                "total_pago_usd": Decimal("0.00"),
+            }
+        resumen_tecnicos[tid]["cantidad"] += 1
+        resumen_tecnicos[tid]["total_pago_usd"] += p.pago_tecnico_usd
+
+    por_tecnico = [
+        {
+            "tecnico_id": r["tecnico_id"],
+            "tecnico_nombre": r["tecnico_nombre"],
+            "cantidad": r["cantidad"],
+            "total_pago_usd": redondear_usd(r["total_pago_usd"]),
+        }
+        for r in sorted(resumen_tecnicos.values(), key=lambda x: (-x["cantidad"], x["tecnico_nombre"]))
+    ]
+
+    tecnicos_disp = (
+        [{"id": usuario_actual.id, "nombre": usuario_actual.nombre, "rol": usuario_actual.rol}]
+        if usuario_actual.rol == RolUsuario.TECNICO.value
+        else _listar_tecnicos_disponibles(bd)
+    )
+
+    return {
+        "total_preparaciones": len(elementos),
+        "total_pago_usd": redondear_usd(total_pago),
+        "con_componentes": con_componentes,
+        "por_tecnico": por_tecnico,
+        "tecnicos_disponibles": tecnicos_disp,
+        "elementos": elementos,
+    }
+
+
 # ---------------- Resumen Mensual del Técnico (sin costos) ----------------
 
 @enrutador.get("/resumen-tecnico")
@@ -943,7 +1084,11 @@ def obtener_resumen_tecnico(
 
     preparaciones = (
         bd.query(Preparacion)
-        .options(joinedload(Preparacion.equipo))
+        .options(
+            joinedload(Preparacion.equipo).joinedload(Equipo.ubicacion),
+            joinedload(Preparacion.tecnico),
+            joinedload(Preparacion.componentes).joinedload(PreparacionComponente.articulo),
+        )
         .filter(
             Preparacion.tecnico_id == id_objetivo,
             extract("month", Preparacion.fecha) == mes_obj,
@@ -1051,6 +1196,12 @@ def obtener_resumen_tecnico(
     )
     total_mes = pago_preparaciones + comision_servicios + comision_asesor
 
+    tecnicos_disp = (
+        [{"id": usuario_actual.id, "nombre": usuario_actual.nombre, "rol": usuario_actual.rol}]
+        if usuario_actual.rol == RolUsuario.TECNICO.value
+        else _listar_tecnicos_disponibles(bd)
+    )
+
     return {
         "tecnico_id": tecnico.id,
         "tecnico_nombre": tecnico.nombre,
@@ -1062,16 +1213,9 @@ def obtener_resumen_tecnico(
         "comision_servicios_usd": redondear_usd(comision_servicios),
         "comision_asesor_usd": redondear_usd(comision_asesor),
         "total_mes_usd": redondear_usd(total_mes),
+        "tecnicos_disponibles": tecnicos_disp,
         "detalle_preparaciones": [
-            {
-                "id": p.id,
-                "fecha": p.fecha.isoformat(),
-                "serial": p.equipo.serial if p.equipo else None,
-                "tipo": p.tipo,
-                "resultado": p.resultado,
-                "pago_tecnico_usd": redondear_usd(p.pago_tecnico_usd),
-            }
-            for p in preparaciones
+            _serializar_preparacion_detalle(p) for p in preparaciones
         ],
         "detalle_servicios": detalle_servicios,
     }

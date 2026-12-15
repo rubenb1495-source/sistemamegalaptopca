@@ -103,6 +103,52 @@ export interface CasoPostventa {
   resolucion_garantia?: string | null;
 }
 
+export interface ComponentePreparacionItem {
+  articulo_id: number;
+  sku: string | null;
+  nombre: string;
+  cantidad: number;
+}
+
+export interface PreparacionRealizadaItem {
+  id: number;
+  fecha: string;
+  creado_en?: string | null;
+  tecnico_id: number;
+  tecnico_nombre: string;
+  equipo_id: number;
+  serial: string | null;
+  modelo: string;
+  configuracion: string;
+  ubicacion: string | null;
+  estado_actual_equipo: string | null;
+  tipo: TipoPreparacion | string;
+  resultado: ResultadoPreparacion | string;
+  pago_tecnico_usd: number;
+  nota: string;
+  componentes: ComponentePreparacionItem[];
+}
+
+export interface TecnicoDisponibleItem {
+  id: number;
+  nombre: string;
+  rol: string;
+}
+
+export interface PreparacionesRealizadasRespuesta {
+  total_preparaciones: number;
+  total_pago_usd: number;
+  con_componentes: number;
+  por_tecnico: {
+    tecnico_id: number;
+    tecnico_nombre: string;
+    cantidad: number;
+    total_pago_usd: number;
+  }[];
+  tecnicos_disponibles: TecnicoDisponibleItem[];
+  elementos: PreparacionRealizadaItem[];
+}
+
 export interface ResumenTecnico {
   tecnico_id: number;
   tecnico_nombre: string;
@@ -114,14 +160,8 @@ export interface ResumenTecnico {
   comision_servicios_usd: number;
   comision_asesor_usd: number;
   total_mes_usd: number;
-  detalle_preparaciones: {
-    id: number;
-    fecha: string;
-    serial: string | null;
-    tipo: TipoPreparacion;
-    resultado: ResultadoPreparacion;
-    pago_tecnico_usd: number;
-  }[];
+  tecnicos_disponibles?: TecnicoDisponibleItem[];
+  detalle_preparaciones: PreparacionRealizadaItem[];
   detalle_servicios: {
     numero_caso: string;
     descripcion_equipo: string;
