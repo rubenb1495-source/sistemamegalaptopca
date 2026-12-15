@@ -243,6 +243,32 @@ export interface ResumenGeneralComisiones {
   total_comisiones_usd: number;
 }
 
+export interface DetallePreparacionComision {
+  id: number;
+  fecha: string;
+  serial: string | null;
+  modelo: string;
+  configuracion: string;
+  tipo: string;
+  resultado: string;
+  pago_tecnico_usd: number;
+  nota: string;
+  componentes: {
+    articulo_id: number;
+    nombre: string;
+    cantidad: number;
+  }[];
+}
+
+export interface DetalleServicioComision {
+  numero_caso: string;
+  fecha: string | null;
+  descripcion_equipo: string;
+  mano_obra_usd: number;
+  comision_50_usd: number;
+  estado: string;
+}
+
 export interface ComisionPorPersonaReporte {
   personal_id: number;
   nombre: string;
@@ -262,6 +288,13 @@ export interface ComisionPorPersonaReporte {
   pagado_usd: number;
   total_ventas: number;
   total_comision_usd: number;
+  cantidad_preparaciones?: number;
+  pago_preparaciones_usd?: number;
+  cantidad_servicios_tecnicos?: number;
+  comision_servicios_tecnicos_usd?: number;
+  total_generado_tecnico_usd?: number;
+  detalle_preparaciones?: DetallePreparacionComision[];
+  detalle_servicios_tecnicos?: DetalleServicioComision[];
 }
 
 export interface DetalleVentaComision {

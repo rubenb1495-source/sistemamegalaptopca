@@ -374,3 +374,35 @@ def test_caso_st_bloquea_terminado_sin_presupuesto_y_calcula_resumen_tecnico(cli
     resp_real_tec = cliente.get("/api/taller/preparaciones/realizadas", headers=cab_tec)
     assert resp_real_tec.status_code == 200, resp_real_tec.text
     assert resp_real_tec.json()["total_preparaciones"] == 1
+
+    # Verificar que /api/comisiones/reporte incluya preparaciones + servicios 50% + total generado del técnico
+    hoy_iso = date.today().isoformat()
+    rep_com = cliente.get(
+        f"/api/comisiones/reporte?fecha_inicio={hoy_iso}&fecha_fin={hoy_iso}&estado_comision=TODOS",
+        headers=cab_dir,
+    )
+    assert rep_com.status_code == 200, rep_com.text
+    personas_com = {p["personal_id"]: p for p in rep_com.json()["por_persona"]}
+    assert tec_user["id"] in personas_com
+    p_tec = personas_com[tec_user["id"]]
+    assert p_tec["cantidad_preparaciones"] == 1
+    assert p_tec["pago_preparaciones_usd"] == 1.0
+    assert p_tec["cantidad_servicios_tecnicos"] == 1
+    assert p_tec["comision_servicios_tecnicos_usd"] == 20.0
+    assert p_tec["total_generado_tecnico_usd"] == 21.0
+    assert len(p_tec["detalle_preparaciones"]) == 1
+    assert p_tec["detalle_preparaciones"][0]["serial"] == "LAP-RES-1"
+
+    # Verificar que /api/admin/nominas/estado-quincena incluya ingresos_adicionales del técnico
+    est_q = cliente.get(
+        f"/api/admin/nominas/estado-quincena?usuario_id={tec_user['id']}",
+        headers=cab_dir,
+    )
+    assert est_q.status_code == 200, est_q.text
+    ing = est_q.json()["ingresos_adicionales"]
+    assert ing["cantidad_preparaciones"] == 1
+    assert ing["pago_preparaciones_usd"] == 1.0
+    assert ing["cantidad_servicios_tecnicos"] == 1
+    assert ing["comision_servicios_tecnicos_usd"] == 20.0
+    assert ing["total_generado_adicional_usd"] == 21.0
+    assert len(ing["detalle_preparaciones"]) == 1

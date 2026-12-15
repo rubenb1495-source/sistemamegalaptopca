@@ -1903,11 +1903,141 @@ def _calcular_estado_quincena_usuario(
     )
     adelantos_pendientes = _q2(sum((Decimal(x.saldo_pendiente_usd or 0) for x in deudas_u), Decimal("0")))
 
+    # Ingresos adicionales generados en la quincena (Preparaciones $1, Servicios Técnicos 50% y Comisiones de Ventas)
+    from app.modelos import TipoArticulo
+    from app.modelos_finanzas import EstadoVenta, OrigenVenta, Venta, VentaDetalle
+    from app.modelos_taller import (
+        CasoPostventa,
+        EstadoCasoPostventa,
+        Preparacion,
+        PreparacionComponente,
+        TipoCasoPostventa,
+    )
+    from app.servicios.nomina_calculo import obtener_porcentaje_comision_empleado
+
+    preps_q = (
+        bd.query(Preparacion)
+        .options(
+            joinedload(Preparacion.equipo),
+            joinedload(Preparacion.componentes).joinedload(PreparacionComponente.articulo),
+        )
+        .filter(
+            Preparacion.tecnico_id == emp.id,
+            Preparacion.fecha >= f_ini,
+            Preparacion.fecha <= f_fin,
+        )
+        .order_by(Preparacion.fecha.desc(), Preparacion.id.desc())
+        .all()
+    )
+    pago_preps_q = _q2(sum((Decimal(p.pago_tecnico_usd or 0) for p in preps_q), Decimal("0")))
+    detalle_preps_q = [
+        {
+            "id": p.id,
+            "fecha": p.fecha.isoformat(),
+            "serial": p.equipo.serial if p.equipo else None,
+            "modelo": p.equipo.modelo if p.equipo else "",
+            "resultado": p.resultado,
+            "pago_tecnico_usd": _r2(Decimal(p.pago_tecnico_usd or 0)),
+            "nota": p.nota or "",
+            "componentes": [
+                {
+                    "nombre": pc.articulo.nombre if pc.articulo else f"Artículo #{pc.articulo_id}",
+                    "cantidad": pc.cantidad,
+                }
+                for pc in (p.componentes or [])
+            ],
+        }
+        for p in preps_q
+    ]
+
+    estados_st_ok = {
+        EstadoCasoPostventa.TERMINADO.value,
+        EstadoCasoPostventa.LISTO_PARA_ENTREGAR.value,
+        EstadoCasoPostventa.ENTREGADO.value,
+    }
+    casos_st_q = (
+        bd.query(CasoPostventa)
+        .options(joinedload(CasoPostventa.presupuestos))
+        .filter(
+            CasoPostventa.tecnico_id == emp.id,
+            CasoPostventa.tipo == TipoCasoPostventa.SERVICIO.value,
+            CasoPostventa.estado.in_(estados_st_ok),
+        )
+        .all()
+    )
+    com_st_q = Decimal("0.00")
+    cant_st_q = 0
+    for c_st in casos_st_q:
+        if getattr(c_st, "venta_id", None) is not None:
+            continue
+        f_ing_st = c_st.fecha_ingreso.date() if hasattr(c_st.fecha_ingreso, "date") else c_st.fecha_ingreso
+        if f_ing_st is None or f_ing_st < f_ini or f_ing_st > f_fin:
+            continue
+        pres_ok = next((pr for pr in c_st.presupuestos if pr.aprobado_cliente is True), None)
+        if pres_ok is None:
+            continue
+        com_st_q += _q2(Decimal(pres_ok.mano_obra_usd or 0) * Decimal("0.50"))
+        cant_st_q += 1
+
+    ventas_st_q = (
+        bd.query(Venta)
+        .options(joinedload(Venta.detalles).joinedload(VentaDetalle.articulo))
+        .filter(
+            Venta.estado.notin_([EstadoVenta.ANULADA.value, EstadoVenta.DEVUELTA.value]),
+            Venta.tecnico_id == emp.id,
+            Venta.fecha >= f_ini,
+            Venta.fecha <= f_fin,
+        )
+        .all()
+    )
+    for v_st in ventas_st_q:
+        for det in v_st.detalles:
+            if det.articulo is not None and det.articulo.tipo == TipoArticulo.SERVICIO.value:
+                sub_p = Decimal(det.precio_promo_usd or 0) * Decimal(det.cantidad or 1)
+                com_st_q += _q2(sub_p * Decimal("0.50"))
+                cant_st_q += 1
+    com_st_q = _q2(com_st_q)
+
+    ventas_asesor_q = (
+        bd.query(Venta)
+        .options(joinedload(Venta.detalles).joinedload(VentaDetalle.articulo))
+        .filter(
+            Venta.estado.notin_([EstadoVenta.ANULADA.value, EstadoVenta.DEVUELTA.value]),
+            Venta.asesor_id == emp.id,
+            Venta.fecha >= f_ini,
+            Venta.fecha <= f_fin,
+        )
+        .all()
+    )
+    com_ventas_q = Decimal("0.00")
+    cant_ventas_q = 0
+    for v_as in ventas_asesor_q:
+        if not v_as.detalles:
+            base_p = Decimal(v_as.total_promo_usd or 0)
+        else:
+            base_p = Decimal("0.00")
+            for det in v_as.detalles:
+                es_srv = det.articulo is not None and det.articulo.tipo == TipoArticulo.SERVICIO.value
+                if not es_srv:
+                    base_p += Decimal(det.precio_promo_usd or 0) * Decimal(det.cantidad or 1)
+        if base_p <= 0:
+            continue
+        orig = (getattr(v_as, "origen_venta", OrigenVenta.PASILLO.value) or OrigenVenta.PASILLO.value).upper()
+        pct = obtener_porcentaje_comision_empleado(emp, orig)
+        com_ventas_q += _q2(base_p * pct / Decimal("100"))
+        cant_ventas_q += 1
+    com_ventas_q = _q2(com_ventas_q)
+
+    total_adicional_q = _q2(pago_preps_q + com_st_q + com_ventas_q)
+    faltante_sueldo_dec = _q2(Decimal(str(calc["faltante_sueldo"])))
+    total_sueldo_mas_generado = _q2(faltante_sueldo_dec + total_adicional_q)
+
     return {
         "usuario_id": emp.id,
         "nombre": emp.nombre,
         "cedula": emp.cedula or "",
         "cargo": emp.cargo or emp.rol,
+        "rol": emp.rol,
         "fecha_ingreso": emp.fecha_ingreso.isoformat() if emp.fecha_ingreso else None,
         "fecha_egreso": emp.fecha_egreso.isoformat() if getattr(emp, "fecha_egreso", None) else None,
         "horas_jornada_diaria": float(horas_jornada),
@@ -1926,6 +2056,17 @@ def _calcular_estado_quincena_usuario(
         "quincena_pagada_completa": calc["quincena_pagada_completa"],
         "calculo": calc,
         "pagos_previos": pagos_previos,
+        "ingresos_adicionales": {
+            "cantidad_preparaciones": len(preps_q),
+            "pago_preparaciones_usd": _r2(pago_preps_q),
+            "cantidad_servicios_tecnicos": cant_st_q,
+            "comision_servicios_tecnicos_usd": _r2(com_st_q),
+            "cantidad_ventas": cant_ventas_q,
+            "comision_ventas_usd": _r2(com_ventas_q),
+            "total_generado_adicional_usd": _r2(total_adicional_q),
+            "total_sueldo_mas_generado_usd": _r2(total_sueldo_mas_generado),
+            "detalle_preparaciones": detalle_preps_q,
+        },
     }
 
 

@@ -1,11 +1,14 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   Banknote,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
   FileDown,
   HandCoins,
@@ -14,6 +17,7 @@ import {
   Search,
   UserCheck,
   Wallet,
+  Wrench,
 } from "lucide-react";
 import ModalFichaEmpleado from "@/components/ModalFichaEmpleado";
 import {
@@ -87,6 +91,7 @@ interface CalculoQuincenaResp {
 
 interface EstadoQuincenaResp {
   usuario_id: number;
+  rol?: string;
   quincena: string;
   etiqueta_quincena: string;
   fecha_ingreso?: string | null;
@@ -108,6 +113,26 @@ interface EstadoQuincenaResp {
     neto_pagar_usd: number;
     comprobante_pdf_url: string;
   }>;
+  ingresos_adicionales?: {
+    cantidad_preparaciones: number;
+    pago_preparaciones_usd: number;
+    cantidad_servicios_tecnicos: number;
+    comision_servicios_tecnicos_usd: number;
+    cantidad_ventas: number;
+    comision_ventas_usd: number;
+    total_generado_adicional_usd: number;
+    total_sueldo_mas_generado_usd: number;
+    detalle_preparaciones: Array<{
+      id: number;
+      fecha: string;
+      serial: string | null;
+      modelo: string;
+      resultado: string;
+      pago_tecnico_usd: number;
+      nota: string;
+      componentes: Array<{ nombre: string; cantidad: number }>;
+    }>;
+  };
 }
 
 interface DeudaEmpleadoResumen {
@@ -160,6 +185,7 @@ export default function PanelNominaPagoRapido({
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
+  const [verDetallePreps, setVerDetallePreps] = useState(false);
 
   const cargarPersonal = useCallback(async () => {
     setCargandoPersonal(true);
@@ -544,6 +570,197 @@ export default function PanelNominaPagoRapido({
                   )}
                 </div>
               </div>
+
+              {/* Bloque de Ingresos Generados en la Quincena (Preparaciones, Servicios 50% y Comisiones) */}
+              {estadoQuincena?.ingresos_adicionales &&
+                (estadoQuincena.rol === "TECNICO" ||
+                  estadoQuincena.ingresos_adicionales
+                    .total_generado_adicional_usd > 0) && (
+                  <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <Wrench className="h-4 w-4 text-[#1F3673]" />
+                        <p className="text-xs font-black text-[#152652]">
+                          Generado en esta Quincena ({estadoQuincena.etiqueta_quincena})
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {estadoQuincena.ingresos_adicionales
+                          .cantidad_preparaciones > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setVerDetallePreps((v) => !v)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-[11px] font-bold text-[#1F3673] hover:bg-sky-100 cursor-pointer"
+                          >
+                            {verDetallePreps ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                            Detalle Preparaciones (
+                            {
+                              estadoQuincena.ingresos_adicionales
+                                .cantidad_preparaciones
+                            }
+                            )
+                          </button>
+                        )}
+                        {tipoPago === "QUINCENA" &&
+                          estadoQuincena.ingresos_adicionales
+                            .total_generado_adicional_usd > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const ing =
+                                  estadoQuincena.ingresos_adicionales!;
+                                const totalConSueldo =
+                                  Math.round(
+                                    (calcVivo.faltante +
+                                      ing.total_generado_adicional_usd) *
+                                      100
+                                  ) / 100;
+                                setMontoUsd(totalConSueldo.toFixed(2));
+                                const partes: string[] = [
+                                  `Sueldo: $${calcVivo.faltante.toFixed(2)}`,
+                                ];
+                                if (ing.pago_preparaciones_usd > 0) {
+                                  partes.push(
+                                    `Preparaciones (${ing.cantidad_preparaciones}): $${ing.pago_preparaciones_usd.toFixed(2)}`
+                                  );
+                                }
+                                if (ing.comision_servicios_tecnicos_usd > 0) {
+                                  partes.push(
+                                    `Servicios 50% (${ing.cantidad_servicios_tecnicos}): $${ing.comision_servicios_tecnicos_usd.toFixed(2)}`
+                                  );
+                                }
+                                if (ing.comision_ventas_usd > 0) {
+                                  partes.push(
+                                    `Comisiones ventas (${ing.cantidad_ventas}): $${ing.comision_ventas_usd.toFixed(2)}`
+                                  );
+                                }
+                                setNotas(partes.join(" + "));
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#1F3673] hover:bg-[#152652] px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                            >
+                              <Wallet className="h-3.5 w-3.5 text-[#0FA8E0]" />
+                              Cargar Sueldo + Generado (
+                              {formatearUsd(
+                                calcVivo.faltante +
+                                  estadoQuincena.ingresos_adicionales
+                                    .total_generado_adicional_usd
+                              )}
+                              )
+                            </button>
+                          )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] cifra-tabular">
+                      <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5">
+                        <p className="text-[10px] font-bold text-slate-500 uppercase">
+                          Preparaciones (
+                          {
+                            estadoQuincena.ingresos_adicionales
+                              .cantidad_preparaciones
+                          }
+                          )
+                        </p>
+                        <p className="font-black text-sky-700">
+                          {formatearUsd(
+                            estadoQuincena.ingresos_adicionales
+                              .pago_preparaciones_usd
+                          )}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5">
+                        <p className="text-[10px] font-bold text-slate-500 uppercase">
+                          Servicios 50% (
+                          {
+                            estadoQuincena.ingresos_adicionales
+                              .cantidad_servicios_tecnicos
+                          }
+                          )
+                        </p>
+                        <p className="font-black text-indigo-700">
+                          {formatearUsd(
+                            estadoQuincena.ingresos_adicionales
+                              .comision_servicios_tecnicos_usd
+                          )}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5">
+                        <p className="text-[10px] font-bold text-slate-500 uppercase">
+                          Comis. Ventas (
+                          {estadoQuincena.ingresos_adicionales.cantidad_ventas})
+                        </p>
+                        <p className="font-black text-emerald-700">
+                          {formatearUsd(
+                            estadoQuincena.ingresos_adicionales
+                              .comision_ventas_usd
+                          )}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-[#152652] px-2.5 py-1.5 text-white">
+                        <p className="text-[10px] font-bold text-sky-200 uppercase">
+                          Sueldo + Generado
+                        </p>
+                        <p className="font-black">
+                          {formatearUsd(
+                            calcVivo.faltante +
+                              estadoQuincena.ingresos_adicionales
+                                .total_generado_adicional_usd
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    {verDetallePreps &&
+                      estadoQuincena.ingresos_adicionales.detalle_preparaciones
+                        .length > 0 && (
+                        <div className="rounded-lg border border-sky-200 bg-white overflow-hidden max-h-48 overflow-y-auto">
+                          <table className="w-full text-[11px] text-left">
+                            <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase text-slate-500 sticky top-0">
+                              <tr>
+                                <th className="px-2.5 py-1.5">Fecha</th>
+                                <th className="px-2.5 py-1.5">Serial</th>
+                                <th className="px-2.5 py-1.5">Modelo</th>
+                                <th className="px-2.5 py-1.5 text-right">Pago</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {estadoQuincena.ingresos_adicionales.detalle_preparaciones.map(
+                                (pr) => (
+                                  <tr key={pr.id}>
+                                    <td className="px-2.5 py-1 whitespace-nowrap text-slate-600">
+                                      {pr.fecha}
+                                    </td>
+                                    <td className="px-2.5 py-1 whitespace-nowrap font-mono font-bold">
+                                      {pr.serial ? (
+                                        <Link
+                                          href={`/dashboard/logistica/trazabilidad?serial=${encodeURIComponent(pr.serial)}`}
+                                          className="text-[#1F3673] hover:underline"
+                                        >
+                                          {pr.serial}
+                                        </Link>
+                                      ) : (
+                                        "—"
+                                      )}
+                                    </td>
+                                    <td className="px-2.5 py-1 text-slate-700 truncate max-w-[160px]">
+                                      {pr.modelo || "Sin modelo"}
+                                    </td>
+                                    <td className="px-2.5 py-1 whitespace-nowrap text-right font-bold text-emerald-700 cifra-tabular">
+                                      {formatearUsd(pr.pago_tecnico_usd)}
+                                    </td>
+                                  </tr>
+                                )
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                  </div>
+                )}
 
               {/* Selector de Tipo de Pago */}
               <div className="grid grid-cols-3 gap-2">

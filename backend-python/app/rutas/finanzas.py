@@ -1235,6 +1235,12 @@ def obtener_reporte_comisiones_avanzado(
                 "pagado_usd": Decimal("0"),
                 "total_ventas": 0,
                 "total_comision_usd": Decimal("0"),
+                "cantidad_preparaciones": 0,
+                "pago_preparaciones_usd": Decimal("0"),
+                "cantidad_servicios_tecnicos": 0,
+                "comision_servicios_tecnicos_usd": Decimal("0"),
+                "detalle_preparaciones": [],
+                "detalle_servicios_tecnicos": [],
             }
         return acumulado[u.id]
 
@@ -1309,9 +1315,149 @@ def obtener_reporte_comisiones_avanzado(
             }
         )
 
+    # Incorporar preparaciones ($1/equipo) y servicios técnicos (50%) en el mismo rango de fechas
+    if origen_norm is None:
+        from app.modelos_taller import (
+            CasoPostventa,
+            EstadoCasoPostventa,
+            Preparacion,
+            PreparacionComponente,
+            TipoCasoPostventa,
+        )
+
+        q_prep = (
+            bd.query(Preparacion)
+            .options(
+                joinedload(Preparacion.equipo),
+                joinedload(Preparacion.componentes).joinedload(PreparacionComponente.articulo),
+            )
+            .filter(
+                Preparacion.fecha >= f_inicio,
+                Preparacion.fecha <= f_fin,
+            )
+        )
+        if personal_id is not None:
+            q_prep = q_prep.filter(Preparacion.tecnico_id == personal_id)
+        for pr in q_prep.order_by(Preparacion.fecha.desc(), Preparacion.id.desc()).all():
+            u = usuarios_map.get(pr.tecnico_id)
+            if u is None or not _coincide_rol(u.rol):
+                continue
+            acc = _asegurar_persona(u)
+            pago_pr = Decimal(pr.pago_tecnico_usd or 0)
+            acc["cantidad_preparaciones"] += 1
+            acc["pago_preparaciones_usd"] += pago_pr
+            acc["detalle_preparaciones"].append(
+                {
+                    "id": pr.id,
+                    "fecha": pr.fecha.isoformat(),
+                    "serial": pr.equipo.serial if pr.equipo else None,
+                    "modelo": pr.equipo.modelo if pr.equipo else "",
+                    "configuracion": pr.equipo.configuracion if pr.equipo else "",
+                    "tipo": pr.tipo,
+                    "resultado": pr.resultado,
+                    "pago_tecnico_usd": redondear_usd(pago_pr),
+                    "nota": pr.nota or "",
+                    "componentes": [
+                        {
+                            "articulo_id": pc.articulo_id,
+                            "nombre": pc.articulo.nombre if pc.articulo else f"Artículo #{pc.articulo_id}",
+                            "cantidad": pc.cantidad,
+                        }
+                        for pc in (pr.componentes or [])
+                    ],
+                }
+            )
+
+        estados_st_com = {
+            EstadoCasoPostventa.TERMINADO.value,
+            EstadoCasoPostventa.LISTO_PARA_ENTREGAR.value,
+            EstadoCasoPostventa.ENTREGADO.value,
+        }
+        q_casos = (
+            bd.query(CasoPostventa)
+            .options(joinedload(CasoPostventa.presupuestos))
+            .filter(
+                CasoPostventa.tipo == TipoCasoPostventa.SERVICIO.value,
+                CasoPostventa.tecnico_id.isnot(None),
+                CasoPostventa.estado.in_(estados_st_com),
+            )
+        )
+        if personal_id is not None:
+            q_casos = q_casos.filter(CasoPostventa.tecnico_id == personal_id)
+        for c in q_casos.all():
+            if getattr(c, "venta_id", None) is not None:
+                continue
+            f_ing_c = c.fecha_ingreso.date() if hasattr(c.fecha_ingreso, "date") else c.fecha_ingreso
+            if f_ing_c is None or f_ing_c < f_inicio or f_ing_c > f_fin:
+                continue
+            u = usuarios_map.get(c.tecnico_id)
+            if u is None or not _coincide_rol(u.rol):
+                continue
+            pres_aprob = next((p for p in c.presupuestos if p.aprobado_cliente is True), None)
+            if pres_aprob is None:
+                continue
+            com_st = (Decimal(pres_aprob.mano_obra_usd or 0) * Decimal("0.50")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            acc = _asegurar_persona(u)
+            acc["cantidad_servicios_tecnicos"] += 1
+            acc["comision_servicios_tecnicos_usd"] += com_st
+            acc["detalle_servicios_tecnicos"].append(
+                {
+                    "numero_caso": c.numero_caso,
+                    "fecha": c.fecha_ingreso.isoformat() if c.fecha_ingreso else None,
+                    "descripcion_equipo": c.descripcion_equipo,
+                    "mano_obra_usd": redondear_usd(Decimal(pres_aprob.mano_obra_usd or 0)),
+                    "comision_50_usd": redondear_usd(com_st),
+                    "estado": c.estado,
+                }
+            )
+
+        q_v_st = (
+            bd.query(Venta)
+            .options(joinedload(Venta.detalles).joinedload(VentaDetalle.articulo))
+            .filter(
+                Venta.estado.notin_([EstadoVenta.ANULADA.value, EstadoVenta.DEVUELTA.value]),
+                Venta.tecnico_id.isnot(None),
+                Venta.fecha >= f_inicio,
+                Venta.fecha <= f_fin,
+            )
+        )
+        if personal_id is not None:
+            q_v_st = q_v_st.filter(Venta.tecnico_id == personal_id)
+        if sucursal_id is not None:
+            q_v_st = q_v_st.filter(Venta.sucursal_id == sucursal_id)
+        for v_st in q_v_st.order_by(Venta.fecha.desc(), Venta.id.desc()).all():
+            u = usuarios_map.get(v_st.tecnico_id)
+            if u is None or not _coincide_rol(u.rol):
+                continue
+            for det in v_st.detalles:
+                if det.articulo is not None and det.articulo.tipo == TipoArticulo.SERVICIO.value:
+                    sub_p = det.precio_promo_usd * Decimal(det.cantidad)
+                    com_st = (sub_p * Decimal("0.50")).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    acc = _asegurar_persona(u)
+                    acc["cantidad_servicios_tecnicos"] += 1
+                    acc["comision_servicios_tecnicos_usd"] += com_st
+                    acc["detalle_servicios_tecnicos"].append(
+                        {
+                            "numero_caso": v_st.numero_venta,
+                            "fecha": v_st.fecha.isoformat(),
+                            "descripcion_equipo": det.descripcion_servicio or det.descripcion,
+                            "mano_obra_usd": redondear_usd(sub_p),
+                            "comision_50_usd": redondear_usd(com_st),
+                            "estado": v_st.estado,
+                        }
+                    )
+
     por_persona_lista = sorted(
         acumulado.values(),
-        key=lambda x: (-float(x["pendiente_usd"]), -float(x["total_comision_usd"]), x["nombre"]),
+        key=lambda x: (
+            -float(x["pendiente_usd"] + x["pago_preparaciones_usd"] + x["comision_servicios_tecnicos_usd"]),
+            -float(x["total_comision_usd"]),
+            x["nombre"],
+        ),
     )
     por_persona_serializado = [
         {
@@ -1333,6 +1479,15 @@ def obtener_reporte_comisiones_avanzado(
             "pagado_usd": redondear_usd(p["pagado_usd"]),
             "total_ventas": p["total_ventas"],
             "total_comision_usd": redondear_usd(p["total_comision_usd"]),
+            "cantidad_preparaciones": p["cantidad_preparaciones"],
+            "pago_preparaciones_usd": redondear_usd(p["pago_preparaciones_usd"]),
+            "cantidad_servicios_tecnicos": p["cantidad_servicios_tecnicos"],
+            "comision_servicios_tecnicos_usd": redondear_usd(p["comision_servicios_tecnicos_usd"]),
+            "total_generado_tecnico_usd": redondear_usd(
+                p["total_comision_usd"] + p["pago_preparaciones_usd"] + p["comision_servicios_tecnicos_usd"]
+            ),
+            "detalle_preparaciones": p["detalle_preparaciones"],
+            "detalle_servicios_tecnicos": p["detalle_servicios_tecnicos"],
         }
         for p in por_persona_lista
     ]
@@ -1347,6 +1502,10 @@ def obtener_reporte_comisiones_avanzado(
     pendiente_gen = sum((p["pendiente_usd"] for p in por_persona_lista), Decimal("0"))
     pagado_gen = sum((p["pagado_usd"] for p in por_persona_lista), Decimal("0"))
     total_com_gen = pasillo_gen + lead_gen
+    total_prep_cant = sum(p["cantidad_preparaciones"] for p in por_persona_lista)
+    total_prep_usd = sum((p["pago_preparaciones_usd"] for p in por_persona_lista), Decimal("0"))
+    total_st_usd = sum((p["comision_servicios_tecnicos_usd"] for p in por_persona_lista), Decimal("0"))
+    total_general_con_taller = total_com_gen + total_prep_usd + total_st_usd
 
     ultima_tasa = bd.query(TasaDiaria).order_by(TasaDiaria.fecha.desc()).first()
     tasa_bcv_ref = float(ultima_tasa.tasa_bcv) if ultima_tasa and ultima_tasa.tasa_bcv > 0 else None
@@ -1364,6 +1523,10 @@ def obtener_reporte_comisiones_avanzado(
             "pendiente_usd": redondear_usd(pendiente_gen),
             "pagado_usd": redondear_usd(pagado_gen),
             "total_comisiones_usd": redondear_usd(total_com_gen),
+            "total_preparaciones": total_prep_cant,
+            "total_pago_preparaciones_usd": redondear_usd(total_prep_usd),
+            "total_comision_servicios_tecnicos_usd": redondear_usd(total_st_usd),
+            "total_general_con_taller_usd": redondear_usd(total_general_con_taller),
         },
         "por_persona": por_persona_serializado,
         "detalle_ventas": detalle_ventas,

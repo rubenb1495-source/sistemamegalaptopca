@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   Ban,
@@ -21,6 +22,7 @@ import {
   Phone,
   Search,
   Wallet,
+  Wrench,
   X,
 } from "lucide-react";
 import ModalLiquidacionComision from "@/components/ModalLiquidacionComision";
@@ -88,8 +90,10 @@ export default function PaginaComisionesYCierre() {
   const [expandidos, setExpandidos] = useState<Record<number, boolean>>({});
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
 
-  // Modal Liquidar Comisiones
+  // Modal Liquidar Comisiones y Modal Detalle de Preparaciones del Técnico
   const [personaALiquidar, setPersonaALiquidar] =
+    useState<ComisionPorPersonaReporte | null>(null);
+  const [tecnicoPreparacionesModal, setTecnicoPreparacionesModal] =
     useState<ComisionPorPersonaReporte | null>(null);
 
   // Historial de Liquidaciones
@@ -692,12 +696,16 @@ export default function PaginaComisionesYCierre() {
                                 </p>
                                 <span
                                   className={`px-1.5 py-0.5 rounded-md font-bold text-[10px] ${
-                                    p.es_encargado
+                                    p.rol === "TECNICO"
+                                      ? "bg-sky-100 text-sky-800"
+                                      : p.es_encargado
                                       ? "bg-[#EDF3FA] text-[#003566]"
                                       : "bg-slate-100 text-slate-600"
                                   }`}
                                 >
-                                  {p.es_encargado
+                                  {p.rol === "TECNICO"
+                                    ? "Técnico"
+                                    : p.es_encargado
                                     ? "Encargado 5%/8%"
                                     : "Asesor 1%"}
                                 </span>
@@ -709,6 +717,12 @@ export default function PaginaComisionesYCierre() {
                               </div>
                               <p className="text-[11px] text-slate-500 mt-0.5">
                                 {p.total_ventas} venta(s)
+                                {(p.cantidad_preparaciones ?? 0) > 0
+                                  ? ` · ${p.cantidad_preparaciones} prep.`
+                                  : ""}
+                                {(p.cantidad_servicios_tecnicos ?? 0) > 0
+                                  ? ` · ${p.cantidad_servicios_tecnicos} ST`
+                                  : ""}
                                 {p.telefono ? ` · ${p.telefono}` : ""}
                               </p>
                             </td>
@@ -721,6 +735,32 @@ export default function PaginaComisionesYCierre() {
                                 L: {p.cantidad_lead} (
                                 {formatearUsd(p.comision_lead_usd)})
                               </p>
+                              {(p.rol === "TECNICO" ||
+                                (p.cantidad_preparaciones ?? 0) > 0 ||
+                                (p.cantidad_servicios_tecnicos ?? 0) > 0) && (
+                                <>
+                                  <p className="text-sky-700 font-semibold">
+                                    Prep: {p.cantidad_preparaciones ?? 0} (
+                                    {formatearUsd(p.pago_preparaciones_usd ?? 0)})
+                                  </p>
+                                  {(p.cantidad_servicios_tecnicos ?? 0) > 0 && (
+                                    <p className="text-indigo-700 font-semibold">
+                                      ST 50%: {p.cantidad_servicios_tecnicos} (
+                                      {formatearUsd(
+                                        p.comision_servicios_tecnicos_usd ?? 0
+                                      )}
+                                      )
+                                    </p>
+                                  )}
+                                  <p className="mt-0.5 border-t border-slate-200 pt-0.5 font-black text-[#152652]">
+                                    Total Generado:{" "}
+                                    {formatearUsd(
+                                      p.total_generado_tecnico_usd ??
+                                        p.total_comision_usd
+                                    )}
+                                  </p>
+                                </>
+                              )}
                             </td>
                             <td className="px-4 py-3 text-right font-black text-amber-700 cifra-tabular">
                               {formatearUsd(p.pendiente_usd)}
@@ -732,6 +772,19 @@ export default function PaginaComisionesYCierre() {
                               className="px-4 py-3 text-right whitespace-nowrap space-x-1.5"
                               onClick={(e) => e.stopPropagation()}
                             >
+                              {(p.rol === "TECNICO" ||
+                                (p.cantidad_preparaciones ?? 0) > 0 ||
+                                (p.cantidad_servicios_tecnicos ?? 0) > 0) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setTecnicoPreparacionesModal(p)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0FA8E0] hover:bg-sky-600 text-white text-xs font-bold cursor-pointer"
+                                  title="Ver detalle de preparaciones, servicios técnicos y total generado"
+                                >
+                                  <Wrench className="w-3.5 h-3.5" />
+                                  Preparaciones ({p.cantidad_preparaciones ?? 0})
+                                </button>
+                              )}
                               {p.pendiente_usd > 0 && (
                                 <button
                                   type="button"
@@ -1182,6 +1235,213 @@ export default function PaginaComisionesYCierre() {
               >
                 Confirmar cierre
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Detalle de Preparaciones y Total Generado del Técnico */}
+      {tecnicoPreparacionesModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onClick={() => setTecnicoPreparacionesModal(null)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between bg-[#152652] px-5 py-4 text-white">
+              <div>
+                <h3 className="text-base font-black flex items-center gap-2">
+                  <Wrench className="w-5 h-5 text-[#0FA8E0]" />
+                  Detalle de Preparaciones y Total Generado —{" "}
+                  {tecnicoPreparacionesModal.nombre}
+                </h3>
+                <p className="text-xs text-sky-200 mt-0.5">
+                  Período: {fechaInicio} al {fechaFin}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTecnicoPreparacionesModal(null)}
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {/* Tarjetas de totales del técnico */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-[10px] font-bold uppercase text-slate-500">
+                    Comisiones Ventas ({tecnicoPreparacionesModal.total_ventas})
+                  </p>
+                  <p className="text-lg font-black text-slate-900 cifra-tabular mt-0.5">
+                    {formatearUsd(tecnicoPreparacionesModal.total_comision_usd)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-sky-200 bg-sky-50 p-3">
+                  <p className="text-[10px] font-bold uppercase text-sky-700">
+                    Preparaciones ({tecnicoPreparacionesModal.cantidad_preparaciones ?? 0} × $1)
+                  </p>
+                  <p className="text-lg font-black text-sky-800 cifra-tabular mt-0.5">
+                    {formatearUsd(
+                      tecnicoPreparacionesModal.pago_preparaciones_usd ?? 0
+                    )}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3">
+                  <p className="text-[10px] font-bold uppercase text-indigo-700">
+                    Servicios 50% ({tecnicoPreparacionesModal.cantidad_servicios_tecnicos ?? 0})
+                  </p>
+                  <p className="text-lg font-black text-indigo-800 cifra-tabular mt-0.5">
+                    {formatearUsd(
+                      tecnicoPreparacionesModal.comision_servicios_tecnicos_usd ??
+                        0
+                    )}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#1F3673] p-3 text-white">
+                  <p className="text-[10px] font-bold uppercase text-sky-200">
+                    Total Generado Técnico
+                  </p>
+                  <p className="text-lg font-black cifra-tabular mt-0.5">
+                    {formatearUsd(
+                      tecnicoPreparacionesModal.total_generado_tecnico_usd ??
+                        tecnicoPreparacionesModal.total_comision_usd
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {/* Tabla de preparaciones */}
+              <div className="rounded-xl border border-slate-200 overflow-hidden">
+                <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800">
+                    Preparaciones Realizadas (
+                    {tecnicoPreparacionesModal.detalle_preparaciones?.length ?? 0})
+                  </span>
+                  <Link
+                    href="/dashboard/laboral"
+                    className="text-xs font-bold text-[#1F3673] hover:underline"
+                  >
+                    Ir a Gestión Laboral (Pagar Sueldo) →
+                  </Link>
+                </div>
+                {!tecnicoPreparacionesModal.detalle_preparaciones ||
+                tecnicoPreparacionesModal.detalle_preparaciones.length === 0 ? (
+                  <p className="p-6 text-center text-xs text-slate-500">
+                    Sin preparaciones registradas en este período.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2">Fecha</th>
+                          <th className="px-3 py-2">Serial</th>
+                          <th className="px-3 py-2">Modelo / Specs</th>
+                          <th className="px-3 py-2">Componentes</th>
+                          <th className="px-3 py-2">Resultado</th>
+                          <th className="px-3 py-2 text-right">Pago</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {tecnicoPreparacionesModal.detalle_preparaciones.map(
+                          (pr) => (
+                            <tr key={pr.id}>
+                              <td className="px-3 py-2 whitespace-nowrap text-slate-600">
+                                {pr.fecha}
+                              </td>
+                              <td className="px-3 py-2 whitespace-nowrap font-mono font-bold">
+                                {pr.serial ? (
+                                  <Link
+                                    href={`/dashboard/logistica/trazabilidad?serial=${encodeURIComponent(pr.serial)}`}
+                                    className="text-[#1F3673] hover:underline"
+                                  >
+                                    {pr.serial}
+                                  </Link>
+                                ) : (
+                                  "—"
+                                )}
+                              </td>
+                              <td className="px-3 py-2">
+                                <div className="font-semibold text-slate-800">
+                                  {pr.modelo || "Sin modelo"}
+                                </div>
+                                {pr.nota && (
+                                  <div className="text-[11px] text-slate-500 truncate max-w-[200px]">
+                                    {pr.nota}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-3 py-2">
+                                {pr.componentes.length === 0 ? (
+                                  <span className="text-slate-400">—</span>
+                                ) : (
+                                  pr.componentes
+                                    .map((c) => `${c.cantidad}x ${c.nombre}`)
+                                    .join(" · ")
+                                )}
+                              </td>
+                              <td className="px-3 py-2 whitespace-nowrap font-semibold">
+                                {pr.resultado}
+                              </td>
+                              <td className="px-3 py-2 whitespace-nowrap text-right font-bold text-emerald-700 cifra-tabular">
+                                {formatearUsd(pr.pago_tecnico_usd)}
+                              </td>
+                            </tr>
+                          )
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Servicios Técnicos 50% si existen */}
+              {tecnicoPreparacionesModal.detalle_servicios_tecnicos &&
+                tecnicoPreparacionesModal.detalle_servicios_tecnicos.length >
+                  0 && (
+                  <div className="rounded-xl border border-indigo-200 overflow-hidden">
+                    <div className="bg-indigo-50 px-4 py-2.5 border-b border-indigo-200 text-xs font-bold text-indigo-900">
+                      Servicios Técnicos 50% (
+                      {tecnicoPreparacionesModal.detalle_servicios_tecnicos.length}
+                      )
+                    </div>
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2">Caso / Nota</th>
+                          <th className="px-3 py-2">Equipo / Descripción</th>
+                          <th className="px-3 py-2 text-right">Mano Obra</th>
+                          <th className="px-3 py-2 text-right">Comisión 50%</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {tecnicoPreparacionesModal.detalle_servicios_tecnicos.map(
+                          (st, idx) => (
+                            <tr key={`${st.numero_caso}-${idx}`}>
+                              <td className="px-3 py-2 font-mono font-bold">
+                                {st.numero_caso}
+                              </td>
+                              <td className="px-3 py-2">
+                                {st.descripcion_equipo}
+                              </td>
+                              <td className="px-3 py-2 text-right cifra-tabular">
+                                {formatearUsd(st.mano_obra_usd)}
+                              </td>
+                              <td className="px-3 py-2 text-right font-bold text-indigo-700 cifra-tabular">
+                                {formatearUsd(st.comision_50_usd)}
+                              </td>
+                            </tr>
+                          )
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
             </div>
           </div>
         </div>
