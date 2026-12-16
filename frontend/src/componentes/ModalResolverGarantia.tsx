@@ -10,12 +10,20 @@ interface EquipoDisponible {
   serial: string;
   modelo: string;
   estado: string;
+  ubicacion_nombre?: string | null;
 }
 
 interface ArticuloItem {
   id: number;
   sku: string;
-  nombre: string;
+  descripcion: string;
+  nombre?: string;
+  tipo?: string;
+  categoria?: string;
+}
+
+interface CatalogoResp {
+  elementos?: ArticuloItem[];
 }
 
 interface Props {
@@ -40,30 +48,64 @@ export default function ModalResolverGarantia({
   const [articulos, setArticulos] = useState<ArticuloItem[]>([]);
   const [equipoSustitutoId, setEquipoSustitutoId] = useState("");
   const [articuloId, setArticuloId] = useState("");
+  const [busquedaItem, setBusquedaItem] = useState("");
   const [cantidad, setCantidad] = useState("1");
   const [nota, setNota] = useState("");
+  const [cargandoCatalogo, setCargandoCatalogo] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!caso) return;
     setError(null);
-    setResolucion("REPARADO");
+    setResolucion(caso.tipo_item === "COMPONENTE" ? "CAMBIO_COMPONENTE" : "REPARADO");
     setEquipoSustitutoId("");
     setArticuloId("");
+    setBusquedaItem("");
     setCantidad("1");
     setNota("");
+    setCargandoCatalogo(true);
 
     Promise.all([
-      solicitarApi<EquipoDisponible[]>("/api/equipos?estado=LISTO").catch(() => []),
-      solicitarApi<ArticuloItem[]>("/api/articulos").catch(() => []),
-    ]).then(([eqs, arts]) => {
-      setEquipos(Array.isArray(eqs) ? eqs : []);
-      setArticulos(Array.isArray(arts) ? arts : []);
-    });
+      solicitarApi<EquipoDisponible[]>(
+        "/api/logistica/inventario/equipos?estado=LISTO"
+      ).catch(() => []),
+      solicitarApi<CatalogoResp | ArticuloItem[]>(
+        "/api/catalogo?por_pagina=1000"
+      ).catch(() => []),
+    ])
+      .then(([eqs, artsResp]) => {
+        setEquipos(Array.isArray(eqs) ? eqs : []);
+        const listaArts = Array.isArray(artsResp)
+          ? artsResp
+          : Array.isArray(artsResp?.elementos)
+          ? artsResp.elementos
+          : [];
+        setArticulos(
+          listaArts.filter((a) => (a.tipo || "").toUpperCase() !== "SERVICIO")
+        );
+      })
+      .finally(() => setCargandoCatalogo(false));
   }, [caso]);
 
   if (!caso) return null;
+
+  const qItem = busquedaItem.trim().toLowerCase();
+  const equiposFiltrados = qItem
+    ? equipos.filter(
+        (eq) =>
+          (eq.serial || "").toLowerCase().includes(qItem) ||
+          (eq.modelo || "").toLowerCase().includes(qItem)
+      )
+    : equipos;
+  const articulosFiltrados = qItem
+    ? articulos.filter(
+        (a) =>
+          (a.sku || "").toLowerCase().includes(qItem) ||
+          (a.descripcion || a.nombre || "").toLowerCase().includes(qItem) ||
+          (a.categoria || "").toLowerCase().includes(qItem)
+      )
+    : articulos;
 
   const manejarResolver = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -167,14 +209,25 @@ export default function ModalResolverGarantia({
               <label className="block text-xs font-bold text-slate-700">
                 Equipo sustituto disponible *
               </label>
+              <input
+                type="text"
+                value={busquedaItem}
+                onChange={(e) => setBusquedaItem(e.target.value)}
+                placeholder="Filtrar por serial o modelo..."
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+              />
               <select
                 required
                 value={equipoSustitutoId}
                 onChange={(e) => setEquipoSustitutoId(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
               >
-                <option value="">Seleccionar equipo LISTO...</option>
-                {equipos.map((eq) => (
+                <option value="">
+                  {cargandoCatalogo
+                    ? "Cargando equipos disponibles..."
+                    : `Seleccionar equipo LISTO (${equiposFiltrados.length})...`}
+                </option>
+                {equiposFiltrados.map((eq) => (
                   <option key={eq.id} value={eq.id}>
                     {eq.serial} — {eq.modelo}
                   </option>
@@ -189,42 +242,53 @@ export default function ModalResolverGarantia({
           {(resolucion === "CAMBIO_COMPONENTE" ||
             resolucion === "REPARADO" ||
             resolucion === "MANTENIMIENTO") && (
-            <div className="grid grid-cols-3 gap-2">
-              <div className="col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  {resolucion === "CAMBIO_COMPONENTE"
-                    ? "Componente sustituto *"
-                    : "Repuesto consumido (opcional)"}
-                </label>
-                <select
-                  required={resolucion === "CAMBIO_COMPONENTE"}
-                  value={articuloId}
-                  onChange={(e) => setArticuloId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-                >
-                  <option value="">
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={busquedaItem}
+                onChange={(e) => setBusquedaItem(e.target.value)}
+                placeholder="Buscar componente/batería por SKU o descripción (ej. batería, 01AV427, SSD)..."
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+              />
+              <div className="grid grid-cols-3 gap-2">
+                <div className="col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
                     {resolucion === "CAMBIO_COMPONENTE"
-                      ? "Seleccionar componente..."
-                      : "Ninguno"}
-                  </option>
-                  {articulos.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.sku} — {a.nombre}
+                      ? "Componente sustituto *"
+                      : "Repuesto consumido (opcional)"}
+                  </label>
+                  <select
+                    required={resolucion === "CAMBIO_COMPONENTE"}
+                    value={articuloId}
+                    onChange={(e) => setArticuloId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="">
+                      {cargandoCatalogo
+                        ? "Cargando componentes..."
+                        : resolucion === "CAMBIO_COMPONENTE"
+                        ? `Seleccionar componente (${articulosFiltrados.length})...`
+                        : "Ninguno"}
                     </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Cantidad
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={cantidad}
-                  onChange={(e) => setCantidad(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
+                    {articulosFiltrados.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.sku} — {a.descripcion || a.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Cantidad
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={cantidad}
+                    onChange={(e) => setCantidad(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
               </div>
             </div>
           )}
