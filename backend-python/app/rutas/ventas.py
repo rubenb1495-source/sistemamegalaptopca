@@ -1446,6 +1446,114 @@ def cambiar_cliente_venta(
     }
 
 
+class VentaDetalleCantidadEntrada(BaseModel):
+    nueva_cantidad: int = Field(..., ge=1, le=500)
+    motivo: str = Field(default="Corrección de cantidad en obsequio", max_length=300)
+
+
+@enrutador.patch("/ventas/{venta_id}/detalles/{detalle_id}/cantidad")
+def ajustar_cantidad_detalle_obsequio(
+    venta_id: int,
+    detalle_id: int,
+    datos: VentaDetalleCantidadEntrada,
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Ajusta la cantidad de un artículo obsequio ($0.00) en una nota existente y descuenta/repone el stock."""
+    venta = bd.query(Venta).filter(Venta.id == venta_id).first()
+    if venta is None:
+        raise HTTPException(status_code=404, detail="Venta no encontrada.")
+    if venta.estado == EstadoVenta.ANULADA.value:
+        raise HTTPException(status_code=400, detail="No se puede modificar una venta anulada.")
+
+    det = (
+        bd.query(VentaDetalle)
+        .filter(VentaDetalle.id == detalle_id, VentaDetalle.venta_id == venta.id)
+        .first()
+    )
+    if det is None:
+        raise HTTPException(status_code=404, detail="Detalle de venta no encontrado.")
+    if det.equipo_id is not None or det.articulo_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Solo se permite ajustar cantidad en artículos/accesorios (no equipos serializados).",
+        )
+    if Decimal(det.precio_promo_usd or 0) != Decimal("0") or Decimal(det.precio_regular_usd or 0) != Decimal("0"):
+        raise HTTPException(
+            status_code=400,
+            detail="Solo se permite ajustar cantidad directamente en líneas de OBSEQUIO ($0.00) sin alterar montos cobrados.",
+        )
+
+    cantidad_anterior = int(det.cantidad or 0)
+    delta = int(datos.nueva_cantidad) - cantidad_anterior
+    if delta == 0:
+        return {
+            "ok": True,
+            "venta_id": venta.id,
+            "numero_venta": venta.numero_venta,
+            "detalle_id": det.id,
+            "cantidad_anterior": cantidad_anterior,
+            "cantidad_nueva": cantidad_anterior,
+            "delta_stock": 0,
+        }
+
+    stock_actual = int(
+        bd.query(func.coalesce(func.sum(MovimientoInventario.cantidad), 0))
+        .filter(
+            MovimientoInventario.articulo_id == det.articulo_id,
+            MovimientoInventario.equipo_id.is_(None),
+            MovimientoInventario.sucursal_id == venta.sucursal_id,
+        )
+        .scalar()
+        or 0
+    )
+    if delta > 0 and stock_actual < delta:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Stock insuficiente en sucursal para '{det.descripcion}' (disponible: {stock_actual}, requerido: {delta}).",
+        )
+
+    det.cantidad = int(datos.nueva_cantidad)
+    bd.add(
+        MovimientoInventario(
+            tipo=TipoMovimientoInventario.VENTA.value if delta > 0 else TipoMovimientoInventario.AJUSTE_POSITIVO.value,
+            articulo_id=det.articulo_id,
+            equipo_id=None,
+            sucursal_id=venta.sucursal_id,
+            cantidad=-delta,
+            costo_unitario_usd=Decimal("0.00"),
+            documento_ref=venta.numero_venta,
+            motivo=f"Corrección {venta.numero_venta}: {datos.motivo.strip()} ({cantidad_anterior} → {datos.nueva_cantidad})",
+            usuario_id=usuario_actual.id,
+        )
+    )
+
+    from app.rutas.administracion import registrar_auditoria
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "VENTAS",
+        "AJUSTAR_CANTIDAD_OBSEQUIO",
+        venta.numero_venta,
+        {"detalle_id": det.id, "descripcion": det.descripcion, "cantidad": cantidad_anterior},
+        {"detalle_id": det.id, "descripcion": det.descripcion, "cantidad": datos.nueva_cantidad, "motivo": datos.motivo},
+    )
+    bd.commit()
+
+    return {
+        "ok": True,
+        "venta_id": venta.id,
+        "numero_venta": venta.numero_venta,
+        "detalle_id": det.id,
+        "descripcion": det.descripcion,
+        "cantidad_anterior": cantidad_anterior,
+        "cantidad_nueva": int(datos.nueva_cantidad),
+        "stock_anterior_sede": stock_actual,
+        "stock_nuevo_sede": stock_actual - delta,
+    }
+
+
 @enrutador.post("/ventas/{venta_id}/anular")
 def anular_venta(
     venta_id: int,
