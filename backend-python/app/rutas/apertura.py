@@ -2581,3 +2581,348 @@ def conciliar_efectivo_dic_2026(
             "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
         },
     }
+
+
+@enrutador.post("/conciliar-yeremy-dic-2026")
+def conciliar_yeremy_dic_2026(
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Conciliación integral e idempotente de Yeremy Bonilla (diciembre 2026):
+    1. Normaliza los 5 equipos sin flag de consignación y devuelve los 24 Dell 3551 a DEVUELTO_CONSIGNANTE
+       ($7,920.00 = 24 × $330) con Acta PDF DEV-CONS-20261215-0001.
+    2. Reclasifica Pago #100 ($300 Cash del 05/12) de Adelanto de Sueldo a Abono CxP Yeremi (sin duplicar caja).
+    3. Registra los 4 abonos en Binance USDT ($1,000 + $150 + $150 + $193.19 = $1,493.19).
+    4. Deja la CxP Apertura Yeremi ($9,713.19) en $0.00 (PAGADA).
+    5. Registra la MacBook Pro ($1,670.00 del 05/12) como CxC a Yeremy Bonilla.
+    """
+    import json
+    from sqlalchemy import or_
+    from sqlalchemy.orm import joinedload
+    from app.modelos_administracion import AuditLog, PrestamoPersonal
+    from app.modelos_contabilidad import AsientoContable
+    from app.modelos_logistica import HistorialProcesoEquipo
+    from app.rutas.contabilidad import obtener_balance_general
+
+    seriales_24 = [
+        "DGJF7D3", "FWPSM53", "B0N24D3", "GT9Q8D3", "1MTTZ33", "92QL3D3",
+        "6JGD7D3", "7R16M53", "G9CC6D3", "7M9RM53", "8JMWM53", "548V8D3",
+        "7SWT8D3", "HPBSM53", "4YMTZ33", "460LM53", "1B696D3", "314Y8D3",
+        "CK3B6D3", "7DXW8D3", "B5QSM53", "8XN5M53", "HNBSM53", "5VFV8D3",
+    ]
+    codigo_acta = "DEV-CONS-20261215-0001"
+    fecha_dev = date(2026, 12, 15)
+    acciones: list[str] = []
+
+    # 1. Devolver los 24 equipos Dell 3551 a DEVUELTO_CONSIGNANTE
+    equipos_24 = (
+        bd.query(Equipo)
+        .options(joinedload(Equipo.ubicacion))
+        .filter(func.upper(Equipo.serial).in_(seriales_24))
+        .all()
+    )
+    resumen_eqs: list[dict[str, Any]] = []
+    devueltos_ahora = 0
+    for eq in equipos_24:
+        if not bool(eq.es_consignacion):
+            eq.es_consignacion = True
+            eq.consignante_nombre = "Jeremy"
+            eq.costo_acordado_usd = Decimal("330.00")
+            if not eq.costo_compra_usd or Decimal(eq.costo_compra_usd) <= 0:
+                eq.costo_compra_usd = Decimal("330.00")
+        estado_prev = eq.estado
+        if eq.estado != EstadoEquipo.DEVUELTO_CONSIGNANTE.value:
+            eq.estado = EstadoEquipo.DEVUELTO_CONSIGNANTE.value
+            nota_dev = f"Devuelto al consignante ({codigo_acta}): Devolución de 24 Laptops Dell 3551 i5 10th 8/256 sin cargador"
+            eq.nota = f"{eq.nota} | {nota_dev}".strip(" |") if eq.nota else nota_dev
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.AJUSTE_NEGATIVO.value,
+                    articulo_id=None,
+                    equipo_id=eq.id,
+                    sucursal_id=eq.ubicacion_id,
+                    cantidad=-1,
+                    costo_unitario_usd=Decimal("0.00"),
+                    documento_ref=codigo_acta,
+                    motivo=nota_dev,
+                    usuario_id=usuario_actual.id,
+                )
+            )
+            bd.add(
+                HistorialProcesoEquipo(
+                    equipo_id=eq.id,
+                    estado_anterior=estado_prev,
+                    estado_nuevo=EstadoEquipo.DEVUELTO_CONSIGNANTE.value,
+                    usuario_id=usuario_actual.id,
+                    nota=nota_dev,
+                )
+            )
+            devueltos_ahora += 1
+        resumen_eqs.append(
+            {
+                "id": eq.id,
+                "serial": eq.serial,
+                "modelo": eq.modelo or "",
+                "configuracion": eq.configuracion or "",
+                "ubicacion": eq.ubicacion.nombre if eq.ubicacion else "",
+                "consignante_nombre": "Yeremy Bonilla",
+                "estado_anterior": estado_prev,
+                "costo_acordado_usd": 330.0,
+            }
+        )
+
+    if devueltos_ahora > 0:
+        acciones.append(f"Devueltos {devueltos_ahora} equipos a DEVUELTO_CONSIGNANTE ({codigo_acta})")
+
+    aud_ex = (
+        bd.query(AuditLog)
+        .filter(
+            AuditLog.accion == "DEVOLVER_CONSIGNACION",
+            AuditLog.entidad_id == codigo_acta,
+        )
+        .first()
+    )
+    if aud_ex is None:
+        bd.add(
+            AuditLog(
+                usuario_id=usuario_actual.id,
+                usuario_nombre=usuario_actual.nombre,
+                rol=usuario_actual.rol,
+                modulo="CONSIGNACIONES",
+                accion="DEVOLVER_CONSIGNACION",
+                entidad_id=codigo_acta,
+                datos_anteriores_json=json.dumps({"cantidad": len(resumen_eqs)}, ensure_ascii=False),
+                datos_nuevos_json=json.dumps(
+                    {
+                        "codigo_acta": codigo_acta,
+                        "fecha": fecha_dev.isoformat(),
+                        "consignante_nombre": "Yeremy Bonilla",
+                        "motivo": "Devolución de 24 Laptops Dell 3551 i5 10th 8/256 sin cargador ($7,920.00)",
+                        "recibido_por": "Yeremy Bonilla",
+                        "entregado_por": usuario_actual.nombre,
+                        "cantidad_equipos": len(resumen_eqs),
+                        "equipos": resumen_eqs,
+                    },
+                    default=str,
+                    ensure_ascii=False,
+                ),
+            )
+        )
+        acciones.append(f"Acta PDF generada: {codigo_acta}")
+
+    # 2. Localizar CxP Apertura Yeremi ($9,713.19)
+    cxp_y = (
+        bd.query(CuentaPorPagar)
+        .filter(CuentaPorPagar.referencia == "APERTURA-CXP-YEREMI-20261201")
+        .first()
+    )
+    if cxp_y is None:
+        raise HTTPException(status_code=404, detail="CxP APERTURA-CXP-YEREMI-20261201 no encontrada.")
+
+    asiento_dev_ex = (
+        bd.query(AsientoContable)
+        .filter(AsientoContable.origen_id == codigo_acta)
+        .first()
+    )
+    if asiento_dev_ex is None:
+        crear_asiento_contable(
+            bd=bd,
+            usuario=usuario_actual,
+            fecha_op=fecha_dev,
+            descripcion="Devolución de 24 Laptops Dell 3551 en consignación a Yeremy Bonilla ($7,920.00)",
+            origen_tipo="DEVOLUCION_CONSIGNACION",
+            origen_id=codigo_acta,
+            lineas=[
+                {"cuenta_codigo": "2.1.01", "debe_usd": Decimal("7920.00"), "haber_usd": Decimal("0"), "nota": "Rebaja CxP Yeremi por 24 Dell 3551 devueltas"},
+                {"cuenta_codigo": "3.1.01", "debe_usd": Decimal("0"), "haber_usd": Decimal("7920.00"), "nota": "Ajuste apertura consignaciones devueltas"},
+            ],
+        )
+        acciones.append("Asiento devolución 24 equipos ($7,920.00) registrado")
+
+    # 3. Reclasificar Pago #100 ($300 Cash del 05/12) de Adelanto de Sueldo a Abono CxP Yeremi
+    prestamo_y = (
+        bd.query(PrestamoPersonal)
+        .filter(PrestamoPersonal.referencia == "CASH-ADEL-YEREMY-051226")
+        .first()
+    )
+    if prestamo_y is not None and prestamo_y.estado != "ANULADO":
+        prestamo_y.estado = "ANULADO"
+        prestamo_y.saldo_pendiente_usd = Decimal("0.00")
+        prestamo_y.nota = "Reclasificado a Abono Cash CxP Yeremi (05/12/2026 · $300.00)"
+        acciones.append(f"PrestamoPersonal #{prestamo_y.id} ($300) anulado por reclasificación a CxP")
+
+    pago_100 = (
+        bd.query(Pago)
+        .filter(
+            or_(
+                Pago.id == 100,
+                Pago.referencia == "CASH-ADEL-YEREMY-051226",
+            )
+        )
+        .first()
+    )
+    if pago_100 is not None and pago_100.origen_tipo != "PAGO_CXP":
+        pago_100.origen_tipo = "PAGO_CXP"
+        pago_100.origen_id = cxp_y.id
+        pago_100.categoria = "Abono CxP · Yeremi"
+        pago_100.referencia = "CASH-CXP-YEREMY-051226"
+        pago_100.nota = "ABONO EN CASH A CXP YEREMY (05/12/2026 · reclasificado desde adelanto)"
+        acciones.append("Pago #100 ($300 Cash) reclasificado a Abono CxP Yeremi sin duplicar caja")
+
+    # 4. Registrar los 4 abonos en USDT desde Binance (idempotentes por referencia)
+    inst_binance = (
+        bd.query(InstrumentoFinanciero)
+        .filter(func.lower(InstrumentoFinanciero.nombre).like("%binance%"))
+        .first()
+    )
+    if inst_binance is None:
+        raise HTTPException(status_code=404, detail="Instrumento Binance no encontrado.")
+
+    abonos_usdt = [
+        {"fecha": date(2026, 12, 2), "monto": Decimal("1000.00"), "ref": "309760", "nota": "ABONO EN USDT CXP YEREMY"},
+        {"fecha": date(2026, 12, 9), "monto": Decimal("150.00"), "ref": "169984", "nota": "ABONO EN USDT CXP YEREMY"},
+        {"fecha": date(2026, 12, 9), "monto": Decimal("150.00"), "ref": "262080", "nota": "ABONO EN USDT CXP YEREMY"},
+        {"fecha": date(2026, 12, 15), "monto": Decimal("193.19"), "ref": "338624", "nota": "PAGO FINAL CXP YEREMY EN USDT"},
+    ]
+    for ab in abonos_usdt:
+        ex_p = (
+            bd.query(Pago)
+            .filter(
+                Pago.instrumento_id == inst_binance.id,
+                Pago.referencia == ab["ref"],
+                Pago.anulado.is_(False),
+            )
+            .first()
+        )
+        if ex_p is None:
+            p_new = Pago(
+                fecha=ab["fecha"],
+                tipo_movimiento=TipoMovimientoPago.EGRESO.value,
+                instrumento_id=inst_binance.id,
+                moneda="USDT",
+                monto_moneda_origen=ab["monto"],
+                tasa_aplicada=Decimal("1.0000"),
+                usd_nominal=ab["monto"],
+                usd_real=ab["monto"],
+                referencia=ab["ref"],
+                categoria="Abono CxP · Yeremi",
+                nota=ab["nota"],
+                origen_tipo="PAGO_CXP",
+                origen_id=cxp_y.id,
+                registrado_por_id=usuario_actual.id,
+            )
+            bd.add(p_new)
+            bd.flush()
+            crear_asiento_contable(
+                bd=bd,
+                usuario=usuario_actual,
+                fecha_op=ab["fecha"],
+                descripcion=f"{ab['nota']} (Ref {ab['ref']})",
+                origen_tipo="PAGO_CXP",
+                origen_id=f"CXP-YEREMY-{ab['ref']}",
+                lineas=[
+                    {"cuenta_codigo": "2.1.01", "debe_usd": ab["monto"], "haber_usd": Decimal("0"), "nota": f"Abono CxP Yeremi Ref {ab['ref']}"},
+                    {"cuenta_codigo": "1.1.01", "debe_usd": Decimal("0"), "haber_usd": ab["monto"], "nota": f"Salida Binance USDT Ref {ab['ref']}"},
+                ],
+            )
+            acciones.append(f"Abono Binance ${ab['monto']} (Ref {ab['ref']}) registrado")
+
+    # 5. Saldar CxP Yeremi ($9,713.19 - $7,920.00 - $300.00 - $1,493.19 = $0.00)
+    cxp_y.monto_pendiente_usd = Decimal("0.00")
+    cxp_y.estado = "PAGADA"
+
+    # 6. Registrar CxC MacBook Pro ($1,670.00 del 05/12/2026) a Yeremy Bonilla
+    terc_y = (
+        bd.query(Tercero)
+        .filter(func.lower(Tercero.nombre).like("%yeremy%"))
+        .first()
+    )
+    if terc_y is None:
+        terc_y = Tercero(
+            nombre="YEREMY BONILLA",
+            tipo=TipoTercero.CLIENTE.value,
+            documento="V-30603783",
+            activo=True,
+        )
+        bd.add(terc_y)
+        bd.flush()
+
+    ref_mac = "CXC-MACBOOK-YEREMY-20261205"
+    cxc_mac = (
+        bd.query(CuentaPorCobrar)
+        .filter(CuentaPorCobrar.nro_nota_anterior == ref_mac)
+        .first()
+    )
+    if cxc_mac is None:
+        cxc_mac = CuentaPorCobrar(
+            venta_id=None,
+            tipo=TipoCuentaPorCobrar.CLIENTE.value,
+            cliente_id=terc_y.id,
+            nro_nota_anterior=ref_mac,
+            fecha_venta_original=date(2026, 12, 5),
+            monto_original_usd=Decimal("1670.00"),
+            saldo_pendiente_usd=Decimal("1670.00"),
+            observaciones="MACBOOK PRO - LAPTOP ASIGNADA A YEREMY (05/12/2026) · Parte de pago cuenta por cobrar",
+            estado=EstadoCuentaPorCobrar.PENDIENTE.value,
+        )
+        bd.add(cxc_mac)
+        bd.flush()
+        crear_asiento_contable(
+            bd=bd,
+            usuario=usuario_actual,
+            fecha_op=date(2026, 12, 5),
+            descripcion="CxC MacBook Pro asignada a Yeremy Bonilla ($1,670.00)",
+            origen_tipo="CXC_YEREMY",
+            origen_id=ref_mac,
+            lineas=[
+                {"cuenta_codigo": "1.1.02", "debe_usd": Decimal("1670.00"), "haber_usd": Decimal("0"), "nota": "CxC MacBook Pro Yeremy Bonilla"},
+                {"cuenta_codigo": "3.1.01", "debe_usd": Decimal("0"), "haber_usd": Decimal("1670.00"), "nota": "Contrapartida asignación MacBook Pro Yeremy"},
+            ],
+        )
+        acciones.append("CxC MacBook Pro Yeremy Bonilla ($1,670.00) registrada")
+
+    bd.commit()
+
+    def _saldo_inst_y(inst: InstrumentoFinanciero) -> float:
+        pagos_i = (
+            bd.query(Pago)
+            .filter(Pago.instrumento_id == inst.id, Pago.anulado.is_(False))
+            .all()
+        )
+        neto = Decimal("0")
+        for p in pagos_i:
+            m = Decimal(p.monto_moneda_origen or 0)
+            neto += m if p.tipo_movimiento == TipoMovimientoPago.INGRESO.value else -m
+        return float(_q2(Decimal(inst.saldo_inicial or 0) + neto))
+
+    inst_admin = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.id == 5).first()
+    bal = obtener_balance_general(_usuario=usuario_actual, bd=bd)
+    return {
+        "ok": True,
+        "acciones": acciones,
+        "equipos_devueltos_total": len(resumen_eqs),
+        "codigo_acta": codigo_acta,
+        "acta_pdf_url": f"/api/admin/cxp/consignaciones/acta-devolucion/{codigo_acta}/pdf",
+        "cxp_yeremi": {
+            "id": cxp_y.id,
+            "monto_original_usd": float(cxp_y.monto_original_usd),
+            "monto_pendiente_usd": float(cxp_y.monto_pendiente_usd),
+            "estado": cxp_y.estado,
+        },
+        "cxc_macbook_yeremy": {
+            "id": cxc_mac.id,
+            "cliente": terc_y.nombre,
+            "monto_original_usd": float(cxc_mac.monto_original_usd),
+            "saldo_pendiente_usd": float(cxc_mac.saldo_pendiente_usd),
+            "estado": cxc_mac.estado,
+        },
+        "saldos_actualizados": {
+            "binance_usdt": _saldo_inst_y(inst_binance),
+            "efectivo_admin_usd": _saldo_inst_y(inst_admin) if inst_admin else None,
+        },
+        "balance_general": {
+            "ecuacion_cuadrada": bal["ecuacion_cuadrada"],
+            "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
+        },
+    }
