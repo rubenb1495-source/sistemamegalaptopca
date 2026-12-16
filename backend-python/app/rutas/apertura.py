@@ -2600,8 +2600,9 @@ def conciliar_yeremy_dic_2026(
     import json
     from sqlalchemy import or_
     from sqlalchemy.orm import joinedload
-    from app.modelos_administracion import AuditLog, PrestamoPersonal
+    from app.modelos_admin import AuditLog, PrestamoPersonal
     from app.modelos_contabilidad import AsientoContable
+    from app.modelos_finanzas import CuentaPorPagar
     from app.modelos_logistica import HistorialProcesoEquipo
     from app.rutas.contabilidad import obtener_balance_general
 
@@ -2802,7 +2803,6 @@ def conciliar_yeremy_dic_2026(
                 instrumento_id=inst_binance.id,
                 moneda="USDT",
                 monto_moneda_origen=ab["monto"],
-                tasa_aplicada=Decimal("1.0000"),
                 usd_nominal=ab["monto"],
                 usd_real=ab["monto"],
                 referencia=ab["ref"],
@@ -2810,7 +2810,7 @@ def conciliar_yeremy_dic_2026(
                 nota=ab["nota"],
                 origen_tipo="PAGO_CXP",
                 origen_id=cxp_y.id,
-                registrado_por_id=usuario_actual.id,
+                verificado_por_id=usuario_actual.id,
             )
             bd.add(p_new)
             bd.flush()
