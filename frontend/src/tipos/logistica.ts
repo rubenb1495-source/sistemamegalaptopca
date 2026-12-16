@@ -21,7 +21,8 @@ export type EstadoEquipo =
   | "EN_GARANTIA"
   | "HOSPITAL"
   | "CEMENTERIO"
-  | "VENDIDO";
+  | "VENDIDO"
+  | "DEVUELTO_CONSIGNANTE";
 export type EstadoTraslado = "EN_TRANSITO" | "RECIBIDO" | "ANULADO";
 export type TipoAjuste = "BAJA_EQUIPO" | "CORRECCION_MAS" | "CORRECCION_MENOS";
 export type EstadoAjuste = "PENDIENTE" | "APROBADO" | "RECHAZADO";

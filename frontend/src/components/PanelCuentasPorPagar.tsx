@@ -7,11 +7,18 @@ import {
   ChevronDown,
   ChevronUp,
   CreditCard,
+  FileDown,
   Handshake,
   RefreshCw,
+  Undo2,
   X,
 } from "lucide-react";
-import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
+import {
+  descargarPdfApi,
+  ErrorApi,
+  formatearUsd,
+  solicitarApi,
+} from "@/servicios/api";
 
 interface InstrumentoBasico {
   id: number;
@@ -35,15 +42,37 @@ interface AbonoConsignacionItem {
   nota: string;
 }
 
+interface EquipoConsignacionStock {
+  id: number;
+  serial: string;
+  modelo: string;
+  configuracion?: string;
+  estado: string;
+  ubicacion: string;
+  costo_acordado_usd: number;
+}
+
+interface EquipoConsignacionDevuelto {
+  id: number;
+  serial: string;
+  modelo: string;
+  ubicacion: string;
+  costo_acordado_usd: number;
+  nota: string;
+}
+
 interface ConsignacionCxP {
   consignante_nombre: string;
   equipos_vendidos_count: number;
   equipos_en_stock_count: number;
+  equipos_devueltos_count?: number;
   total_acordado_usd: number;
   total_abonado_usd: number;
   saldo_pendiente_usd: number;
-  estado: "PENDIENTE" | "PARCIAL" | "PAGADA" | "EN_STOCK" | string;
+  estado: "PENDIENTE" | "PARCIAL" | "PAGADA" | "EN_STOCK" | "DEVUELTO" | string;
   equipos_vendidos: EquipoConsignacionVendido[];
+  equipos_en_stock?: EquipoConsignacionStock[];
+  equipos_devueltos?: EquipoConsignacionDevuelto[];
   abonos: AbonoConsignacionItem[];
 }
 
@@ -92,6 +121,71 @@ export default function PanelCuentasPorPagar({
   const [referencia, setReferencia] = useState("");
   const [nota, setNota] = useState("");
   const [procesando, setProcesando] = useState(false);
+
+  // Modal devolución de equipos en consignación
+  const [modalDevolver, setModalDevolver] = useState<ConsignacionCxP | null>(null);
+  const [idsDevolver, setIdsDevolver] = useState<number[]>([]);
+  const [motivoDevolucion, setMotivoDevolucion] = useState("Devolución de equipos en consignación");
+  const [recibidoPor, setRecibidoPor] = useState("");
+  const [devolviendo, setDevolviendo] = useState(false);
+  const [ultimaActaPdf, setUltimaActaPdf] = useState<{ codigo: string; url: string } | null>(null);
+
+  const abrirModalDevolver = (c: ConsignacionCxP) => {
+    setError(null);
+    setExito(null);
+    setModalDevolver(c);
+    setIdsDevolver([]);
+    setMotivoDevolucion("Devolución de equipos en consignación");
+    setRecibidoPor(c.consignante_nombre);
+  };
+
+  const toggleEquipoDevolver = (id: number) => {
+    setIdsDevolver((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const confirmarDevolucion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modalDevolver || idsDevolver.length === 0) {
+      setError("Selecciona al menos un equipo para devolver al consignante.");
+      return;
+    }
+    setDevolviendo(true);
+    setError(null);
+    try {
+      const resp = await solicitarApi<{
+        codigo_acta: string;
+        acta_pdf_url: string;
+        mensaje: string;
+      }>("/api/admin/cxp/consignaciones/devolver", {
+        method: "POST",
+        body: JSON.stringify({
+          equipo_ids: idsDevolver,
+          motivo: motivoDevolucion.trim(),
+          recibido_por: recibidoPor.trim(),
+        }),
+      });
+      setUltimaActaPdf({ codigo: resp.codigo_acta, url: resp.acta_pdf_url });
+      setExito(resp.mensaje);
+      setModalDevolver(null);
+      await cargar();
+      onPagoRegistrado?.();
+      try {
+        await descargarPdfApi(resp.acta_pdf_url, `Acta_Devolucion_${resp.codigo_acta}.pdf`);
+      } catch {
+        // El botón de descarga manual queda visible en el banner de éxito
+      }
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo registrar la devolución de consignación."
+      );
+    } finally {
+      setDevolviendo(false);
+    }
+  };
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -302,6 +396,9 @@ export default function PanelCuentasPorPagar({
                             </span>
                             <span className="text-xs text-slate-500">
                               {c.equipos_vendidos_count} vendido(s) · {c.equipos_en_stock_count} en stock
+                              {(c.equipos_devueltos_count ?? 0) > 0
+                                ? ` · ${c.equipos_devueltos_count} devuelto(s)`
+                                : ""}
                             </span>
                           </div>
                           <div className="flex flex-wrap gap-4 mt-1 text-xs">
@@ -317,7 +414,7 @@ export default function PanelCuentasPorPagar({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
                             onClick={() =>
@@ -328,6 +425,17 @@ export default function PanelCuentasPorPagar({
                             {abierto ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                             Detalle ({c.abonos.length} abonos)
                           </button>
+                          {c.equipos_en_stock_count > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => abrirModalDevolver(c)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold cursor-pointer"
+                              title="Devolver equipos no vendidos al consignante y generar Acta PDF"
+                            >
+                              <Undo2 className="w-3.5 h-3.5" />
+                              Devolver Equipos ({c.equipos_en_stock_count})
+                            </button>
+                          )}
                           {c.saldo_pendiente_usd > 0.01 && (
                             <button
                               type="button"
@@ -546,6 +654,172 @@ export default function PanelCuentasPorPagar({
                   className="px-4 py-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
                 >
                   {procesando ? "Registrando..." : "Confirmar Abono"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Banner descarga rápida de Acta de Devolución recién generada */}
+      {ultimaActaPdf && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900">
+          <span className="font-semibold">
+            Acta de devolución lista: <strong>{ultimaActaPdf.codigo}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              void descargarPdfApi(
+                ultimaActaPdf.url,
+                `Acta_Devolucion_${ultimaActaPdf.codigo}.pdf`
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            Descargar Acta PDF
+          </button>
+        </div>
+      )}
+
+      {/* Modal Devolver Equipos en Consignación */}
+      {modalDevolver && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 backdrop-blur-xs"
+          onClick={() => setModalDevolver(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-2xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between bg-[#152652] px-5 py-4 text-white">
+              <div>
+                <h3 className="text-base font-black flex items-center gap-2">
+                  <Undo2 className="w-5 h-5 text-[#0FA8E0]" />
+                  Devolver Equipos en Consignación — {modalDevolver.consignante_nombre}
+                </h3>
+                <p className="text-xs text-sky-200 mt-0.5">
+                  Solo equipos NO vendidos. Salen del stock sin afectar caja ni CxP y generan Acta PDF.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalDevolver(null)}
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={confirmarDevolucion} className="p-5 overflow-y-auto space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700">
+                  Selecciona los equipos a devolver ({idsDevolver.length} seleccionado(s) de{" "}
+                  {modalDevolver.equipos_en_stock?.length ?? 0})
+                </span>
+                {(modalDevolver.equipos_en_stock?.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const todos = (modalDevolver.equipos_en_stock || []).map((e) => e.id);
+                      setIdsDevolver(idsDevolver.length === todos.length ? [] : todos);
+                    }}
+                    className="text-xs font-bold text-[#1F3673] hover:underline cursor-pointer"
+                  >
+                    {idsDevolver.length === (modalDevolver.equipos_en_stock?.length ?? 0)
+                      ? "Deseleccionar todos"
+                      : "Seleccionar todos"}
+                  </button>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 max-h-60 overflow-y-auto">
+                {(modalDevolver.equipos_en_stock || []).length === 0 ? (
+                  <p className="p-6 text-center text-xs text-slate-500">
+                    No hay equipos en stock pendientes de devolución para este consignante.
+                  </p>
+                ) : (
+                  (modalDevolver.equipos_en_stock || []).map((eq) => {
+                    const marcado = idsDevolver.includes(eq.id);
+                    return (
+                      <label
+                        key={eq.id}
+                        className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs cursor-pointer transition ${
+                          marcado ? "bg-amber-50/80" : "hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={marcado}
+                            onChange={() => toggleEquipoDevolver(eq.id)}
+                            className="h-4 w-4 rounded border-slate-300 text-[#1F3673]"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-mono font-bold text-slate-900">
+                              {eq.serial}{" "}
+                              <span className="font-sans font-semibold text-slate-700">
+                                · {eq.modelo}
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {eq.ubicacion || "Sin sede"} · Estado: {eq.estado}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="font-bold text-slate-700 whitespace-nowrap">
+                          Ref. {formatearUsd(eq.costo_acordado_usd)}
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Recibido por (Consignante / Representante)
+                  </label>
+                  <input
+                    type="text"
+                    value={recibidoPor}
+                    onChange={(e) => setRecibidoPor(e.target.value)}
+                    placeholder="Nombre y cédula de quien retira"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Motivo de devolución
+                  </label>
+                  <input
+                    type="text"
+                    value={motivoDevolucion}
+                    onChange={(e) => setMotivoDevolucion(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalDevolver(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={devolviendo || idsDevolver.length === 0}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  {devolviendo
+                    ? "Procesando devolución..."
+                    : `Confirmar Devolución (${idsDevolver.length}) y Generar Acta PDF`}
                 </button>
               </div>
             </form>

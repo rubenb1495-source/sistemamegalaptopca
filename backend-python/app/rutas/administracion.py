@@ -694,6 +694,7 @@ def listar_cuentas_por_pagar_unificado(
 
     equipos_cons = (
         bd.query(Equipo)
+        .options(joinedload(Equipo.ubicacion))
         .filter(Equipo.es_consignacion.is_(True))
         .order_by(Equipo.id.desc())
         .all()
@@ -718,9 +719,12 @@ def listar_cuentas_por_pagar_unificado(
                 "consignante_nombre": nom,
                 "equipos_vendidos_count": 0,
                 "equipos_en_stock_count": 0,
+                "equipos_devueltos_count": 0,
                 "total_acordado_usd": Decimal("0"),
                 "total_abonado_usd": Decimal("0"),
                 "equipos_vendidos": [],
+                "equipos_en_stock": [],
+                "equipos_devueltos": [],
                 "abonos": [],
             }
         g = grupos[clave]
@@ -736,8 +740,31 @@ def listar_cuentas_por_pagar_unificado(
                     "costo_acordado_usd": _r2(costo),
                 }
             )
+        elif eq.estado == EstadoEquipo.DEVUELTO_CONSIGNANTE.value:
+            g["equipos_devueltos_count"] += 1
+            g["equipos_devueltos"].append(
+                {
+                    "id": eq.id,
+                    "serial": eq.serial,
+                    "modelo": eq.modelo or "",
+                    "ubicacion": eq.ubicacion.nombre if eq.ubicacion else "",
+                    "costo_acordado_usd": _r2(costo),
+                    "nota": eq.nota or "",
+                }
+            )
         elif eq.estado != EstadoEquipo.CEMENTERIO.value:
             g["equipos_en_stock_count"] += 1
+            g["equipos_en_stock"].append(
+                {
+                    "id": eq.id,
+                    "serial": eq.serial,
+                    "modelo": eq.modelo or "",
+                    "configuracion": eq.configuracion or "",
+                    "estado": eq.estado,
+                    "ubicacion": eq.ubicacion.nombre if eq.ubicacion else "",
+                    "costo_acordado_usd": _r2(costo),
+                }
+            )
 
     prefijo_cat = "Abono Consignación · "
     for p in pagos_cons:
@@ -749,9 +776,12 @@ def listar_cuentas_por_pagar_unificado(
                 "consignante_nombre": _norm_consignante(nom_p),
                 "equipos_vendidos_count": 0,
                 "equipos_en_stock_count": 0,
+                "equipos_devueltos_count": 0,
                 "total_acordado_usd": Decimal("0"),
                 "total_abonado_usd": Decimal("0"),
                 "equipos_vendidos": [],
+                "equipos_en_stock": [],
+                "equipos_devueltos": [],
                 "abonos": [],
             }
         monto_p = _q2(Decimal(p.usd_real or p.usd_nominal or 0))
@@ -774,7 +804,7 @@ def listar_cuentas_por_pagar_unificado(
         total_ab = _q2(g["total_abonado_usd"])
         saldo = max(Decimal("0"), _q2(total_ac - total_ab))
         if total_ac <= Decimal("0"):
-            estado = "EN_STOCK"
+            estado = "EN_STOCK" if g["equipos_en_stock_count"] > 0 else "DEVUELTO"
         elif saldo <= Decimal("0.01"):
             estado = "PAGADA"
         elif total_ab > Decimal("0"):
@@ -787,11 +817,14 @@ def listar_cuentas_por_pagar_unificado(
                 "consignante_nombre": g["consignante_nombre"],
                 "equipos_vendidos_count": g["equipos_vendidos_count"],
                 "equipos_en_stock_count": g["equipos_en_stock_count"],
+                "equipos_devueltos_count": g["equipos_devueltos_count"],
                 "total_acordado_usd": _r2(total_ac),
                 "total_abonado_usd": _r2(total_ab),
                 "saldo_pendiente_usd": _r2(saldo),
                 "estado": estado,
                 "equipos_vendidos": g["equipos_vendidos"],
+                "equipos_en_stock": g["equipos_en_stock"],
+                "equipos_devueltos": g["equipos_devueltos"],
                 "abonos": g["abonos"],
             }
         )
@@ -966,6 +999,342 @@ def abonar_consignacion(
         "estado": nuevo_estado,
         "pago_id": pago.id,
     }
+
+
+class DevolverConsignacionEntrada(BaseModel):
+    equipo_ids: list[int] = Field(..., min_length=1)
+    motivo: str = Field(default="Devolución de equipos en consignación", max_length=300)
+    recibido_por: str = Field(default="", max_length=160)
+
+
+@enrutador.post("/cxp/consignaciones/devolver", status_code=status.HTTP_201_CREATED)
+def devolver_equipos_consignacion(
+    datos: DevolverConsignacionEntrada,
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Devuelve uno o varios equipos en consignación (NO vendidos) al consignante.
+    - Cambia el estado a DEVUELTO_CONSIGNANTE (sale del stock/POS).
+    - Registra trazabilidad (MovimientoInventario + HistorialProcesoEquipo) y AuditoriaSistema.
+    - Sin impacto en caja, P&L ni CxP (los equipos no vendidos no generan deuda).
+    """
+    from app.modelos_logistica import (
+        Equipo,
+        EstadoEquipo,
+        HistorialProcesoEquipo,
+        MovimientoInventario,
+        TipoMovimientoInventario,
+    )
+
+    ids_unicos = list(dict.fromkeys(datos.equipo_ids))
+    equipos = (
+        bd.query(Equipo)
+        .options(joinedload(Equipo.ubicacion))
+        .filter(Equipo.id.in_(ids_unicos))
+        .all()
+    )
+    if len(equipos) != len(ids_unicos):
+        encontrados = {e.id for e in equipos}
+        faltantes = [i for i in ids_unicos if i not in encontrados]
+        raise HTTPException(
+            status_code=404,
+            detail=f"Equipo(s) no encontrado(s): {faltantes}.",
+        )
+
+    for eq in equipos:
+        if not bool(eq.es_consignacion):
+            raise HTTPException(
+                status_code=400,
+                detail=f"El equipo {eq.serial} no está registrado en consignación.",
+            )
+        if eq.estado == EstadoEquipo.VENDIDO.value:
+            raise HTTPException(
+                status_code=400,
+                detail=f"El equipo {eq.serial} ya fue VENDIDO y no puede devolverse al consignante.",
+            )
+        if eq.estado == EstadoEquipo.DEVUELTO_CONSIGNANTE.value:
+            raise HTTPException(
+                status_code=400,
+                detail=f"El equipo {eq.serial} ya fue devuelto al consignante anteriormente.",
+            )
+
+    hoy = obtener_fecha_hoy()
+    prefijo = f"DEV-CONS-{hoy.strftime('%Y%m%d')}-"
+    existentes = (
+        bd.query(AuditLog)
+        .filter(
+            AuditLog.accion == "DEVOLVER_CONSIGNACION",
+            AuditLog.entidad_id.like(f"{prefijo}%"),
+        )
+        .count()
+    )
+    codigo_acta = f"{prefijo}{existentes + 1:04d}"
+    motivo_limpio = (datos.motivo or "").strip() or "Devolución de equipos en consignación"
+    recibido_por_limpio = (datos.recibido_por or "").strip()
+
+    consignantes = sorted({_norm_consignante(eq.consignante_nombre) for eq in equipos})
+    consignante_principal = ", ".join(consignantes)
+
+    resumen_equipos: list[dict[str, Any]] = []
+    for eq in equipos:
+        estado_prev = eq.estado
+        eq.estado = EstadoEquipo.DEVUELTO_CONSIGNANTE.value
+        nota_dev = f"Devuelto al consignante ({codigo_acta}): {motivo_limpio}"
+        eq.nota = f"{eq.nota} | {nota_dev}".strip(" |") if eq.nota else nota_dev
+
+        bd.add(
+            MovimientoInventario(
+                tipo=TipoMovimientoInventario.AJUSTE_NEGATIVO.value,
+                articulo_id=None,
+                equipo_id=eq.id,
+                sucursal_id=eq.ubicacion_id,
+                cantidad=-1,
+                costo_unitario_usd=Decimal("0.00"),
+                documento_ref=codigo_acta,
+                motivo=nota_dev,
+                usuario_id=usuario_actual.id,
+            )
+        )
+        bd.add(
+            HistorialProcesoEquipo(
+                equipo_id=eq.id,
+                estado_anterior=estado_prev,
+                estado_nuevo=EstadoEquipo.DEVUELTO_CONSIGNANTE.value,
+                usuario_id=usuario_actual.id,
+                nota=nota_dev,
+            )
+        )
+        resumen_equipos.append(
+            {
+                "id": eq.id,
+                "serial": eq.serial,
+                "modelo": eq.modelo or "",
+                "configuracion": eq.configuracion or "",
+                "ubicacion": eq.ubicacion.nombre if eq.ubicacion else "",
+                "consignante_nombre": _norm_consignante(eq.consignante_nombre),
+                "estado_anterior": estado_prev,
+                "costo_acordado_usd": _r2(Decimal(eq.costo_acordado_usd or eq.costo_compra_usd or 0)),
+            }
+        )
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "CONSIGNACIONES",
+        "DEVOLVER_CONSIGNACION",
+        codigo_acta,
+        datos_anteriores={
+            "equipos": [{"id": r["id"], "serial": r["serial"], "estado": r["estado_anterior"]} for r in resumen_equipos]
+        },
+        datos_nuevos={
+            "codigo_acta": codigo_acta,
+            "fecha": hoy.isoformat(),
+            "consignante_nombre": consignante_principal,
+            "motivo": motivo_limpio,
+            "recibido_por": recibido_por_limpio or consignante_principal,
+            "entregado_por": usuario_actual.nombre,
+            "cantidad_equipos": len(resumen_equipos),
+            "equipos": resumen_equipos,
+        },
+    )
+    bd.commit()
+
+    return {
+        "ok": True,
+        "codigo_acta": codigo_acta,
+        "fecha": hoy.isoformat(),
+        "consignante_nombre": consignante_principal,
+        "cantidad_devuelta": len(resumen_equipos),
+        "equipos": resumen_equipos,
+        "acta_pdf_url": f"/api/admin/cxp/consignaciones/acta-devolucion/{codigo_acta}/pdf",
+        "mensaje": f"Se devolvieron {len(resumen_equipos)} equipo(s) en consignación ({codigo_acta}).",
+    }
+
+
+@enrutador.get("/cxp/consignaciones/acta-devolucion/{codigo_acta}/pdf")
+def descargar_acta_devolucion_consignacion_pdf(
+    codigo_acta: str,
+    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> StreamingResponse:
+    """Genera el Acta de Devolución de Equipos en Consignación (PDF) con firmas."""
+    import io
+    import json
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import inch
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from app.core.brand import MARCA_MEGALAPTOP as EMPRESA
+
+    aud = (
+        bd.query(AuditLog)
+        .filter(
+            AuditLog.accion == "DEVOLVER_CONSIGNACION",
+            AuditLog.entidad_id == codigo_acta,
+        )
+        .order_by(AuditLog.id.desc())
+        .first()
+    )
+    if aud is None or not aud.datos_nuevos_json:
+        raise HTTPException(status_code=404, detail=f"Acta de devolución '{codigo_acta}' no encontrada.")
+
+    payload = json.loads(aud.datos_nuevos_json) if isinstance(aud.datos_nuevos_json, str) else aud.datos_nuevos_json
+    equipos = payload.get("equipos") or []
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=letter,
+        leftMargin=0.6 * inch,
+        rightMargin=0.6 * inch,
+        topMargin=0.55 * inch,
+        bottomMargin=0.65 * inch,
+        title=f"Acta Devolucion Consignacion {codigo_acta}",
+    )
+    base = getSampleStyleSheet()
+    azul_osc = colors.HexColor("#152652")
+    azul_pri = colors.HexColor("#1F3673")
+    cyan = colors.HexColor("#0FA8E0")
+
+    st_title = ParagraphStyle("T", parent=base["Heading1"], fontName="Helvetica-Bold", fontSize=14, textColor=colors.white, leading=17)
+    st_sub = ParagraphStyle("S", parent=base["Normal"], fontName="Helvetica", fontSize=8.5, textColor=colors.HexColor("#CBE8F6"))
+    st_body = ParagraphStyle("B", parent=base["Normal"], fontName="Helvetica", fontSize=8.8, leading=12, textColor=colors.HexColor("#1E293B"))
+    st_hdr = ParagraphStyle("H", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=8.2, textColor=colors.white)
+    st_cell = ParagraphStyle("C", parent=base["Normal"], fontName="Helvetica", fontSize=8.2, leading=11, textColor=colors.HexColor("#1E293B"))
+
+    elems = []
+    hdr_tbl = Table(
+        [
+            [
+                Paragraph(f"{EMPRESA['razon_social']}  ·  ACTA DE DEVOLUCIÓN DE CONSIGNACIÓN", st_title),
+            ],
+            [
+                Paragraph(
+                    f"RIF: {EMPRESA['rif']}  ·  Acta N°: {codigo_acta}  ·  Fecha: {payload.get('fecha', '')}",
+                    st_sub,
+                )
+            ],
+        ],
+        colWidths=[7.3 * inch],
+    )
+    hdr_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), azul_osc),
+                ("LEFTPADDING", (0, 0), (-1, -1), 12),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 12),
+                ("TOPPADDING", (0, 0), (-1, 0), 10),
+                ("BOTTOMPADDING", (0, -1), (-1, -1), 10),
+                ("LINEBELOW", (0, -1), (-1, -1), 3, cyan),
+            ]
+        )
+    )
+    elems.append(hdr_tbl)
+    elems.append(Spacer(1, 10))
+
+    meta_tbl = Table(
+        [
+            [
+                Paragraph(f"<b>Consignante:</b> {payload.get('consignante_nombre', '')}", st_body),
+                Paragraph(f"<b>Cantidad de equipos:</b> {len(equipos)}", st_body),
+            ],
+            [
+                Paragraph(f"<b>Entregado por:</b> {payload.get('entregado_por', '')}", st_body),
+                Paragraph(f"<b>Recibido por:</b> {payload.get('recibido_por', '')}", st_body),
+            ],
+            [
+                Paragraph(f"<b>Motivo:</b> {payload.get('motivo', '')}", st_body),
+                Paragraph("<b>Impacto CxP / Contable:</b> Sin deuda (equipos no vendidos)", st_body),
+            ],
+        ],
+        colWidths=[3.65 * inch, 3.65 * inch],
+    )
+    meta_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    elems.append(meta_tbl)
+    elems.append(Spacer(1, 10))
+
+    filas = [
+        [
+            Paragraph("#", st_hdr),
+            Paragraph("Serial", st_hdr),
+            Paragraph("Modelo / Especificaciones", st_hdr),
+            Paragraph("Sede Origen", st_hdr),
+            Paragraph("Ref. Acordado", st_hdr),
+        ]
+    ]
+    for idx, eq in enumerate(equipos, 1):
+        modelo_txt = f"<b>{eq.get('modelo', '')}</b>"
+        if eq.get("configuracion"):
+            modelo_txt += f"<br/><font size='7.5' color='#475569'>{eq.get('configuracion', '')}</font>"
+        filas.append(
+            [
+                Paragraph(str(idx), st_cell),
+                Paragraph(f"<b>{eq.get('serial', '')}</b>", st_cell),
+                Paragraph(modelo_txt, st_cell),
+                Paragraph(eq.get("ubicacion", ""), st_cell),
+                Paragraph(f"${float(eq.get('costo_acordado_usd') or 0):,.2f}", st_cell),
+            ]
+        )
+
+    t_eq = Table(filas, colWidths=[0.4 * inch, 1.45 * inch, 3.15 * inch, 1.35 * inch, 0.95 * inch], repeatRows=1)
+    t_eq.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), azul_pri),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
+            ]
+        )
+    )
+    elems.append(t_eq)
+    elems.append(Spacer(1, 24))
+
+    elems.append(
+        Paragraph(
+            "Se hace constar la entrega física conforme de los equipos listados anteriormente, "
+            "quedando liberados del inventario de consignación de MegaLaptop C.A. sin saldo pendiente por ellos.",
+            st_body,
+        )
+    )
+    elems.append(Spacer(1, 28))
+
+    firmas = Table(
+        [
+            [
+                Paragraph("________________________________________<br/><b>Entregado por (MegaLaptop C.A.)</b><br/>" + str(payload.get("entregado_por", "")), st_cell),
+                Paragraph("________________________________________<br/><b>Recibido Conforme (Consignante)</b><br/>" + str(payload.get("recibido_por", "")), st_cell),
+            ]
+        ],
+        colWidths=[3.65 * inch, 3.65 * inch],
+    )
+    firmas.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6)]))
+    elems.append(firmas)
+
+    doc.build(elems)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="Acta_Devolucion_{codigo_acta}.pdf"'},
+    )
 
 
 # ---------------- 2. Fiscal y Tributario (Libros IVA, Retenciones, Obligaciones) ----------------

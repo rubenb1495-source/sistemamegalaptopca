@@ -1045,6 +1045,49 @@ export default function PaginaInventario() {
                             <QrCode className="w-3 h-3" />
                             Final
                           </button>
+                          {(esDireccion || usuario?.rol === "ADMINISTRACION") &&
+                            eq.es_consignacion &&
+                            eq.estado !== "VENDIDO" &&
+                            eq.estado !== "DEVUELTO_CONSIGNANTE" && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const motivo = window.prompt(
+                                    `Devolver equipo en consignación ${eq.serial} (${eq.modelo}) a ${eq.consignante_nombre || "consignante"}.\nIndica el motivo:`,
+                                    "Devolución de equipo en consignación"
+                                  );
+                                  if (motivo === null) return;
+                                  try {
+                                    setError(null);
+                                    const res = await solicitarApi<{
+                                      codigo_acta: string;
+                                      acta_pdf_url: string;
+                                      mensaje: string;
+                                    }>("/api/admin/cxp/consignaciones/devolver", {
+                                      method: "POST",
+                                      body: JSON.stringify({
+                                        equipo_ids: [eq.id],
+                                        motivo: motivo.trim() || "Devolución de equipo en consignación",
+                                        recibido_por: eq.consignante_nombre || "",
+                                      }),
+                                    });
+                                    setExito(res.mensaje);
+                                    await cargarTodo();
+                                    await abrirPdfEnPestanaApi(res.acta_pdf_url);
+                                  } catch (err) {
+                                    setError(
+                                      err instanceof ErrorApi
+                                        ? err.message
+                                        : "No se pudo devolver el equipo en consignación."
+                                    );
+                                  }
+                                }}
+                                title="Devolver este equipo al consignante y emitir Acta PDF"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-600 hover:text-white text-xs font-bold cursor-pointer"
+                              >
+                                Devolver Consig.
+                              </button>
+                            )}
                           {esDireccion && (
                             <button
                               type="button"

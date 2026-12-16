@@ -65,6 +65,7 @@ class EstadoEquipo(str, Enum):
     HOSPITAL = "HOSPITAL"
     CEMENTERIO = "CEMENTERIO"
     VENDIDO = "VENDIDO"
+    DEVUELTO_CONSIGNANTE = "DEVUELTO_CONSIGNANTE"
 
 
 class TipoMovimientoInventario(str, Enum):
