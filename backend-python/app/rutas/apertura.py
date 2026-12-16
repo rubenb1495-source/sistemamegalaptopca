@@ -2585,7 +2585,7 @@ def conciliar_efectivo_dic_2026(
 
 @enrutador.post("/conciliar-yeremy-dic-2026")
 def conciliar_yeremy_dic_2026(
-    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION)),
+    usuario_actual: Usuario = Depends(requerir_admin),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     """
