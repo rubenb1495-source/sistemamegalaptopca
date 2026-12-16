@@ -2603,7 +2603,7 @@ def conciliar_yeremy_dic_2026(
     from app.modelos_admin import AuditLog, PrestamoPersonal
     from app.modelos_contabilidad import AsientoContable
     from app.modelos_finanzas import CuentaPorPagar
-    from app.modelos_logistica import HistorialProcesoEquipo
+    from app.modelos_logistica import EstadoEquipo, HistorialProcesoEquipo
     from app.rutas.contabilidad import obtener_balance_general
 
     seriales_24 = [
