@@ -45,13 +45,44 @@ def _q4(valor: Decimal) -> Decimal:
     return valor.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
 
-def _obtener_tasas_vigentes(bd: Session, fecha_op: date) -> tuple[Decimal, Decimal]:
+def _obtener_tasa_por_fecha_detalle(bd: Session, fecha_op: date) -> tuple[Decimal, Decimal, date | None, bool]:
+    """Busca la tasa exacta de `fecha_op`; si no existe, usa la última vigente <= `fecha_op`."""
     tasa = bd.query(TasaDiaria).filter(TasaDiaria.fecha == fecha_op).first()
+    if tasa is not None:
+        return Decimal(tasa.tasa_bcv or 0), Decimal(tasa.tasa_usdt or 0), tasa.fecha, True
+    tasa = (
+        bd.query(TasaDiaria)
+        .filter(TasaDiaria.fecha <= fecha_op)
+        .order_by(TasaDiaria.fecha.desc())
+        .first()
+    )
     if tasa is None:
-        tasa = bd.query(TasaDiaria).order_by(TasaDiaria.fecha.desc()).first()
+        tasa = bd.query(TasaDiaria).order_by(TasaDiaria.fecha.asc()).first()
     if tasa is None:
-        return Decimal("0"), Decimal("0")
-    return Decimal(tasa.tasa_bcv or 0), Decimal(tasa.tasa_usdt or 0)
+        return Decimal("0"), Decimal("0"), None, False
+    return Decimal(tasa.tasa_bcv or 0), Decimal(tasa.tasa_usdt or 0), tasa.fecha, False
+
+
+def _obtener_tasas_vigentes(bd: Session, fecha_op: date) -> tuple[Decimal, Decimal]:
+    bcv, usdt, _, _ = _obtener_tasa_por_fecha_detalle(bd, fecha_op)
+    return bcv, usdt
+
+
+@enrutador.get("/tasa-por-fecha")
+def consultar_tasa_por_fecha(
+    fecha: date | None = Query(default=None),
+    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    fecha_op = fecha or obtener_fecha_hoy()
+    bcv, usdt, fecha_aplicada, es_exacta = _obtener_tasa_por_fecha_detalle(bd, fecha_op)
+    return {
+        "fecha_solicitada": fecha_op.isoformat(),
+        "fecha_tasa_aplicada": fecha_aplicada.isoformat() if fecha_aplicada else None,
+        "es_exacta": es_exacta,
+        "tasa_bcv": float(_q4(bcv)),
+        "tasa_usdt": float(_q4(usdt)),
+    }
 
 
 def _convertir_a_usd(monto: Decimal, moneda: str, tasa_ref: Decimal) -> Decimal:

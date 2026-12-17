@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   Ban,
   BookOpen,
+  Calendar,
   CheckCircle2,
   FileSpreadsheet,
   Loader2,
@@ -21,12 +22,20 @@ import {
   ErrorApi,
   descargarExcelApi,
   esRolAdministrativo,
+  fechaHoyCaracas,
   formatearBs,
   formatearUsd,
   solicitarApi,
 } from "@/servicios/api";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
+interface TasaPorFecha {
+  fecha_solicitada: string;
+  fecha_tasa_aplicada: string | null;
+  es_exacta: boolean;
+  tasa_bcv: number;
+  tasa_usdt: number;
+}
 interface InstrumentoSaldo {
   id: number;
   nombre: string;
@@ -99,8 +108,12 @@ export default function PaginaTesoreria() {
   const [filtroFin, setFiltroFin] = useState("");
 
   // Formulario nuevo movimiento
+  const hoyCaracas = useMemo(() => fechaHoyCaracas(), []);
   const [mostrarForm, setMostrarForm] = useState(true);
   const [tipo, setTipo] = useState<TipoTesoreria>("CAMBIO_DIVISA");
+  const [fechaMovimiento, setFechaMovimiento] = useState(() => fechaHoyCaracas());
+  const [tasaFecha, setTasaFecha] = useState<TasaPorFecha | null>(null);
+  const [cargandoTasaFecha, setCargandoTasaFecha] = useState(false);
   const [cuentaOrigenId, setCuentaOrigenId] = useState("");
   const [cuentaDestinoId, setCuentaDestinoId] = useState("");
   const [montoSalida, setMontoSalida] = useState("");
@@ -163,11 +176,42 @@ export default function PaginaTesoreria() {
     [instrumentos, cuentaDestinoId]
   );
 
+  useEffect(() => {
+    if (!fechaMovimiento) return;
+    let cancelado = false;
+    setCargandoTasaFecha(true);
+    solicitarApi<TasaPorFecha>(
+      `/api/tesoreria/tasa-por-fecha?fecha=${encodeURIComponent(fechaMovimiento)}`
+    )
+      .then((res) => {
+        if (!cancelado) setTasaFecha(res);
+      })
+      .catch(() => {
+        if (!cancelado) setTasaFecha(null);
+      })
+      .finally(() => {
+        if (!cancelado) setCargandoTasaFecha(false);
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [fechaMovimiento]);
+
+  const tasaBcvActiva = useMemo(() => {
+    if (tasaFecha && tasaFecha.tasa_bcv > 0) return tasaFecha.tasa_bcv;
+    return Number(tasaHoy?.tasa_bcv || 0);
+  }, [tasaFecha, tasaHoy]);
+
+  const tasaUsdtActiva = useMemo(() => {
+    if (tasaFecha && tasaFecha.tasa_usdt > 0) return tasaFecha.tasa_usdt;
+    return Number(tasaHoy?.tasa_usdt || 0);
+  }, [tasaFecha, tasaHoy]);
+
   const tasaRefDia = useMemo(() => {
-    const bcv = Number(tasaHoy?.tasa_bcv || 0);
-    const usdt = Number(tasaHoy?.tasa_usdt || 0);
+    const bcv = tasaBcvActiva;
+    const usdt = tasaUsdtActiva;
     return tasaRefTipo === "USDT" ? (usdt > 0 ? usdt : bcv) : (bcv > 0 ? bcv : usdt);
-  }, [tasaHoy, tasaRefTipo]);
+  }, [tasaBcvActiva, tasaUsdtActiva, tasaRefTipo]);
 
   // Calculadora en vivo de diferencial cambiario
   const calculoVivo = useMemo(() => {
@@ -243,6 +287,7 @@ export default function PaginaTesoreria() {
     try {
       const payload: Record<string, unknown> = {
         tipo,
+        fecha: fechaMovimiento || hoyCaracas,
         tasa_referencia_tipo: tasaRefTipo,
         comision_usd: parseFloat(comisionUsd || "0") || 0,
         concepto: concepto.trim(),
@@ -281,6 +326,7 @@ export default function PaginaTesoreria() {
       setConcepto("");
       setReferencia("");
       setObservaciones("");
+      setFechaMovimiento(fechaHoyCaracas());
       await cargarTodo();
     } catch (err) {
       setError(
@@ -480,6 +526,40 @@ export default function PaginaTesoreria() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <Calendar className="h-3.5 w-3.5 text-[#1F3673]" />
+                Fecha de Operación *
+              </label>
+              <input
+                type="date"
+                required
+                max={hoyCaracas}
+                value={fechaMovimiento}
+                onChange={(e) => setFechaMovimiento(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
+              />
+              <div className="mt-1 text-[11px] leading-tight">
+                {cargandoTasaFecha ? (
+                  <span className="inline-flex items-center gap-1 text-slate-500">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Consultando tasa de esa fecha...
+                  </span>
+                ) : fechaMovimiento !== hoyCaracas ? (
+                  <span className="inline-block rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
+                    {tasaFecha?.es_exacta
+                      ? `Tasa del ${tasaFecha.fecha_tasa_aplicada}: BCV ${tasaBcvActiva.toFixed(2)} · USDT ${tasaUsdtActiva.toFixed(2)}`
+                      : `Sin tasa ese día — usando ${tasaFecha?.fecha_tasa_aplicada ?? "última"}: BCV ${tasaBcvActiva.toFixed(2)} · USDT ${tasaUsdtActiva.toFixed(2)}`}
+                  </span>
+                ) : (
+                  <span className="text-slate-500">
+                    Tasa del día: BCV {tasaBcvActiva > 0 ? tasaBcvActiva.toFixed(2) : "—"} · USDT{" "}
+                    {tasaUsdtActiva > 0 ? tasaUsdtActiva.toFixed(2) : "—"}
+                  </span>
+                )}
+              </div>
+            </div>
+
             {tipo !== "INGRESO_ADMIN" && (
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
@@ -558,7 +638,11 @@ export default function PaginaTesoreria() {
                     min="0"
                     value={tasaOperacion}
                     onChange={(e) => setTasaOperacion(e.target.value)}
-                    placeholder={tasaRefDia ? `Ref. hoy: ${tasaRefDia}` : "Ej. 52.50"}
+                    placeholder={
+                      tasaRefDia
+                        ? `Ref. ${fechaMovimiento}: ${tasaRefDia.toFixed(2)}`
+                        : "Ej. 52.50"
+                    }
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -583,7 +667,7 @@ export default function PaginaTesoreria() {
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      Tasa Ref. del Día
+                      Tasa Ref. ({fechaMovimiento === hoyCaracas ? "Hoy" : fechaMovimiento})
                     </label>
                     <select
                       value={tasaRefTipo}
@@ -592,8 +676,12 @@ export default function PaginaTesoreria() {
                       }
                       className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm"
                     >
-                      <option value="BCV">BCV ({tasaHoy?.tasa_bcv ?? "—"})</option>
-                      <option value="USDT">USDT ({tasaHoy?.tasa_usdt ?? "—"})</option>
+                      <option value="BCV">
+                        BCV ({tasaBcvActiva > 0 ? tasaBcvActiva.toFixed(2) : "—"})
+                      </option>
+                      <option value="USDT">
+                        USDT ({tasaUsdtActiva > 0 ? tasaUsdtActiva.toFixed(2) : "—"})
+                      </option>
                     </select>
                   </div>
                   <div>
