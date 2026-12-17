@@ -324,7 +324,25 @@ export default function PanelCuentasPorPagar({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {datos &&
+            datos.proveedores.some(
+              (p) => p.estado !== "PAGADA" && p.monto_pendiente_usd > 0.01
+            ) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const primera = datos.proveedores.find(
+                    (p) => p.estado !== "PAGADA" && p.monto_pendiente_usd > 0.01
+                  );
+                  if (primera) setCxpMercancia(primera);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition cursor-pointer shadow-xs"
+              >
+                <Package className="w-3.5 h-3.5" />
+                Abonar CxP con Mercancía
+              </button>
+            )}
           {datos && (
             <div className="text-right">
               <p className="text-[10px] font-bold uppercase text-slate-400">
@@ -842,7 +860,15 @@ export default function PanelCuentasPorPagar({
       )}
       {cxpMercancia && (
         <ModalAbonarCxpMercancia
+          key={cxpMercancia.id}
           cxp={cxpMercancia}
+          todasCxp={(datos?.proveedores || []).filter(
+            (p) => p.estado !== "PAGADA" && p.monto_pendiente_usd > 0.01
+          )}
+          onCambiarCxp={(id) => {
+            const next = datos?.proveedores.find((p) => p.id === id);
+            if (next) setCxpMercancia(next);
+          }}
           onCerrar={() => setCxpMercancia(null)}
           onCompletado={(msg) => {
             setExito(msg);

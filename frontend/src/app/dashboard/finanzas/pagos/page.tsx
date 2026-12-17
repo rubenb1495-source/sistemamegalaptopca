@@ -231,6 +231,26 @@ export default function PaginaFinanzasPagos() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {esAdmin && cuentas.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setCxcCruzar(cuentas[0])}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition cursor-pointer shadow-xs"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                Cruzar CxC ↔ CxP
+              </button>
+              <button
+                type="button"
+                onClick={() => setCxcMercancia(cuentas[0])}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition cursor-pointer shadow-xs"
+              >
+                <Package className="w-3.5 h-3.5" />
+                Cobrar CxC con Mercancía
+              </button>
+            </>
+          )}
           {esAdmin && (
             <>
               <button
@@ -757,7 +777,13 @@ export default function PaginaFinanzasPagos() {
       )}
       {cxcMercancia && (
         <ModalCobrarCxcMercancia
+          key={cxcMercancia.id}
           cxc={cxcMercancia}
+          todasCxc={cuentas}
+          onCambiarCxc={(id) => {
+            const next = cuentas.find((x) => x.id === id);
+            if (next) setCxcMercancia(next);
+          }}
           onCerrar={() => setCxcMercancia(null)}
           onCompletado={(msg) => {
             setExito(msg);
@@ -768,7 +794,13 @@ export default function PaginaFinanzasPagos() {
 
       {cxcCruzar && (
         <ModalCruzarCxcCxp
+          key={cxcCruzar.id}
           cxc={cxcCruzar}
+          todasCxc={cuentas}
+          onCambiarCxc={(id) => {
+            const next = cuentas.find((x) => x.id === id);
+            if (next) setCxcCruzar(next);
+          }}
           onCerrar={() => setCxcCruzar(null)}
           onCompletado={(msg) => {
             setExito(msg);
