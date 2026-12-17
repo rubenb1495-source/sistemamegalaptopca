@@ -2483,7 +2483,12 @@ def listar_deudas_y_adelantos_empleados(
         .order_by(Usuario.nombre.asc())
         .all()
     )
-    todos_pp = bd.query(PrestamoPersonal).order_by(PrestamoPersonal.id.desc()).all()
+    todos_pp = (
+        bd.query(PrestamoPersonal)
+        .filter(PrestamoPersonal.estado != "ANULADO")
+        .order_by(PrestamoPersonal.id.desc())
+        .all()
+    )
     pp_por_uid: dict[int, list[PrestamoPersonal]] = {}
     for pp in todos_pp:
         pp_por_uid.setdefault(pp.usuario_id, []).append(pp)

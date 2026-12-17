@@ -2926,3 +2926,91 @@ def conciliar_yeremy_dic_2026(
             "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
         },
     }
+
+
+@enrutador.post("/limpiar-consignacion-yeremy-dic-2026")
+def limpiar_consignacion_yeremy_dic_2026(
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Limpieza final idempotente de la conciliación de Yeremy Bonilla:
+    1. Elimina por completo el PrestamoPersonal #4 ($300 Cash reclasificado a CxP Yeremi).
+    2. A los 9 Dell 3551 en stock (POR_PREPARAR) que corresponden a MegaLaptop les quita es_consignacion
+       y les asigna el costo propio de MegaLaptop ($165.00).
+    3. Al Dell 3551 vendido (44JR8D3) le mantiene el costo de Yeremy ($330.00) y le quita es_consignacion
+       (ya liquidado dentro de CxP #2) para dejar la CxP total de consignaciones en $0.00.
+    """
+    from sqlalchemy import or_
+    from app.modelos_admin import PrestamoPersonal
+    from app.rutas.contabilidad import obtener_balance_general
+
+    acciones: list[str] = []
+
+    # 1. Eliminar por completo PrestamoPersonal #4 ($300 de Yeremy)
+    pp_y = (
+        bd.query(PrestamoPersonal)
+        .filter(
+            or_(
+                PrestamoPersonal.id == 4,
+                PrestamoPersonal.referencia == "CASH-ADEL-YEREMY-051226",
+            )
+        )
+        .first()
+    )
+    if pp_y is not None:
+        pp_id = pp_y.id
+        bd.delete(pp_y)
+        acciones.append(f"PrestamoPersonal #{pp_id} ($300 Yeremy) eliminado por completo")
+
+    # 2. Los 9 Dell 3551 en stock (POR_PREPARAR) -> inventario propio MegaLaptop a $165.00
+    seriales_9_propios = [
+        "435W8D3", "GC9RM53", "9JVC7D3", "62ND7D3", "BKLL3D3",
+        "3P2JM53", "5VYS8D3", "JPLL3D3", "BDYX8D3",
+    ]
+    eqs_9 = (
+        bd.query(Equipo)
+        .filter(func.upper(Equipo.serial).in_(seriales_9_propios))
+        .all()
+    )
+    actualizados_9 = 0
+    for eq in eqs_9:
+        eq.es_consignacion = False
+        eq.consignante_nombre = ""
+        eq.costo_acordado_usd = None
+        eq.costo_compra_usd = Decimal("165.00")
+        eq.primer_costo_usd = Decimal("165.00")
+        eq.costo_final_usd = Decimal("165.00")
+        nota_ml = "Reclasificado a inventario propio MegaLaptop ($165.00) tras devolución de 24 equipos a Yeremy"
+        if nota_ml not in (eq.nota or ""):
+            eq.nota = f"{eq.nota} | {nota_ml}".strip(" |") if eq.nota else nota_ml
+        actualizados_9 += 1
+    if actualizados_9 > 0:
+        acciones.append(f"{actualizados_9} equipos Dell 3551 en stock actualizados a inventario propio MegaLaptop ($165.00)")
+
+    # 3. Equipo vendido 44JR8D3 -> mantiene costo de Yeremy ($330.00), quita es_consignacion (liquidado en CxP #2)
+    eq_vend = bd.query(Equipo).filter(func.upper(Equipo.serial) == "44JR8D3").first()
+    if eq_vend is not None:
+        eq_vend.es_consignacion = False
+        eq_vend.consignante_nombre = ""
+        eq_vend.costo_compra_usd = Decimal("330.00")
+        eq_vend.primer_costo_usd = Decimal("330.00")
+        eq_vend.costo_final_usd = Decimal("330.00")
+        nota_v = "Consignación Yeremy liquidada en CxP #2 ($330.00)"
+        if nota_v not in (eq_vend.nota or ""):
+            eq_vend.nota = f"{eq_vend.nota} | {nota_v}".strip(" |") if eq_vend.nota else nota_v
+        acciones.append("44JR8D3 (VENDIDO) mantenido con costo Yeremy ($330.00) y liberado de CxP duplicada")
+
+    bd.commit()
+
+    bal = obtener_balance_general(_usuario=usuario_actual, bd=bd)
+    return {
+        "ok": True,
+        "acciones": acciones,
+        "equipos_megalaptop_165": actualizados_9,
+        "equipo_vendido_330": eq_vend.serial if eq_vend else None,
+        "balance_general": {
+            "ecuacion_cuadrada": bal["ecuacion_cuadrada"],
+            "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
+        },
+    }
