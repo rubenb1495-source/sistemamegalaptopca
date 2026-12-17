@@ -25,6 +25,10 @@ class PagoVentaEntrada(BaseModel):
     parte_pago_serial: str | None = None
     parte_pago_marca: str | None = Field(default=None, max_length=80)
     parte_pago_modelo: str | None = None
+    parte_pago_procesador: str | None = Field(default=None, max_length=120)
+    parte_pago_ram: str | None = Field(default=None, max_length=40)
+    parte_pago_almacenamiento: str | None = Field(default=None, max_length=60)
+    parte_pago_configuracion: str | None = Field(default=None, max_length=255)
     parte_pago_trae_cargador: bool = False
     parte_pago_observaciones: str | None = Field(default=None, max_length=500)
 

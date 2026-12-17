@@ -99,6 +99,9 @@ interface FilaPago {
   parte_pago_serial: string;
   parte_pago_marca: string;
   parte_pago_modelo: string;
+  parte_pago_procesador?: string;
+  parte_pago_ram?: string;
+  parte_pago_almacenamiento?: string;
   parte_pago_trae_cargador: boolean;
   parte_pago_observaciones: string;
 }
@@ -1026,6 +1029,9 @@ export default function PaginaNuevaVentaPOS() {
         parte_pago_serial: p.parte_pago_serial.trim() || null,
         parte_pago_marca: p.parte_pago_marca.trim() || null,
         parte_pago_modelo: p.parte_pago_modelo.trim() || null,
+        parte_pago_procesador: (p.parte_pago_procesador || "").trim() || null,
+        parte_pago_ram: (p.parte_pago_ram || "").trim() || null,
+        parte_pago_almacenamiento: (p.parte_pago_almacenamiento || "").trim() || null,
         parte_pago_trae_cargador: Boolean(p.parte_pago_trae_cargador),
         parte_pago_observaciones: p.parte_pago_observaciones.trim() || null,
       }));
@@ -2683,6 +2689,64 @@ export default function PaginaNuevaVentaPOS() {
                           }}
                           className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white font-mono uppercase"
                         />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          placeholder="Procesador (ej. Core i5 8va / Ryzen 5)"
+                          value={p.parte_pago_procesador || ""}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_procesador: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                        />
+                        <select
+                          value={p.parte_pago_ram || ""}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_ram: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                        >
+                          <option value="">RAM recibida...</option>
+                          <option value="Sin RAM">Sin RAM</option>
+                          <option value="4 GB RAM">4 GB RAM</option>
+                          <option value="8 GB RAM">8 GB RAM</option>
+                          <option value="12 GB RAM">12 GB RAM</option>
+                          <option value="16 GB RAM">16 GB RAM</option>
+                          <option value="24 GB RAM">24 GB RAM</option>
+                          <option value="32 GB RAM">32 GB RAM</option>
+                        </select>
+                        <select
+                          value={p.parte_pago_almacenamiento || ""}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_almacenamiento: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                        >
+                          <option value="">Almacenamiento recibido...</option>
+                          <option value="Sin Disco">Sin Disco</option>
+                          <option value="128 GB SSD">128 GB SSD</option>
+                          <option value="256 GB SSD">256 GB SSD</option>
+                          <option value="512 GB SSD">512 GB SSD</option>
+                          <option value="1 TB SSD">1 TB SSD</option>
+                          <option value="500 GB HDD">500 GB HDD</option>
+                          <option value="1 TB HDD">1 TB HDD</option>
+                        </select>
                       </div>
                       <div className="flex flex-wrap items-center gap-3">
                         <label className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900 cursor-pointer shrink-0">

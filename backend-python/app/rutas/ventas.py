@@ -1008,11 +1008,33 @@ def crear_venta(
             valor_pp_usd = Decimal(p_calc["usd_nominal"] or 0).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             marca_pp = (ent.parte_pago_marca or "").strip()
             modelo_pp = (ent.parte_pago_modelo or "").strip()
+            cpu_pp = (getattr(ent, "parte_pago_procesador", None) or "").strip()
+            ram_pp = (getattr(ent, "parte_pago_ram", None) or "").strip()
+            alm_pp = (getattr(ent, "parte_pago_almacenamiento", None) or "").strip()
+            cfg_directa = (getattr(ent, "parte_pago_configuracion", None) or "").strip()
+            partes_cfg = [x for x in (cpu_pp, ram_pp, alm_pp) if x]
+            config_pp = cfg_directa or " / ".join(partes_cfg)
+
+            ram_gb_pp: int | None = None
+            if ram_pp:
+                import re as _re_pp
+                m_ram = _re_pp.search(r"(\d+)", ram_pp)
+                if m_ram:
+                    ram_gb_pp = int(m_ram.group(1))
+            ssd_gb_pp: int | None = None
+            if alm_pp and "hdd" not in alm_pp.lower() and "sin" not in alm_pp.lower():
+                import re as _re_pp
+                m_alm = _re_pp.search(r"(\d+)", alm_pp)
+                if m_alm:
+                    num_alm = int(m_alm.group(1))
+                    ssd_gb_pp = 1024 if ("tb" in alm_pp.lower() and num_alm == 1) else (num_alm * 1024 if "tb" in alm_pp.lower() else num_alm)
+
             trae_cargador_pp = bool(getattr(ent, "parte_pago_trae_cargador", False))
             obs_pp = (getattr(ent, "parte_pago_observaciones", None) or "").strip()
             nota_eq_pp = (
                 f"Parte de pago ({numero_venta}) · "
                 f"{'Con cargador' if trae_cargador_pp else 'Sin cargador'}"
+                + (f" · Cap: {config_pp}" if config_pp else "")
                 + (f" · Obs: {obs_pp}" if obs_pp else "")
             )
 
@@ -1035,6 +1057,9 @@ def crear_venta(
                 compra_id=compra_pp.id,
                 marca=marca_pp,
                 modelo=modelo_pp,
+                configuracion=config_pp,
+                ram_gb=ram_gb_pp,
+                ssd_gb=ssd_gb_pp,
                 trae_cargador=trae_cargador_pp,
                 ubicacion_id=datos.sucursal_id,
                 estado=EstadoEquipo.POR_PREPARAR.value,
