@@ -270,6 +270,8 @@ def asegurar_columnas_compatibles() -> None:
             ("proveedor_nombre", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("tracking_guia", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("fecha_vencimiento", "DATE NULL"),
+            ("fecha_recepcion", "TIMESTAMP NULL"),
+            ("recibido_por_id", "INTEGER NULL"),
         ]
         for nombre_col, ddl_col in nuevas_cmp:
             if nombre_col not in columnas_cmp:

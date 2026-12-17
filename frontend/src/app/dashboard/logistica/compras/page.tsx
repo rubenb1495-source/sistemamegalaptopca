@@ -37,6 +37,8 @@ interface IngresoResumen {
   codigo: string;
   tipo_ingreso: string;
   estado: string;
+  fecha_compra?: string | null;
+  factura_orden?: string;
   proveedor_nombre: string;
   tracking_guia: string;
   costo_flete_usd: number;
@@ -44,8 +46,25 @@ interface IngresoResumen {
   equipos_cantidad: number;
   productos_cantidad: number;
   registrado_por: string;
+  fecha_recepcion?: string | null;
+  recibido_por?: string;
   nota: string;
   creado_en: string | null;
+}
+
+function formatearFechaHoraCaracas(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return new Intl.DateTimeFormat("es-VE", {
+    timeZone: "America/Caracas",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(d);
 }
 
 interface FilaItemIngreso {
@@ -929,6 +948,7 @@ export default function PaginaComprasIngresos() {
                   <th className="px-4 py-3 text-center">Equipos / Prod.</th>
                   <th className="px-4 py-3 text-right">Total USD</th>
                   <th className="px-4 py-3">Registrado por</th>
+                  <th className="px-4 py-3">Recepción y Responsable</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -936,10 +956,25 @@ export default function PaginaComprasIngresos() {
                   <tr key={ing.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3 font-mono text-xs font-bold text-[#003566]">
                       <div>{ing.codigo}</div>
+                      {ing.factura_orden && (
+                        <div className="text-[11px] font-sans font-semibold text-slate-500">
+                          Doc: {ing.factura_orden}
+                        </div>
+                      )}
                       <div className="mt-1 flex flex-wrap gap-1">
+                        {ing.estado === "RECIBIDA" && (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            RECIBIDA
+                          </span>
+                        )}
                         {ing.estado === "EN_TRANSITO" && (
                           <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
                             EN TRÁNSITO
+                          </span>
+                        )}
+                        {ing.tipo_ingreso === "PARTE_DE_PAGO" && (
+                          <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                            Parte de pago
                           </span>
                         )}
                         {ing.tipo_ingreso === "CONSIGNACION" && (
@@ -951,6 +986,11 @@ export default function PaginaComprasIngresos() {
                     </td>
                     <td className="px-4 py-3 text-slate-800">
                       <div className="font-medium">{ing.proveedor_nombre || "—"}</div>
+                      {ing.fecha_compra && (
+                        <div className="text-[11px] text-slate-400">
+                          Fecha doc.: {ing.fecha_compra}
+                        </div>
+                      )}
                       {ing.nota && (
                         <div className="text-xs text-slate-500">{ing.nota}</div>
                       )}
@@ -971,8 +1011,21 @@ export default function PaginaComprasIngresos() {
                       {formatearUsd(ing.total_compra_usd)}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">
-                      <div>{ing.registrado_por || "—"}</div>
-                      {ing.estado === "EN_TRANSITO" && (
+                      <div className="font-medium text-slate-700">
+                        {ing.registrado_por || "—"}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      {ing.estado === "RECIBIDA" ? (
+                        <div className="space-y-0.5">
+                          <div className="font-semibold text-emerald-800">
+                            {formatearFechaHoraCaracas(ing.fecha_recepcion)}
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            Resp.: <strong>{ing.recibido_por || ing.registrado_por || "—"}</strong>
+                          </div>
+                        </div>
+                      ) : ing.estado === "EN_TRANSITO" ? (
                         <button
                           type="button"
                           disabled={recibiendoId === ing.id}
@@ -995,11 +1048,13 @@ export default function PaginaComprasIngresos() {
                               setRecibiendoId(null);
                             }
                           }}
-                          className="mt-1 inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                         >
                           <CheckCircle2 className="h-3 w-3" />
                           {recibiendoId === ing.id ? "Recibiendo..." : "Marcar Recibida"}
                         </button>
+                      ) : (
+                        <span className="text-slate-400">Pendiente</span>
                       )}
                     </td>
                   </tr>

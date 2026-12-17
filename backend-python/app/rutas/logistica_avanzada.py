@@ -387,6 +387,7 @@ def _ejecutar_ingreso_inventario(
             + (f" | {nota_compuesta}" if nota_compuesta else "")
         )
 
+    ahora = datetime.now(timezone.utc)
     compra = Compra(
         numero_compra=numero_compra,
         origen=tipo_ingreso,
@@ -399,6 +400,8 @@ def _ejecutar_ingreso_inventario(
         envio_usd=costo_flete_usd if tipo_ingreso == "COMPRA_INTERNACIONAL" else Decimal("0"),
         otros_gastos_usd=costo_aduana_otros_usd if tipo_ingreso == "COMPRA_INTERNACIONAL" else Decimal("0"),
         creado_por_id=usuario.id,
+        fecha_recepcion=ahora if recibida else None,
+        recibido_por_id=usuario.id if recibida else None,
         nota=nota_compuesta,
     )
     bd.add(compra)
@@ -407,7 +410,6 @@ def _ejecutar_ingreso_inventario(
     equipos_creados = 0
     productos_creados = 0
     es_consignacion = tipo_ingreso == "CONSIGNACION"
-    ahora = datetime.now(timezone.utc)
 
     for item in items_normalizados:
         articulo: CatalogoArticulo = item["articulo"]
@@ -856,11 +858,15 @@ def confirmar_recepcion_ingreso(
             recibidos_comp += falt
 
     compra.estado = EstadoCompra.RECIBIDA.value
+    compra.fecha_recepcion = ahora
+    compra.recibido_por_id = usuario_actual.id
     bd.commit()
     return {
         "compra_id": compra.id,
         "codigo": compra.numero_compra,
         "estado": compra.estado,
+        "fecha_recepcion": ahora.isoformat(),
+        "recibido_por": usuario_actual.nombre,
         "equipos_recibidos": recibidos_eq,
         "componentes_recibidos": recibidos_comp,
     }
@@ -876,32 +882,59 @@ def listar_ingresos_inventario(
         bd.query(Compra)
         .options(
             joinedload(Compra.creado_por),
+            joinedload(Compra.recibido_por),
+            joinedload(Compra.proveedor),
             joinedload(Compra.equipos),
             joinedload(Compra.componentes),
         )
         .order_by(Compra.creado_en.desc())
     )
     if tipo_ingreso:
-        consulta = consulta.filter(Compra.origen == tipo_ingreso.upper())
+        t_up = tipo_ingreso.strip().upper()
+        alias_map = {
+            "COMPRA_NACIONAL": ["COMPRA_NACIONAL", "NACIONAL", "PARTE_DE_PAGO"],
+            "COMPRA_INTERNACIONAL": ["COMPRA_INTERNACIONAL", "IMPORTACION"],
+        }
+        if t_up in alias_map:
+            consulta = consulta.filter(Compra.origen.in_(alias_map[t_up]))
+        else:
+            consulta = consulta.filter(Compra.origen == t_up)
     compras = consulta.limit(100).all()
     resultado: list[dict[str, Any]] = []
     for c in compras:
         unidades_comp = sum(comp.cantidad for comp in c.componentes)
         gastos_imp = (c.envio_usd or Decimal("0")) + (c.otros_gastos_usd or Decimal("0"))
         total_cmp = (c.monto_mercancia_usd or Decimal("0")) + gastos_imp
+        prov_nom = (c.proveedor_nombre or "").strip() or (c.proveedor.nombre if c.proveedor else "")
+        reg_por = c.creado_por.nombre if c.creado_por else ""
+        es_recibida = c.estado == EstadoCompra.RECIBIDA.value
+        fecha_rec = (
+            c.fecha_recepcion.isoformat()
+            if c.fecha_recepcion
+            else (c.creado_en.isoformat() if (es_recibida and c.creado_en) else None)
+        )
+        recibido_por_nom = (
+            c.recibido_por.nombre
+            if c.recibido_por
+            else (reg_por if es_recibida else "")
+        )
         resultado.append(
             {
                 "id": c.id,
                 "codigo": c.numero_compra,
                 "tipo_ingreso": c.origen,
                 "estado": c.estado,
-                "proveedor_nombre": c.proveedor_nombre or "",
+                "fecha_compra": c.fecha.isoformat() if c.fecha else None,
+                "factura_orden": c.factura_orden or "",
+                "proveedor_nombre": prov_nom,
                 "tracking_guia": c.tracking_guia or "",
                 "costo_flete_usd": redondear_usd(gastos_imp),
                 "total_compra_usd": redondear_usd(total_cmp),
                 "equipos_cantidad": len(c.equipos),
                 "productos_cantidad": unidades_comp,
-                "registrado_por": c.creado_por.nombre if c.creado_por else "",
+                "registrado_por": reg_por,
+                "fecha_recepcion": fecha_rec,
+                "recibido_por": recibido_por_nom,
                 "nota": c.nota or "",
                 "creado_en": c.creado_en.isoformat() if c.creado_en else None,
             }

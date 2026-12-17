@@ -161,9 +161,12 @@ class Compra(Base):
     nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
     creado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    fecha_recepcion: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recibido_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
 
     proveedor = relationship("Tercero")
-    creado_por = relationship("Usuario")
+    creado_por = relationship("Usuario", foreign_keys=[creado_por_id])
+    recibido_por = relationship("Usuario", foreign_keys=[recibido_por_id])
     guias = relationship("GuiaImportacion", secondary=guias_compras, back_populates="compras")
     equipos = relationship("Equipo", back_populates="compra")
     componentes = relationship("CompraComponente", back_populates="compra")
