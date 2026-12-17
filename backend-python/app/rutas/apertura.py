@@ -3185,3 +3185,89 @@ def corregir_seriales_devolucion_yeremy(
             "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
         },
     }
+
+
+@enrutador.post("/asignar-costo-3551-sin-costo")
+def asignar_costo_3551_sin_costo(
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Asigna de forma idempotente costo $165.00 a todas las Dell Precision 3551 sin costo (incluyendo VENDIDO) y actualiza VentaDetalle.costo_total_snapshot_usd."""
+    from sqlalchemy import or_
+    from app.modelos_finanzas import VentaDetalle
+    from app.modelos_logistica import Equipo, EstadoEquipo
+    from app.rutas.administracion import registrar_auditoria
+    from app.rutas.contabilidad import obtener_balance_general
+
+    costo_base = Decimal("165.00")
+    eqs = (
+        bd.query(Equipo)
+        .filter(
+            Equipo.modelo.ilike("%3551%"),
+            Equipo.estado != EstadoEquipo.DEVUELTO_CONSIGNANTE.value,
+            or_(Equipo.costo_compra_usd.is_(None), Equipo.costo_compra_usd <= Decimal("0")),
+        )
+        .order_by(Equipo.id.asc())
+        .all()
+    )
+
+    actualizados: list[dict[str, Any]] = []
+    ventas_detalle_actualizados = 0
+
+    for eq in eqs:
+        eq.costo_compra_usd = costo_base
+        eq.primer_costo_usd = costo_base
+        extras = (
+            Decimal(eq.costo_flete_usd or 0)
+            + Decimal(eq.costo_taller_usd or 0)
+            + Decimal(eq.costo_componentes_usd or 0)
+            + Decimal(eq.comision_preparacion_usd or 0)
+        )
+        eq.costo_final_usd = (costo_base + extras).quantize(Decimal("0.01"))
+        nota_c = "Costo asignado $165.00 (lote Dell 3551 sin costo)"
+        if nota_c not in (eq.nota or ""):
+            eq.nota = f"{eq.nota} | {nota_c}".strip(" |") if eq.nota else nota_c
+
+        dets = bd.query(VentaDetalle).filter(VentaDetalle.equipo_id == eq.id).all()
+        for d in dets:
+            if Decimal(d.costo_total_snapshot_usd or 0) <= Decimal("0"):
+                d.costo_total_snapshot_usd = eq.costo_final_usd
+                ventas_detalle_actualizados += 1
+
+        actualizados.append(
+            {
+                "id": eq.id,
+                "serial": eq.serial,
+                "estado": eq.estado,
+                "costo_compra_usd": float(eq.costo_compra_usd),
+                "costo_final_usd": float(eq.costo_final_usd),
+            }
+        )
+
+    if actualizados:
+        registrar_auditoria(
+            bd,
+            usuario_actual,
+            "INVENTARIO",
+            "CORR_COSTO_3551",
+            "DELL-3551-165",
+            datos_anteriores={"cantidad_sin_costo": len(actualizados)},
+            datos_nuevos={
+                "costo_asignado_usd": 165.0,
+                "equipos_actualizados": actualizados,
+                "ventas_detalle_actualizados": ventas_detalle_actualizados,
+            },
+        )
+    bd.commit()
+
+    bal = obtener_balance_general(_usuario=usuario_actual, bd=bd)
+    return {
+        "ok": True,
+        "cantidad_equipos": len(actualizados),
+        "ventas_detalle_actualizados": ventas_detalle_actualizados,
+        "equipos": actualizados,
+        "balance_general": {
+            "ecuacion_cuadrada": bal["ecuacion_cuadrada"],
+            "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
+        },
+    }
