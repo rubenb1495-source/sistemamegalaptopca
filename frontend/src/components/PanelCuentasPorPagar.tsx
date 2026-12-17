@@ -9,10 +9,12 @@ import {
   CreditCard,
   FileDown,
   Handshake,
+  Package,
   RefreshCw,
   Undo2,
   X,
 } from "lucide-react";
+import { ModalAbonarCxpMercancia } from "@/components/ModalesCompensacionFinanzas";
 import {
   descargarPdfApi,
   ErrorApi,
@@ -116,6 +118,7 @@ export default function PanelCuentasPorPagar({
   const [modalTipo, setModalTipo] = useState<"consignacion" | "proveedor" | null>(null);
   const [modalConsignante, setModalConsignante] = useState<ConsignacionCxP | null>(null);
   const [modalProveedor, setModalProveedor] = useState<ProveedorCxP | null>(null);
+  const [cxpMercancia, setCxpMercancia] = useState<ProveedorCxP | null>(null);
   const [montoUsd, setMontoUsd] = useState("");
   const [instrumentoId, setInstrumentoId] = useState("");
   const [referencia, setReferencia] = useState("");
@@ -532,15 +535,26 @@ export default function PanelCuentasPorPagar({
                         <td className="px-3 py-2 text-right text-rose-700 font-bold">
                           {formatearUsd(p.monto_pendiente_usd)}
                         </td>
-                        <td className="px-3 py-2 text-right">
+                        <td className="px-3 py-2 text-right space-x-1.5 whitespace-nowrap">
                           {p.monto_pendiente_usd > 0.01 ? (
-                            <button
-                              type="button"
-                              onClick={() => abrirModalProveedor(p)}
-                              className="px-2.5 py-1 rounded-lg bg-[#1F3673] hover:bg-[#152652] text-white font-bold cursor-pointer"
-                            >
-                              Abonar
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setCxpMercancia(p)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100 font-bold cursor-pointer"
+                                title="Abonar entregando equipos disponibles de inventario (no líquido)"
+                              >
+                                <Package className="w-3.5 h-3.5" />
+                                Abonar con Mercancía
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => abrirModalProveedor(p)}
+                                className="px-2.5 py-1 rounded-lg bg-[#1F3673] hover:bg-[#152652] text-white font-bold cursor-pointer"
+                              >
+                                Abonar
+                              </button>
+                            </>
                           ) : (
                             <span className="text-emerald-700 font-bold">PAGADA</span>
                           )}
@@ -825,6 +839,17 @@ export default function PanelCuentasPorPagar({
             </form>
           </div>
         </div>
+      )}
+      {cxpMercancia && (
+        <ModalAbonarCxpMercancia
+          cxp={cxpMercancia}
+          onCerrar={() => setCxpMercancia(null)}
+          onCompletado={(msg) => {
+            setExito(msg);
+            void cargar();
+            onPagoRegistrado?.();
+          }}
+        />
       )}
     </div>
   );

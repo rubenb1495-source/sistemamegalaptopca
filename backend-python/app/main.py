@@ -18,7 +18,7 @@ from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_tabulador as _modelos_tabulador  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, escaner_etiquetas, estantes_cristal, finanzas, flujo_importacion, garantias_historicas, inventario_exportar, inventario_matriz, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, compensaciones_finanzas, componentes_danados, contabilidad, direccion, escaner_etiquetas, estantes_cristal, finanzas, flujo_importacion, garantias_historicas, inventario_exportar, inventario_matriz, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -1241,3 +1241,4 @@ app.include_router(inventario_exportar.enrutador)
 app.include_router(inventario_matriz.enrutador)
 app.include_router(tabulador_precios.enrutador)
 app.include_router(garantias_historicas.enrutador)
+app.include_router(compensaciones_finanzas.enrutador)

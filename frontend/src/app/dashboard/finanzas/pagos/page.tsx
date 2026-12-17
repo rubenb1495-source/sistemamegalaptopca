@@ -1,8 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, CheckSquare, Copy, FileSpreadsheet, Lock, Pencil, Plus } from "lucide-react";
+import { AlertCircle, ArrowLeftRight, CheckCircle2, CheckSquare, Copy, FileSpreadsheet, Lock, Package, Pencil, Plus } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import {
+  ModalCobrarCxcMercancia,
+  ModalCruzarCxcCxp,
+} from "@/components/ModalesCompensacionFinanzas";
 import { usarSesion } from "@/contexto/SesionContexto";
 import {
   copiarTextoPortapapeles,
@@ -58,6 +62,10 @@ export default function PaginaFinanzasPagos() {
   const [editCxcSaldo, setEditCxcSaldo] = useState("");
   const [editCxcEstado, setEditCxcEstado] = useState<"PENDIENTE" | "PAGADA" | "ANULADA">("PENDIENTE");
   const [editCxcObs, setEditCxcObs] = useState("");
+
+  // Modales Compensación CxC (Mercancía / Cruce CxP — solo Dirección/Administración)
+  const [cxcMercancia, setCxcMercancia] = useState<CuentaPorCobrarResumen | null>(null);
+  const [cxcCruzar, setCxcCruzar] = useState<CuentaPorCobrarResumen | null>(null);
 
   const cargarDatos = useCallback(async () => {
     setCargando(true);
@@ -474,6 +482,28 @@ export default function PaginaFinanzasPagos() {
                         Editar
                       </button>
                     )}
+                    {esAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setCxcMercancia(c)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100 text-xs font-bold cursor-pointer"
+                          title="Cobrar recibiendo equipos en inventario (no líquido)"
+                        >
+                          <Package className="w-3.5 h-3.5" />
+                          Cobrar con Mercancía
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCxcCruzar(c)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 text-xs font-bold cursor-pointer"
+                          title="Cruzar esta CxC contra una CxP pendiente"
+                        >
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
+                          Cruzar con CxP
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -724,6 +754,27 @@ export default function PaginaFinanzasPagos() {
             </form>
           </div>
         </div>
+      )}
+      {cxcMercancia && (
+        <ModalCobrarCxcMercancia
+          cxc={cxcMercancia}
+          onCerrar={() => setCxcMercancia(null)}
+          onCompletado={(msg) => {
+            setExito(msg);
+            void cargarDatos();
+          }}
+        />
+      )}
+
+      {cxcCruzar && (
+        <ModalCruzarCxcCxp
+          cxc={cxcCruzar}
+          onCerrar={() => setCxcCruzar(null)}
+          onCompletado={(msg) => {
+            setExito(msg);
+            void cargarDatos();
+          }}
+        />
       )}
     </div>
   );

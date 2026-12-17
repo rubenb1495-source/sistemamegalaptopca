@@ -49,6 +49,7 @@ CUENTAS_BASE_MEGALAPTOP: list[tuple[str, str, str, str]] = [
     ("8.1.01", "Comisiones Bancarias y Puntos de Venta", "GASTO_FINANCIERO", "DEUDORA"),
     ("8.1.02", "Intereses de Préstamos y Financiamientos", "GASTO_FINANCIERO", "DEUDORA"),
     ("8.1.03", "Ganancia / Pérdida por Diferencial Cambiario", "GASTO_FINANCIERO", "DEUDORA"),
+    ("8.1.04", "Resultado por Compensación con Mercancía", "GASTO_FINANCIERO", "DEUDORA"),
     # 9. IMPUESTOS
     ("9.1.01", "Impuestos Nacionales (ISLR, IGTF)", "IMPUESTO", "DEUDORA"),
     ("9.1.02", "Impuestos Municipales (Patente / ISAE, Aseo, Publicidad)", "IMPUESTO", "DEUDORA"),
