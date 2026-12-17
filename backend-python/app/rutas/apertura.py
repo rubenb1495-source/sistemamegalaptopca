@@ -3014,3 +3014,174 @@ def limpiar_consignacion_yeremy_dic_2026(
             "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
         },
     }
+
+
+@enrutador.post("/corregir-seriales-devolucion-yeremy")
+def corregir_seriales_devolucion_yeremy(
+    usuario_actual: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Corrección idempotente 1-a-1 de 5 seriales en la devolución de consignación de Yeremy (DEV-CONS-20261215-0001).
+
+    Reingresan a inventario propio MegaLaptop (POR_PREPARAR, $165.00):
+      6JGD7D3, 7R16M53, 8XN5M53, G9CC6D3, 548V8D3
+    Salen como devueltos a Yeremy (DEVUELTO_CONSIGNANTE, $330.00):
+      3P2JM53, 7W2X8D3, 435W8D3, 63QSM53, BDYX8D3
+    """
+    import json
+    from sqlalchemy import func
+    from app.modelos_admin import AuditLog
+    from app.modelos_logistica import (
+        Equipo,
+        EstadoEquipo,
+        HistorialProcesoEquipo,
+        MovimientoInventario,
+        TipoMovimientoInventario,
+    )
+    from app.rutas.administracion import registrar_auditoria
+    from app.rutas.contabilidad import obtener_balance_general
+
+    seriales_reingresar = ["6JGD7D3", "7R16M53", "8XN5M53", "G9CC6D3", "548V8D3"]
+    seriales_salir = ["3P2JM53", "7W2X8D3", "435W8D3", "63QSM53", "BDYX8D3"]
+    codigo_acta = "DEV-CONS-20261215-0001"
+
+    eqs_in = bd.query(Equipo).filter(func.upper(Equipo.serial).in_(seriales_reingresar)).all()
+    eqs_out = bd.query(Equipo).filter(func.upper(Equipo.serial).in_(seriales_salir)).all()
+
+    reingresados: list[str] = []
+    for eq in eqs_in:
+        est_ant = eq.estado
+        eq.estado = EstadoEquipo.POR_PREPARAR.value
+        eq.es_consignacion = False
+        eq.consignante_nombre = ""
+        eq.costo_acordado_usd = None
+        eq.costo_compra_usd = Decimal("165.00")
+        eq.primer_costo_usd = Decimal("165.00")
+        eq.costo_final_usd = Decimal("165.00")
+        nota_in = f"Reingresado a inventario propio MegaLaptop ($165.00) por corrección de seriales {codigo_acta}"
+        if nota_in not in (eq.nota or ""):
+            eq.nota = f"{eq.nota} | {nota_in}".strip(" |") if eq.nota else nota_in
+        if est_ant != EstadoEquipo.POR_PREPARAR.value:
+            bd.add(
+                HistorialProcesoEquipo(
+                    equipo_id=eq.id,
+                    estado_anterior=est_ant,
+                    estado_nuevo=EstadoEquipo.POR_PREPARAR.value,
+                    usuario_id=usuario_actual.id,
+                    nota=nota_in,
+                )
+            )
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.AJUSTE_POSITIVO.value,
+                    equipo_id=eq.id,
+                    sucursal_id=eq.ubicacion_id,
+                    cantidad=1,
+                    costo_unitario_usd=Decimal("165.00"),
+                    documento_ref=f"CORR-{codigo_acta}",
+                    motivo=nota_in,
+                    usuario_id=usuario_actual.id,
+                )
+            )
+        reingresados.append(eq.serial)
+
+    salidos: list[str] = []
+    for eq in eqs_out:
+        est_ant = eq.estado
+        eq.estado = EstadoEquipo.DEVUELTO_CONSIGNANTE.value
+        eq.es_consignacion = True
+        eq.consignante_nombre = "Jeremy"
+        eq.costo_acordado_usd = Decimal("330.00")
+        eq.costo_compra_usd = Decimal("330.00")
+        eq.primer_costo_usd = Decimal("330.00")
+        eq.costo_final_usd = Decimal("330.00")
+        nota_out = f"Devuelto a Yeremy Bonilla ({codigo_acta}) por corrección de seriales"
+        if nota_out not in (eq.nota or ""):
+            eq.nota = f"{eq.nota} | {nota_out}".strip(" |") if eq.nota else nota_out
+        if est_ant != EstadoEquipo.DEVUELTO_CONSIGNANTE.value:
+            bd.add(
+                HistorialProcesoEquipo(
+                    equipo_id=eq.id,
+                    estado_anterior=est_ant,
+                    estado_nuevo=EstadoEquipo.DEVUELTO_CONSIGNANTE.value,
+                    usuario_id=usuario_actual.id,
+                    nota=nota_out,
+                )
+            )
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.BAJA.value,
+                    equipo_id=eq.id,
+                    sucursal_id=eq.ubicacion_id,
+                    cantidad=1,
+                    costo_unitario_usd=Decimal("330.00"),
+                    documento_ref=codigo_acta,
+                    motivo=nota_out,
+                    usuario_id=usuario_actual.id,
+                )
+            )
+        salidos.append(eq.serial)
+
+    # Actualizar el registro del Acta DEV-CONS-20261215-0001 en AuditLog para que el PDF refleje los 24 seriales corregidos
+    acta_actualizada = False
+    aud_acta = (
+        bd.query(AuditLog)
+        .filter(
+            AuditLog.accion == "DEVOLVER_CONSIGNACION",
+            AuditLog.entidad_id == codigo_acta,
+        )
+        .order_by(AuditLog.id.desc())
+        .first()
+    )
+    if aud_acta is not None and aud_acta.datos_nuevos_json:
+        payload_acta = json.loads(aud_acta.datos_nuevos_json) if isinstance(aud_acta.datos_nuevos_json, str) else dict(aud_acta.datos_nuevos_json)
+        set_in = {s.upper() for s in seriales_reingresar}
+        equipos_acta = [
+            e for e in (payload_acta.get("equipos") or [])
+            if str(e.get("serial", "")).upper() not in set_in
+        ]
+        existentes_acta = {str(e.get("serial", "")).upper() for e in equipos_acta}
+        for eq in eqs_out:
+            if eq.serial.upper() not in existentes_acta:
+                equipos_acta.append(
+                    {
+                        "id": eq.id,
+                        "serial": eq.serial,
+                        "modelo": eq.modelo or "Dell Inc. Precision 3551",
+                        "ubicacion": eq.ubicacion.nombre if eq.ubicacion else "MegaLaptop",
+                        "costo_acordado_usd": 330.0,
+                    }
+                )
+        payload_acta["equipos"] = equipos_acta
+        payload_acta["cantidad_equipos"] = len(equipos_acta)
+        payload_acta["total_costo_acordado_usd"] = round(sum(float(e.get("costo_acordado_usd", 330.0)) for e in equipos_acta), 2)
+        aud_acta.datos_nuevos_json = json.dumps(payload_acta, default=str, ensure_ascii=False)
+        acta_actualizada = True
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "INVENTARIO_CONSIGNACION",
+        "CORR_SERIALES_YEREMY",
+        codigo_acta,
+        datos_anteriores={"salieron_por_error": seriales_reingresar},
+        datos_nuevos={
+            "reingresados_megalaptop": sorted(reingresados),
+            "devueltos_yeremy": sorted(salidos),
+            "acta_pdf_actualizada": acta_actualizada,
+        },
+    )
+    bd.commit()
+
+    bal = obtener_balance_general(_usuario=usuario_actual, bd=bd)
+    return {
+        "ok": True,
+        "reingresados_megalaptop": sorted(reingresados),
+        "devueltos_yeremy": sorted(salidos),
+        "acta_pdf_actualizada": acta_actualizada,
+        "acta_pdf_url": f"/api/admin/cxp/consignaciones/acta-devolucion/{codigo_acta}/pdf",
+        "balance_general": {
+            "ecuacion_cuadrada": bal["ecuacion_cuadrada"],
+            "diferencia_cuadre_usd": bal["diferencia_cuadre_usd"],
+        },
+    }
