@@ -732,7 +732,11 @@ def crear_ingreso_inventario(
             bd.add(
                 CatalogoPrecio(
                     articulo_id=articulo.id,
-                    precio_promo_usd=it.precio_venta_usd if it.precio_venta_usd is not None else it.costo_unitario_usd,
+                    precio_promo_usd=(
+                        it.precio_venta_usd
+                        if (it.precio_venta_usd is not None and it.precio_venta_usd > Decimal("0"))
+                        else Decimal("0")
+                    ),
                     costo_referencia_usd=it.costo_unitario_usd,
                     fecha_vigencia=hoy_op,
                     creado_por_id=usuario_actual.id,
