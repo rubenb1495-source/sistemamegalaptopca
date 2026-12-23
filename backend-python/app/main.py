@@ -1452,6 +1452,85 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         except Exception as _exc_93:
             print(f"[SYNC-FIX-N0093] ERROR {_exc_93}", flush=True)
             bd.rollback()
+
+        # Corrección idempotente Nota N-0112 (Hildenny Cabello · 2026-12-23):
+        # Pago Binance Ref 009792 registrado por $26.00 -> corregir a $20.00 (precio promo) + ajuste contable $6.00
+        try:
+            from decimal import Decimal as _D112
+            from app.modelos_finanzas import Pago as _Pago112, Venta as _Venta112
+            from app.modelos_contabilidad import (
+                AsientoContable as _As112,
+                AsientoDetalle as _AsDet112,
+                PlanCuenta as _Plan112,
+            )
+            from app.servicios.contabilidad import crear_asiento_contable as _reg_as112
+
+            _v112 = bd.query(_Venta112).filter(_Venta112.numero_venta == "N-0112").first()
+            if _v112 is not None:
+                _p112 = (
+                    bd.query(_Pago112)
+                    .filter(
+                        _Pago112.venta_id == _v112.id,
+                        _Pago112.anulado.is_(False),
+                        _Pago112.referencia == "009792",
+                    )
+                    .first()
+                )
+                if _p112 is not None and _D112(_p112.monto_moneda_origen or 0) == _D112("26.00"):
+                    _p112.monto_moneda_origen = _D112("20.00")
+                    _p112.usd_nominal = _D112("20.00")
+                    _p112.usd_real = _D112("20.00")
+                    _p112.cubre_promo_usd = _D112("20.00")
+
+                    # Verificar si el asiento original de N-0112 registró $26 en 1.1.01 y ajustar la diferencia ($6)
+                    if bd.query(_As112).filter(_As112.origen_id == "CORR-N-0112-BINANCE").first() is None:
+                        _as_orig = (
+                            bd.query(_As112)
+                            .filter(_As112.origen_tipo == "VENTA", _As112.origen_id == str(_v112.id))
+                            .first()
+                        )
+                        _cta_caja = bd.query(_Plan112).filter(_Plan112.codigo == "1.1.01").first()
+                        _debe_caja_orig = _D112("0.00")
+                        if _as_orig is not None and _cta_caja is not None:
+                            _det_caja = (
+                                bd.query(_AsDet112)
+                                .filter(
+                                    _AsDet112.asiento_id == _as_orig.id,
+                                    _AsDet112.cuenta_contable_id == _cta_caja.id,
+                                )
+                                .first()
+                            )
+                            if _det_caja is not None:
+                                _debe_caja_orig = _D112(_det_caja.debe_usd or 0)
+                        _dif_112 = _debe_caja_orig - _D112("20.00")
+                        if _dif_112 > _D112("0.00"):
+                            _reg_as112(
+                                bd=bd,
+                                usuario=None,
+                                fecha_op=_v112.fecha,
+                                descripcion="Corrección N-0112: Ajuste pago Binance Ref 009792 de $26.00 a $20.00 (Precio Promo)",
+                                origen_tipo="VENTA",
+                                origen_id="CORR-N-0112-BINANCE",
+                                lineas=[
+                                    {
+                                        "cuenta_codigo": "4.1.01",
+                                        "debe_usd": _dif_112,
+                                        "haber_usd": _D112("0"),
+                                        "nota": "Ajuste ingreso N-0112 a precio promo $20.00",
+                                    },
+                                    {
+                                        "cuenta_codigo": "1.1.01",
+                                        "debe_usd": _D112("0"),
+                                        "haber_usd": _dif_112,
+                                        "nota": "Ajuste Binance Ref 009792 N-0112 ($26 -> $20)",
+                                    },
+                                ],
+                            )
+                    bd.commit()
+                    print("[SYNC-FIX-N0112] OK Binance Ref 009792 corregido $26 -> $20", flush=True)
+        except Exception as _exc_112:
+            print(f"[SYNC-FIX-N0112] ERROR {_exc_112}", flush=True)
+            bd.rollback()
     finally:
         bd.close()
     yield
