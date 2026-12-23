@@ -1267,6 +1267,191 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         except Exception as _exc_96:
             print(f"[SYNC-FIX-N0096] ERROR {_exc_96}", flush=True)
             bd.rollback()
+
+        # Corrección idempotente Nota N-0093 (Andrea Gomez · 2026-12-19):
+        # Inicial $5.20 (Bs 4.926,48) pagado por Punto de Venta Bancamiga Ref 147
+        # y resto ($20.80) financiado por Cashea (#269474562) + CxC Cashea + VentaCasheaFinanzas + asiento reclasificación
+        try:
+            from decimal import Decimal as _D93, ROUND_HALF_UP as _R93
+            from app.modelos_finanzas import (
+                CuentaPorCobrar as _CxC93,
+                EstadoVerificacionPago as _EstVer93,
+                InstrumentoFinanciero as _Inst93,
+                MonedaInstrumento as _Mon93,
+                Pago as _Pago93,
+                TipoDocumentoPago as _TipDoc93,
+                TipoMovimientoPago as _TipMov93,
+                Venta as _Venta93,
+                VentaCasheaFinanzas as _VCF93,
+            )
+            from app.modelos_contabilidad import AsientoContable as _As93
+            from app.servicios.contabilidad import (
+                crear_asiento_contable as _reg_as93,
+            )
+
+            _v93 = bd.query(_Venta93).filter(_Venta93.numero_venta == "N-0093").first()
+            if _v93 is not None:
+                _ya_pos93 = (
+                    bd.query(_Pago93)
+                    .filter(
+                        _Pago93.venta_id == _v93.id,
+                        _Pago93.anulado.is_(False),
+                        _Pago93.moneda == _Mon93.BS.value,
+                        _Pago93.referencia == "147",
+                    )
+                    .first()
+                )
+                if _ya_pos93 is None:
+                    _inst_pos93 = (
+                        bd.query(_Inst93)
+                        .filter(
+                            _Inst93.nombre.ilike("%Bancamiga%Punto de Venta%"),
+                            _Inst93.activo.is_(True),
+                        )
+                        .first()
+                    ) or (
+                        bd.query(_Inst93)
+                        .filter(
+                            _Inst93.nombre.ilike("%Bancamiga%"),
+                            _Inst93.moneda == _Mon93.BS.value,
+                            _Inst93.activo.is_(True),
+                        )
+                        .order_by(_Inst93.id.asc())
+                        .first()
+                    )
+                    _pagos_v93 = (
+                        bd.query(_Pago93)
+                        .filter(_Pago93.venta_id == _v93.id, _Pago93.anulado.is_(False))
+                        .all()
+                    )
+                    _pago_cashea93 = next(
+                        (
+                            p
+                            for p in _pagos_v93
+                            if p.instrumento and "cashea" in (p.instrumento.nombre or "").lower()
+                        ),
+                        None,
+                    )
+                    if _inst_pos93 is not None and _pago_cashea93 is not None:
+                        _tasa_bcv93 = _D93(_v93.tasa_bcv_snapshot or 0)
+                        _tasa_usdt93 = _D93(_v93.tasa_usdt_snapshot or 0)
+                        if _tasa_bcv93 <= 0:
+                            _tasa_bcv93 = _D93("947.4028")
+                        _monto_bs93 = _D93("4926.48")
+                        _usd_nom_pos93 = _D93("5.20")
+                        _usd_real_pos93 = (
+                            (_monto_bs93 / _tasa_usdt93).quantize(_D93("0.01"), rounding=_R93)
+                            if _tasa_usdt93 > 0
+                            else _usd_nom_pos93
+                        )
+                        _total_reg93 = _D93(_v93.total_regular_usd or _D93("26.00"))
+                        _cashea_nuevo93 = (_total_reg93 - _usd_nom_pos93).quantize(_D93("0.01"), rounding=_R93)
+                        _total_promo93 = _D93(_v93.total_promo_usd or _D93("20.00"))
+                        _prop_pos93 = (_usd_nom_pos93 / _total_reg93) if _total_reg93 > 0 else _D93("0.20")
+                        _cubre_promo_pos93 = (_total_promo93 * _prop_pos93).quantize(_D93("0.01"), rounding=_R93)
+                        _cubre_promo_cashea93 = (_total_promo93 - _cubre_promo_pos93).quantize(_D93("0.01"), rounding=_R93)
+                        _usd_real_total93 = _D93(_pago_cashea93.usd_real or _D93("22.39"))
+                        _usd_real_cashea93 = max(_D93("0.00"), (_usd_real_total93 - _usd_real_pos93).quantize(_D93("0.01"), rounding=_R93))
+
+                        # 1. Rebajar pago Cashea financiado al saldo real ($20.80)
+                        _pago_cashea93.monto_moneda_origen = _cashea_nuevo93
+                        _pago_cashea93.usd_nominal = _cashea_nuevo93
+                        _pago_cashea93.usd_real = _usd_real_cashea93
+                        _pago_cashea93.cubre_promo_usd = _cubre_promo_cashea93
+
+                        # 2. Insertar pago inicial Punto de Venta Bancamiga Bs 4.926,48 ($5.20 · Ref 147)
+                        bd.add(
+                            _Pago93(
+                                venta_id=_v93.id,
+                                instrumento_id=_inst_pos93.id,
+                                fecha=_v93.fecha,
+                                tipo_movimiento=_TipMov93.INGRESO.value,
+                                tipo_documento=_TipDoc93.VENTA.value,
+                                monto_moneda_origen=_monto_bs93,
+                                moneda=_Mon93.BS.value,
+                                tasa_bcv_dia=_tasa_bcv93,
+                                tasa_usdt_dia=_tasa_usdt93,
+                                usd_nominal=_usd_nom_pos93,
+                                usd_real=_usd_real_pos93,
+                                cubre_promo_usd=_cubre_promo_pos93,
+                                referencia="147",
+                                estado_verificacion=_EstVer93.CONFIRMADO.value,
+                                nota="Punto de venta Bancamiga · Ref 147 · Bs 4.926,48 (Inicial Cashea N-0093)",
+                            )
+                        )
+
+                        # 3. Recalcular cargos Cashea y actualizar Venta + VentaCasheaFinanzas
+                        _com_venta93 = (_total_reg93 * _D93("0.04")).quantize(_D93("0.01"), rounding=_R93)
+                        _com_fin93 = (_cashea_nuevo93 * _D93("0.04")).quantize(_D93("0.01"), rounding=_R93)
+                        _iva_c93 = (_com_venta93 * _D93("0.16")).quantize(_D93("0.01"), rounding=_R93)
+                        _islr_c93 = (_com_venta93 * _D93("0.02")).quantize(_D93("0.01"), rounding=_R93)
+                        _tot_cargos93 = (_com_venta93 + _com_fin93 + _iva_c93 + _islr_c93).quantize(_D93("0.01"), rounding=_R93)
+                        _neto_cashea93 = (_cashea_nuevo93 - _tot_cargos93).quantize(_D93("0.01"), rounding=_R93)
+                        _pct_ini93 = ((_usd_nom_pos93 / _total_reg93) * _D93("100")).quantize(_D93("0.01"), rounding=_R93)
+
+                        _v93.cashea_inicial_usd = _usd_nom_pos93
+                        _v93.cashea_financiado_usd = _cashea_nuevo93
+                        _v93.cashea_inicial_porcentaje = _pct_ini93
+                        _v93.cashea_comision_venta_usd = _com_venta93
+                        _v93.cashea_comision_financiado_usd = _com_fin93
+                        _v93.cashea_iva_usd = _iva_c93
+                        _v93.cashea_islr_usd = _islr_c93
+                        _v93.cashea_total_cargos_usd = _tot_cargos93
+                        _v93.cashea_neto_por_cobrar_usd = _neto_cashea93
+
+                        _vcf93 = bd.query(_VCF93).filter(_VCF93.venta_id == _v93.id).first()
+                        if _vcf93 is not None:
+                            _vcf93.inicial_cobrada_usd = _usd_nom_pos93
+                            _vcf93.monto_financiado_usd = _cashea_nuevo93
+                            _vcf93.cashea_comision_venta_usd = _com_venta93
+                            _vcf93.cashea_comision_financiado_usd = _com_fin93
+                            _vcf93.cashea_iva_usd = _iva_c93
+                            _vcf93.cashea_islr_usd = _islr_c93
+                            _vcf93.cashea_total_cargos_usd = _tot_cargos93
+                            _vcf93.cashea_neto_por_cobrar_usd = _neto_cashea93
+                            _vcf93.cashea_neto_bs = (_neto_cashea93 * _tasa_bcv93).quantize(_D93("0.01"), rounding=_R93)
+                            if _tasa_usdt93 > 0:
+                                _vcf93.cashea_neto_usdt = (_vcf93.cashea_neto_bs / _tasa_usdt93).quantize(_D93("0.01"), rounding=_R93)
+
+                        # 4. Actualizar CxC Cashea vinculada a N-0093
+                        _cxc93 = bd.query(_CxC93).filter(_CxC93.venta_id == _v93.id).first()
+                        if _cxc93 is not None:
+                            _cxc93.monto_original_usd = _cashea_nuevo93
+                            if _cxc93.estado != "PAGADA":
+                                _cxc93.saldo_pendiente_usd = _cashea_nuevo93
+
+                        # 5. Asiento de reclasificación cuadrado (Debe 1.1.01 / Haber 1.1.02.02)
+                        if bd.query(_As93).filter(_As93.origen_id == "CORR-N-0093-POS").first() is None:
+                            _reg_as93(
+                                bd=bd,
+                                usuario=None,
+                                fecha_op=_v93.fecha,
+                                descripcion="Corrección N-0093: Inicial Punto de Venta Bancamiga Bs 4.926,48 ($5.20 · Ref 147)",
+                                origen_tipo="VENTA",
+                                origen_id="CORR-N-0093-POS",
+                                lineas=[
+                                    {
+                                        "cuenta_codigo": "1.1.01",
+                                        "debe_usd": _usd_nom_pos93,
+                                        "haber_usd": _D93("0"),
+                                        "nota": "Ingreso Punto de Venta Bancamiga Bs 4.926,48 (Ref 147 · N-0093)",
+                                    },
+                                    {
+                                        "cuenta_codigo": "1.1.02.02",
+                                        "debe_usd": _D93("0"),
+                                        "haber_usd": _usd_nom_pos93,
+                                        "nota": "Rebaja CxC Cashea N-0093 por inicial cobrada en POS",
+                                    },
+                                ],
+                            )
+                        bd.commit()
+                        print(
+                            f"[SYNC-FIX-N0093] OK POS={_monto_bs93} Bs ({_usd_nom_pos93} USD) + Cashea={_cashea_nuevo93} USD",
+                            flush=True,
+                        )
+        except Exception as _exc_93:
+            print(f"[SYNC-FIX-N0093] ERROR {_exc_93}", flush=True)
+            bd.rollback()
     finally:
         bd.close()
     yield
