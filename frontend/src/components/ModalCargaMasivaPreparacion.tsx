@@ -83,6 +83,10 @@ interface FilaPreview28 {
   bateria_salud_real: string;
   mac_address: string;
   observaciones_tecnico: string;
+  pago_tecnico_usd?: number;
+  precio_especial_usd?: number | null;
+  tipo_preparacion?: "ESTANDAR" | "ESPECIAL" | string;
+  detalle_reparacion_adicional?: string;
   estado_actual: string;
   estado_destino: "LISTO" | "POR_INCIDENCIA" | string;
   componentes_a_descontar: ComponentePreview[];
@@ -97,6 +101,7 @@ interface RespuestaPreview28 {
   resumen_listo: number;
   resumen_incidencia: number;
   total_requisiciones_nuevas: number;
+  total_pago_tecnico_usd?: number;
   filas: FilaPreview28[];
 }
 
@@ -395,6 +400,7 @@ export default function ModalCargaMasivaPreparacion({
                       <th className="px-3 py-2.5">Serial / Equipo</th>
                       <th className="px-3 py-2.5">Ficha Limpia</th>
                       <th className="px-3 py-2.5">Estado Destino</th>
+                      <th className="px-3 py-2.5">Pago Prep.</th>
                       <th className="px-3 py-2.5">Descuento Almacén</th>
                       <th className="px-3 py-2.5">Requisiciones Automáticas</th>
                       <th className="px-3 py-2.5">Validación</th>
@@ -452,6 +458,25 @@ export default function ModalCargaMasivaPreparacion({
                               POR_INCIDENCIA
                             </span>
                           )}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="space-y-1">
+                            <span
+                              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                f.tipo_preparacion === "ESPECIAL"
+                                  ? "bg-amber-100 text-amber-900 border border-amber-300"
+                                  : "bg-slate-100 text-slate-700"
+                              }`}
+                            >
+                              ${Number(f.pago_tecnico_usd ?? 1).toFixed(2)}{" "}
+                              {f.tipo_preparacion === "ESPECIAL" ? "Especial" : "Estándar"}
+                            </span>
+                            {f.detalle_reparacion_adicional && (
+                              <div className="text-[10px] text-amber-800 font-medium max-w-[160px] leading-snug">
+                                {f.detalle_reparacion_adicional}
+                              </div>
+                            )}
+                          </div>
                         </td>
                         <td className="px-3 py-2.5">
                           {f.componentes_a_descontar.length === 0 ? (

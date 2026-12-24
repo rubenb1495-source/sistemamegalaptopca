@@ -88,10 +88,14 @@ COLUMNAS_OFICIALES_28: list[str] = [
     "Teclado_Almacen",
     "Otros_Agregado",
     "Otros_Almacen",
-    # 3. Incidencia y Requisición de Compras (3 nuevas)
+    # 3. Incidencia y Requisición de Compras (3)
     "Repuesto_Faltante",
     "Prioridad",
     "Observaciones_Tecnico",
+    # 4. Homologación Serial + Precio Especial de Preparación / Reparaciones Adicionales (3 opcionales — MESH MegaLaptop)
+    "Serial_Sistema",
+    "Precio_Especial_Preparacion_USD",
+    "Detalle_Reparacion_Adicional",
 ]
 
 PARES_COMPONENTES: list[tuple[str, str, str]] = [
@@ -305,6 +309,7 @@ def _analizar_lote_preparacion(
         advertencias: list[str] = []
 
         serial_raw = raw.get("serial", "").strip()
+        serial_sistema_raw = raw.get("serial_sistema", "").strip()
         if not serial_raw:
             errores.append("La columna Serial es obligatoria.")
             serial_norm = ""
@@ -315,18 +320,64 @@ def _analizar_lote_preparacion(
             else:
                 seriales_vistos.add(serial_norm)
 
-        equipo = (
-            bd.query(Equipo)
-            .options(joinedload(Equipo.ubicacion))
-            .filter(Equipo.serial == serial_norm)
-            .first()
-            if serial_norm
-            else None
-        )
+        serial_sistema_norm = normalizar_serial(serial_sistema_raw) if serial_sistema_raw else ""
+        equipo = None
+        if serial_sistema_norm:
+            equipo = (
+                bd.query(Equipo)
+                .options(joinedload(Equipo.ubicacion))
+                .filter(Equipo.serial == serial_sistema_norm)
+                .first()
+            )
+            if equipo is not None and serial_norm and serial_norm != serial_sistema_norm:
+                conflicto = (
+                    bd.query(Equipo)
+                    .filter(Equipo.serial == serial_norm, Equipo.id != equipo.id)
+                    .first()
+                )
+                if conflicto is not None:
+                    errores.append(
+                        f"No se puede renombrar '{serial_sistema_norm}' a '{serial_norm}' porque ya existe en inventario."
+                    )
+        if equipo is None and serial_norm:
+            equipo = (
+                bd.query(Equipo)
+                .options(joinedload(Equipo.ubicacion))
+                .filter(Equipo.serial == serial_norm)
+                .first()
+            )
         if serial_norm and equipo is None:
-            errores.append(f"El Serial '{serial_norm}' no existe en el inventario.")
+            ref_buscado = serial_sistema_norm or serial_norm
+            errores.append(f"El Serial '{ref_buscado}' no existe en el inventario.")
         elif equipo is not None and equipo.estado == EstadoEquipo.VENDIDO.value:
-            errores.append(f"El Serial '{serial_norm}' ya figura como VENDIDO.")
+            errores.append(f"El Serial '{equipo.serial}' ya figura como VENDIDO.")
+
+        # Precio especial de preparación (para reparaciones adicionales)
+        precio_esp_raw = (
+            raw.get("precio_especial_preparacion_usd", "")
+            or raw.get("precio_especial_usd", "")
+            or raw.get("pago_tecnico_usd", "")
+            or raw.get("precio_preparacion_usd", "")
+        ).strip()
+        detalle_rep_adic = (
+            raw.get("detalle_reparacion_adicional", "")
+            or raw.get("reparacion_adicional", "")
+            or raw.get("motivo_precio_especial", "")
+        ).strip()
+        precio_especial_dec: Decimal | None = None
+        if precio_esp_raw:
+            limpio_num = precio_esp_raw.replace("$", "").replace("USD", "").replace("usd", "").strip().replace(",", ".")
+            try:
+                val_dec = _q2(Decimal(limpio_num))
+                if val_dec < Decimal("0.00"):
+                    errores.append(f"Precio_Especial_Preparacion_USD ('{precio_esp_raw}') no puede ser negativo.")
+                elif val_dec > Decimal("0.00"):
+                    precio_especial_dec = val_dec
+            except Exception:
+                errores.append(f"Precio_Especial_Preparacion_USD ('{precio_esp_raw}') no es un monto válido.")
+
+        pago_tecnico_dec = precio_especial_dec if precio_especial_dec is not None else Decimal("1.00")
+        tipo_preparacion = "ESPECIAL" if (precio_especial_dec is not None or bool(detalle_rep_adic)) else "ESTANDAR"
 
         marca = raw.get("marca", "")
         modelo = raw.get("modelo", "")
@@ -423,6 +474,7 @@ def _analizar_lote_preparacion(
                 "errores": errores,
                 "advertencias": advertencias,
                 "serial": serial_norm,
+                "serial_sistema": serial_sistema_norm,
                 "equipo_id": equipo.id if equipo else None,
                 "existe_equipo": equipo is not None,
                 "marca_modelo": marca_modelo,
@@ -437,6 +489,10 @@ def _analizar_lote_preparacion(
                 "bateria_salud_real": bateria_salud,
                 "mac_address": mac_address,
                 "observaciones_tecnico": observaciones_tecnico,
+                "pago_tecnico_usd": _r2(pago_tecnico_dec),
+                "precio_especial_usd": _r2(precio_especial_dec) if precio_especial_dec is not None else None,
+                "tipo_preparacion": tipo_preparacion,
+                "detalle_reparacion_adicional": detalle_rep_adic,
                 "estado_actual": equipo.estado if equipo else "",
                 "estado_destino": estado_destino,
                 "componentes_a_descontar": componentes_descuento,
@@ -451,6 +507,11 @@ def _analizar_lote_preparacion(
             }
         )
 
+    total_pago_tecnico = sum(
+        (Decimal(str(f.get("pago_tecnico_usd") or 0)) for f in filas_out if f.get("valida")),
+        Decimal("0.00"),
+    )
+
     return {
         "total_filas": len(filas_out),
         "validas_count": validas_count,
@@ -458,6 +519,7 @@ def _analizar_lote_preparacion(
         "resumen_listo": resumen_listo,
         "resumen_incidencia": resumen_incidencia,
         "total_requisiciones_nuevas": total_requisiciones_nuevas,
+        "total_pago_tecnico_usd": _r2(total_pago_tecnico),
         "filas": filas_out,
     }
 
@@ -504,6 +566,9 @@ def descargar_plantilla_preparacion_28(
         "",
         "",
         "Equipo verificado y listo para venta",
+        "",
+        "",
+        "",
     ]
     ejemplo_incidencia = [
         obtener_fecha_hoy().isoformat(),
@@ -534,6 +599,9 @@ def descargar_plantilla_preparacion_28(
         "Batería Dell 3190, Teclado Español",
         "ALTA",
         "Batería hinchada y teclas A/S no responden",
+        "",
+        "8.00",
+        "Reparación de bisagra y mantenimiento profundo de placa",
     ]
 
     if formato == "csv":
@@ -642,6 +710,8 @@ async def confirmar_carga_masiva_preparacion(
                 raise HTTPException(status_code=404, detail=f"Equipo '{f['serial']}' no encontrado.")
 
             estado_anterior = eq.estado
+            if f.get("serial_sistema") and f["serial"] and eq.serial != f["serial"]:
+                eq.serial = f["serial"]
             eq.windows_os = f["windows_os"]
             eq.licencia_bios = f["licencia_bios"]
             eq.gpu_video = f["gpu_video"]
@@ -701,12 +771,17 @@ async def confirmar_carga_masiva_preparacion(
                     )
                 )
 
-            # Sumar comisión de preparación ($1.00 si aún no tenía) + componentes al costo final del equipo
-            comision_nueva = (
-                Decimal("1.00")
-                if Decimal(eq.comision_preparacion_usd or 0) <= Decimal("0.00")
-                else Decimal("0.00")
-            )
+            # Sumar comisión de preparación (precio especial si viene indicado, o $1.00 estándar si aún no tenía)
+            pago_prep_fila = _q2(Decimal(str(f.get("pago_tecnico_usd") or "1.00")))
+            es_especial = f.get("tipo_preparacion") == "ESPECIAL"
+            if es_especial:
+                comision_nueva = pago_prep_fila
+            else:
+                comision_nueva = (
+                    pago_prep_fila
+                    if Decimal(eq.comision_preparacion_usd or 0) <= Decimal("0.00")
+                    else Decimal("0.00")
+                )
             if comision_nueva > Decimal("0.00"):
                 eq.comision_preparacion_usd = _q2(
                     Decimal(eq.comision_preparacion_usd or 0) + comision_nueva
@@ -782,10 +857,15 @@ async def confirmar_carga_masiva_preparacion(
             else:
                 equipos_listos += 1
 
-            nota_hist = (
-                f"Carga masiva ({f['tecnico'] or usuario_actual.nombre})"
-                + (f": {f['observaciones_tecnico']}" if f["observaciones_tecnico"] else "")
-            )
+            detalle_rep_adic = (f.get("detalle_reparacion_adicional") or "").strip()
+            partes_nota = [f"Carga masiva ({f['tecnico'] or usuario_actual.nombre})"]
+            if es_especial:
+                partes_nota.append(f"Prep. Especial ${_r2(pago_prep_fila):.2f}")
+            if detalle_rep_adic:
+                partes_nota.append(f"Reparación adicional: {detalle_rep_adic}")
+            if f["observaciones_tecnico"]:
+                partes_nota.append(f["observaciones_tecnico"])
+            nota_hist = " | ".join(partes_nota)
             bd.add(
                 HistorialEstadoEquipo(
                     equipo_id=eq.id,
@@ -823,8 +903,12 @@ async def confirmar_carga_masiva_preparacion(
                     equipo_id=eq.id,
                     tecnico_id=tec_id_final,
                     fecha=hoy,
-                    tipo=TipoPreparacion.ESTANDAR.value,
-                    pago_tecnico_usd=Decimal("1.00"),
+                    tipo=(
+                        TipoPreparacion.ESPECIAL.value
+                        if es_especial
+                        else TipoPreparacion.ESTANDAR.value
+                    ),
+                    pago_tecnico_usd=pago_prep_fila,
                     resultado=res_prep,
                     nota=nota_hist[:500],
                 )

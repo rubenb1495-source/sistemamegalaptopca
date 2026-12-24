@@ -1,0 +1,44 @@
+======================================================================
+  MESH MEGALAPTOP C.A. - INSTRUCCIONES PARA PENDRIVE DE PREPARACION
+======================================================================
+
+1. INSTALACION EN EL PENDRIVE
+   Copia los archivos de esta carpeta (EJECUTAR_MESH_MEGALAPTOP.bat y
+   mesh_megalaptop.ps1) en la raiz de tu pendrive USB.
+
+2. COMO USARLO EN CADA LAPTOP PREPARADA
+   a) Conecta el pendrive a la laptop (con Windows encendido).
+   b) Abre el pendrive y haz doble clic en:
+        EJECUTAR_MESH_MEGALAPTOP.bat
+   c) El programa detecta automaticamente:
+        - Marca, Modelo (incluyendo nombre real Lenovo ThinkPad/Yoga)
+        - Serial de BIOS
+        - Windows y Clave OEM de BIOS
+        - Procesador y Tarjeta Grafica
+        - RAM instalada en placa (modulos, velocidad, DDR3/DDR4/DDR5)
+        - Disco interno (ignora automaticamente el pendrive USB)
+        - Salud real de la bateria (% actual vs fabrica)
+        - Direccion MAC
+   d) Responde el menu rapido (15 segundos):
+        - Nombre del tecnico (lo recuerda para las siguientes laptops)
+        - RAM agregada del inventario MegaLaptop (o Enter = Ninguna)
+        - Disco agregado del inventario MegaLaptop (o Enter = Ninguno)
+        - Almacen (Enter = Almacen Cristal por defecto)
+        - Otros repuestos (Bateria, Pantalla, Teclado, Flex, etc.)
+        - Incidencias / Repuestos faltantes (Enter = No, pasa a LISTO)
+        - PRECIO ESPECIAL DE PREPARACION / REPARACION ADICIONAL:
+            * Enter = preparacion estandar ($1.00)
+            * S = escribes el monto especial en USD (ej. 5, 8.50, 15) y el
+              detalle de la reparacion adicional (ej. Bisagra, Pin de carga,
+              Reflow, Reparacion de placa). Esto se suma automaticamente al
+              pago del tecnico y al costo del equipo en MegaLaptop.
+        - Serial_Sistema: dejar en BLANCO si el serial ya coincide; solo
+          llenar si en MegaLaptop estaba con otro serial o SIN-SERIAL.
+
+3. SUBIR AL SISTEMA MEGALAPTOP
+   Al terminar tu jornada (o lote), conecta el pendrive a tu PC y sube
+   directamente el archivo generado:
+        preparaciones_megalaptop_AAAA-MM-DD.csv
+   en: Taller -> Preparaciones -> Carga Masiva.
+   NO necesitas abrirlo ni convertirlo en Excel: ya viene en formato UTF-8
+   compatible 100% con MegaLaptop y el Tabulador 2026.

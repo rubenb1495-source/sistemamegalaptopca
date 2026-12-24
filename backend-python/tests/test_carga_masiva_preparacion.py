@@ -193,7 +193,9 @@ def test_carga_masiva_limpieza_stock_requisiciones_balance_y_alerta(entorno):
     assert "Repuesto_Faltante" in primera_linea
     assert "Prioridad" in primera_linea
     assert "Observaciones_Tecnico" in primera_linea
-    assert len(primera_linea.split(";")) == 28
+    assert "Precio_Especial_Preparacion_USD" in primera_linea
+    assert "Detalle_Reparacion_Adicional" in primera_linea
+    assert len(primera_linea.split(";")) == 31
 
     # 1. Construir CSV con delimitador ';', mojibake 'MÃ³dulo(s)' y USB 'Generic Flash Disk'
     csv_bytes = _construir_csv_punto_y_coma(
@@ -371,3 +373,63 @@ def test_carga_masiva_limpieza_stock_requisiciones_balance_y_alerta(entorno):
         a["serial_equipo"] == "SN-HP-840-INC" and a["repuesto_solicitado"] == "Batería"
         for a in alertas["alertas_repuestos_recibidos"]
     )
+
+
+def test_carga_masiva_precio_especial_preparacion(entorno):
+    cliente: TestClient = entorno["cliente"]
+    Sesion = entorno["Sesion"]
+
+    hdr_tec = _login(cliente, "tecnico.prep@megalaptop.com", "Tecnico2026!")
+
+    csv_bytes = _construir_csv_punto_y_coma(
+        [
+            {
+                "Fecha": "2026-12-24",
+                "Tecnico": "Técnico Preparación",
+                "Marca": "Dell",
+                "Modelo": "Latitude 3190",
+                "Serial": "SN-DELL-3190-OK",
+                "Windows": "Windows 11 Pro",
+                "Procesador": "Intel Pentium N5030",
+                "RAM_Detectada_Placa": "8 GB DDR4",
+                "Disco_Detectado_Placa": "256 GB NVMe",
+                "Observaciones_Tecnico": "Equipo entregado operativo",
+                "Precio_Especial_Preparacion_USD": "8.50",
+                "Detalle_Reparacion_Adicional": "Reparación de bisagra y cambio de pin de carga",
+            }
+        ]
+    )
+
+    r_prev = cliente.post(
+        "/api/preparacion/carga-masiva/preview",
+        headers=hdr_tec,
+        files={"archivo": ("mesh_especial.csv", csv_bytes, "text/csv")},
+    )
+    assert r_prev.status_code == 200, r_prev.text
+    prev = r_prev.json()
+    assert prev["errores_count"] == 0
+    assert prev["total_pago_tecnico_usd"] == 8.5
+    fila = prev["filas"][0]
+    assert fila["tipo_preparacion"] == "ESPECIAL"
+    assert fila["pago_tecnico_usd"] == 8.5
+    assert "bisagra" in fila["detalle_reparacion_adicional"]
+
+    r_conf = cliente.post(
+        "/api/preparacion/carga-masiva/confirmar",
+        headers=hdr_tec,
+        files={"archivo": ("mesh_especial.csv", csv_bytes, "text/csv")},
+    )
+    assert r_conf.status_code == 201, r_conf.text
+
+    with Sesion() as bd:
+        from app.modelos_taller import Preparacion
+
+        eq = bd.query(Equipo).filter(Equipo.serial == "SN-DELL-3190-OK").first()
+        assert eq is not None
+        assert Decimal(eq.comision_preparacion_usd) == Decimal("8.50")
+        prep = bd.query(Preparacion).filter(Preparacion.equipo_id == eq.id).order_by(Preparacion.id.desc()).first()
+        assert prep is not None
+        assert prep.tipo == "ESPECIAL"
+        assert Decimal(prep.pago_tecnico_usd) == Decimal("8.50")
+        assert "Reparación de bisagra" in prep.nota
+
