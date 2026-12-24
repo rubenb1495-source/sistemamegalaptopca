@@ -200,13 +200,44 @@ export default function PaginaDevolucionesGarantias() {
     return ventaSeleccionada.detalles.filter((d) => d.equipo_id !== null);
   }, [ventaSeleccionada]);
 
+  const componentesDeVenta = useMemo(() => {
+    if (!ventaSeleccionada) return [];
+    return ventaSeleccionada.detalles.filter(
+      (d) => d.equipo_id === null && !d.es_servicio_tecnico
+    );
+  }, [ventaSeleccionada]);
+
+  const seleccionarComponenteDeNota = useCallback(
+    (detalle: VentaResumen["detalles"][number]) => {
+      setTipoResolucion("GARANTIA_COMPONENTE");
+      setComponenteAfectado(detalle.descripcion || "");
+      if (detalle.articulo_id !== null) {
+        setArticuloRepuestoId(String(detalle.articulo_id));
+      }
+      setCantidadRepuesto("1");
+    },
+    []
+  );
+
   useEffect(() => {
     if (equiposDeVenta.length === 1 && equiposDeVenta[0].equipo_id) {
       setEquipoOrigenId(String(equiposDeVenta[0].equipo_id));
     } else if (equiposDeVenta.length === 0) {
       setEquipoOrigenId("");
+      // Si la nota solo contiene componentes/accesorios (sin laptops serializadas),
+      // cambiar automáticamente a Garantía de Componente y precargar si hay uno solo.
+      if (ventaSeleccionada && componentesDeVenta.length > 0) {
+        setTipoResolucion("GARANTIA_COMPONENTE");
+        if (componentesDeVenta.length === 1) {
+          const unico = componentesDeVenta[0];
+          setComponenteAfectado(unico.descripcion || "");
+          if (unico.articulo_id !== null) {
+            setArticuloRepuestoId(String(unico.articulo_id));
+          }
+        }
+      }
     }
-  }, [equiposDeVenta]);
+  }, [equiposDeVenta, componentesDeVenta, ventaSeleccionada]);
 
   const manejarRegistrar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -408,6 +439,86 @@ export default function PaginaDevolucionesGarantias() {
             </select>
           </div>
         </div>
+
+        {/* Detalle de ítems facturados en la nota seleccionada (equipos, componentes, accesorios y servicios) */}
+        {ventaSeleccionada && (
+          <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold uppercase tracking-wide text-brand-ink">
+                Ítems facturados en {ventaSeleccionada.numero_venta} ({ventaSeleccionada.detalles.length})
+              </p>
+              <span className="text-[11px] text-neutral-600">
+                {ventaSeleccionada.sucursal || "Sucursal"} · {ventaSeleccionada.fecha} · Cliente: <strong>{ventaSeleccionada.cliente}</strong>
+              </span>
+            </div>
+            {ventaSeleccionada.detalles.length === 0 ? (
+              <p className="text-xs text-neutral-500">Esta nota no tiene ítems registrados.</p>
+            ) : (
+              <div className="divide-y divide-blue-100 rounded-lg border border-blue-100 bg-white">
+                {ventaSeleccionada.detalles.map((d) => {
+                  const esEquipo = d.equipo_id !== null;
+                  const esServicio = Boolean(d.es_servicio_tecnico);
+                  const esComponente = !esEquipo && !esServicio;
+                  const seleccionado =
+                    esComponente &&
+                    tipoResolucion === "GARANTIA_COMPONENTE" &&
+                    ((d.articulo_id !== null && String(d.articulo_id) === articuloRepuestoId) ||
+                      (componenteAfectado.trim() !== "" && componenteAfectado === d.descripcion));
+                  return (
+                    <div
+                      key={d.id}
+                      className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs ${
+                        seleccionado ? "bg-amber-50/80" : ""
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            esEquipo
+                              ? "bg-blue-100 text-blue-800"
+                              : esServicio
+                                ? "bg-purple-100 text-purple-800"
+                                : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {esEquipo ? "EQUIPO" : esServicio ? "SERVICIO" : "COMPONENTE / ACC."}
+                        </span>
+                        <span className="font-bold text-brand-ink">
+                          {d.cantidad}× {d.descripcion || d.descripcion_servicio || "Ítem"}
+                        </span>
+                        {d.serial && (
+                          <span className="font-mono text-[11px] text-neutral-600 bg-neutral-100 px-1.5 py-0.5 rounded">
+                            Serial: {d.serial}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-semibold text-neutral-700">
+                          {Number(d.precio_promo_usd) === 0
+                            ? "OBSEQUIO ($0.00)"
+                            : formatearUsd(d.precio_promo_usd)}
+                        </span>
+                        {esComponente && (
+                          <button
+                            type="button"
+                            onClick={() => seleccionarComponenteDeNota(d)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                              seleccionado
+                                ? "bg-amber-600 text-white"
+                                : "bg-amber-100 hover:bg-amber-200 text-amber-900"
+                            }`}
+                          >
+                            {seleccionado ? "Seleccionado para cambio" : "Cambiar por daño"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Selector visual de los 5 escenarios */}
         <div>
