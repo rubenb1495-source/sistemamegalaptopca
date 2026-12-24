@@ -479,6 +479,8 @@ ROLES_TRASLADO_DANADOS: tuple[str, ...] = (
     RolUsuario.LOGISTICA.value,
     RolUsuario.ENCARGADO_TIENDA.value,
     RolUsuario.LIDER.value,
+    RolUsuario.LIDER_VENTAS.value,
+    RolUsuario.ASESORA.value,
     RolUsuario.TECNICO.value,
 )
 
