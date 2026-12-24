@@ -536,10 +536,12 @@ def _ejecutar_ingreso_inventario(
             }
         ]
         resumen_fin: list[str] = []
+        monto_credito_cxp = Decimal("0.00")
         for p_item in pagos_compra:
             tipo_p = (p_item.tipo or "CONTADO").strip().upper()
             monto_p = p_item.monto_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if tipo_p == "CREDITO":
+                monto_credito_cxp += monto_p
                 lineas_asiento.append(
                     {
                         "cuenta_codigo": "2.1.01",
@@ -603,6 +605,7 @@ def _ejecutar_ingreso_inventario(
 
         diferencia = (total_compra_q - suma_pagos).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         if diferencia > Decimal("0.00"):
+            monto_credito_cxp += diferencia
             lineas_asiento.append(
                 {
                     "cuenta_codigo": "2.1.01",
@@ -611,6 +614,28 @@ def _ejecutar_ingreso_inventario(
                 }
             )
             resumen_fin.append(f"Pendiente CxP (${diferencia:,.2f})")
+
+        # Crear automáticamente la fila en cuentas_por_pagar cuando hay crédito o saldo pendiente
+        if monto_credito_cxp > Decimal("0.00"):
+            from datetime import timedelta as _td_cxp
+            from app.modelos_finanzas import CuentaPorPagar as _CxPCompra
+
+            bd.add(
+                _CxPCompra(
+                    proveedor_nombre=proveedor_nombre.strip() or "Proveedor",
+                    concepto=(
+                        f"Compra {numero_compra}"
+                        + (f" (Ref. {referencia_factura.strip()})" if referencia_factura.strip() else "")
+                    )[:255],
+                    referencia=(referencia_factura.strip() or numero_compra)[:120],
+                    fecha_vencimiento=compra.fecha + _td_cxp(days=15),
+                    monto_original_usd=monto_credito_cxp,
+                    monto_pendiente_usd=monto_credito_cxp,
+                    estado="PENDIENTE",
+                    origen_tipo="COMPRA",
+                    origen_id=compra.id,
+                )
+            )
 
         if resumen_fin:
             txt_fin = "Financiamiento: " + " + ".join(resumen_fin)
