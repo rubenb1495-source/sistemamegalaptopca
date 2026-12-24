@@ -106,6 +106,8 @@ export default function PaginaDevolucionesGarantias() {
   >("POR_PREPARAR");
   const [componenteAfectado, setComponenteAfectado] = useState("");
   const [articuloRepuestoId, setArticuloRepuestoId] = useState("");
+  const [busquedaRepuesto, setBusquedaRepuesto] = useState("");
+  const [busquedaEquipoReemplazo, setBusquedaEquipoReemplazo] = useState("");
   const [cantidadRepuesto, setCantidadRepuesto] = useState("1");
   const [instrumentoId, setInstrumentoId] = useState("");
   const [montoPagadoOrigen, setMontoPagadoOrigen] = useState("");
@@ -120,8 +122,8 @@ export default function PaginaDevolucionesGarantias() {
       const [respDev, respVentas, respEq, respCat, respInst, respSuc, respHist] = await Promise.all([
         solicitarApi<DevolucionGarantiaResumen[]>("/api/devoluciones-garantias"),
         solicitarApi<VentaResumen[]>("/api/ventas"),
-        solicitarApi<EquipoInventario[]>("/api/logistica/inventario/equipos?estado=LISTO"),
-        solicitarApi<CatalogoPaginado>("/api/catalogo?limite=200"),
+        solicitarApi<EquipoInventario[]>("/api/logistica/inventario/equipos?estado=LISTO&por_pagina=500"),
+        solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=1000"),
         solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos"),
         solicitarApi<Sucursal[]>("/api/sucursales").catch(() => []),
         solicitarApi<CasoPostventa[]>("/api/garantias?solo_historicas=true").catch(() => []),
@@ -149,6 +151,28 @@ export default function PaginaDevolucionesGarantias() {
       setCargando(false);
     }
   }, []);
+
+  const repuestosFiltrados = useMemo(() => {
+    const q = busquedaRepuesto.trim().toLowerCase();
+    if (!q) return repuestos;
+    return repuestos.filter(
+      (r) =>
+        (r.sku || "").toLowerCase().includes(q) ||
+        (r.descripcion || "").toLowerCase().includes(q) ||
+        (r.categoria || "").toLowerCase().includes(q)
+    );
+  }, [repuestos, busquedaRepuesto]);
+
+  const equiposListosFiltrados = useMemo(() => {
+    const q = busquedaEquipoReemplazo.trim().toLowerCase();
+    if (!q) return equiposListos;
+    return equiposListos.filter(
+      (eq) =>
+        (eq.serial || "").toLowerCase().includes(q) ||
+        (eq.modelo || "").toLowerCase().includes(q) ||
+        (eq.ubicacion || "").toLowerCase().includes(q)
+    );
+  }, [equiposListos, busquedaEquipoReemplazo]);
 
   useEffect(() => {
     void cargarTodo();
@@ -447,10 +471,17 @@ export default function PaginaDevolucionesGarantias() {
           {(tipoResolucion === "CAMBIO_IGUAL" ||
             tipoResolucion === "CAMBIO_UPGRADE" ||
             tipoResolucion === "CAMBIO_DOWNGRADE") && (
-            <div className="md:col-span-2">
-              <label className="block text-xs font-bold text-neutral-600 mb-1">
-                Equipo de reemplazo (Serial en estado LISTO) *
+            <div className="md:col-span-2 space-y-2">
+              <label className="block text-xs font-bold text-neutral-600">
+                Equipo de reemplazo (Serial en estado LISTO) * ({equiposListosFiltrados.length})
               </label>
+              <input
+                type="text"
+                value={busquedaEquipoReemplazo}
+                onChange={(e) => setBusquedaEquipoReemplazo(e.target.value)}
+                placeholder="Buscar por serial, modelo o sede..."
+                className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-1.5 text-xs"
+              />
               <select
                 value={equipoDestinoId}
                 onChange={(e) => setEquipoDestinoId(e.target.value)}
@@ -458,7 +489,7 @@ export default function PaginaDevolucionesGarantias() {
                 required
               >
                 <option value="">Selecciona el serial LISTO a entregar...</option>
-                {equiposListos.map((eq) => (
+                {equiposListosFiltrados.map((eq) => (
                   <option key={eq.id} value={String(eq.id)}>
                     {eq.modelo} · Serial: {eq.serial} · {eq.ubicacion || "Sucursal"}
                   </option>
@@ -481,17 +512,24 @@ export default function PaginaDevolucionesGarantias() {
                   className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-bold text-neutral-600 mb-1">
-                  Descontar repuesto del stock (Opcional)
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-neutral-600">
+                  Descontar repuesto / accesorio del stock ({repuestosFiltrados.length})
                 </label>
+                <input
+                  type="text"
+                  value={busquedaRepuesto}
+                  onChange={(e) => setBusquedaRepuesto(e.target.value)}
+                  placeholder="Buscar por SKU, modelo o referencia (ej. CARG, Dell, BAT)..."
+                  className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-1.5 text-xs"
+                />
                 <select
                   value={articuloRepuestoId}
                   onChange={(e) => setArticuloRepuestoId(e.target.value)}
                   className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm"
                 >
                   <option value="">Solo abrir caso GT en Taller</option>
-                  {repuestos.map((r) => (
+                  {repuestosFiltrados.map((r) => (
                     <option key={r.id} value={String(r.id)}>
                       {r.sku} · {r.descripcion}
                     </option>
