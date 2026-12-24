@@ -1538,7 +1538,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             from app.modelos_finanzas import Pago as _Pago57, Venta as _Venta57
             from app.modelos_contabilidad import (
                 AsientoContable as _As57,
-                DetalleAsiento as _AsDet57,
+                AsientoDetalle as _AsDet57,
                 PlanCuenta as _Plan57,
             )
             from app.servicios.contabilidad import crear_asiento_contable as _reg_as57
