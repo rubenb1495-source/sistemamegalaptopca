@@ -379,6 +379,45 @@ def crear_devolucion_garantia(
                     usuario_id=usuario_actual.id,
                 )
             )
+            # Ingresar automáticamente la pieza dañada retirada al Almacén de Componentes Dañados
+            from app.rutas.componentes_danados import registrar_componente_danado_interno
+
+            registrar_componente_danado_interno(
+                bd,
+                usuario_id=usuario_actual.id,
+                sucursal_id=venta.sucursal_id,
+                descripcion=(
+                    datos.componente_afectado.strip()
+                    or articulo_repuesto.descripcion
+                    or "Componente dañado en garantía"
+                ),
+                cantidad=int(datos.cantidad_repuesto),
+                origen="GARANTIA",
+                motivo_falla=datos.motivo.strip() or f"Cambio de componente por garantía ({numero_op})",
+                articulo_id=articulo_repuesto.id,
+                sku=articulo_repuesto.sku or "",
+                equipo_id=equipo_origen.id if equipo_origen else None,
+                serial_equipo=serial_eq,
+                documento_ref=f"{numero_op} / {num_gt}",
+                descontado_stock=False,
+                costo_unitario_usd=costo_ref,
+            )
+        elif datos.componente_afectado.strip():
+            from app.rutas.componentes_danados import registrar_componente_danado_interno
+
+            registrar_componente_danado_interno(
+                bd,
+                usuario_id=usuario_actual.id,
+                sucursal_id=venta.sucursal_id,
+                descripcion=datos.componente_afectado.strip(),
+                cantidad=int(datos.cantidad_repuesto or 1),
+                origen="GARANTIA",
+                motivo_falla=datos.motivo.strip() or f"Garantía de componente ({numero_op})",
+                equipo_id=equipo_origen.id if equipo_origen else None,
+                serial_equipo=serial_eq,
+                documento_ref=f"{numero_op} / {num_gt}",
+                descontado_stock=False,
+            )
         diferencia_usd = Decimal("0")
         diferencia_promo_usd = Decimal("0")
 

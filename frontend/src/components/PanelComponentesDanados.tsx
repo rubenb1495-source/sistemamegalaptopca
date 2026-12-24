@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRightLeft,
   CheckCircle2,
   PackageX,
   Plus,
@@ -317,6 +318,29 @@ export default function PanelComponentesDanados({
     }
   };
 
+  const handleTrasladarCristal = async (item: ComponenteDanadoItem) => {
+    const motivo = window.prompt(
+      `Trasladar ${item.codigo} (${item.descripcion}) desde ${item.sucursal_nombre} hacia Almacén Cristal.\nNota opcional (o deja vacío):`,
+      ""
+    );
+    if (motivo === null) return;
+    setError("");
+    setExito("");
+    try {
+      const resp = await solicitarApi<ComponenteDanadoItem>(
+        `/api/inventario/componentes-danados/${item.id}/trasladar`,
+        {
+          method: "POST",
+          body: JSON.stringify({ motivo: motivo.trim() }),
+        }
+      );
+      setExito(`Componente ${resp.codigo} trasladado a ${resp.sucursal_nombre}.`);
+      await cargarDatos();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo trasladar el componente dañado.");
+    }
+  };
+
   const handleEliminar = async (item: ComponenteDanadoItem) => {
     const msg = item.descontado_stock
       ? `¿Eliminar ${item.codigo} (${item.descripcion})? También se revertirá el descuento de stock (+${item.cantidad}).`
@@ -498,9 +522,7 @@ export default function PanelComponentesDanados({
                 <th className="px-3 py-2.5">Falla / Resolución</th>
                 <th className="px-3 py-2.5">Estado / Destino</th>
                 {verCostos && <th className="px-3 py-2.5 text-right">Costo</th>}
-                {(puedeGestionarEstado || puedeEliminar) && (
-                  <th className="px-3 py-2.5 text-right">Acciones</th>
-                )}
+                <th className="px-3 py-2.5 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-100">
@@ -601,36 +623,45 @@ export default function PanelComponentesDanados({
                           )}
                         </td>
                       )}
-                      {(puedeGestionarEstado || puedeEliminar) && (
-                        <td className="px-3 py-2.5 text-right align-top whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            {puedeGestionarEstado && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setItemEditando(item);
-                                  setEditEstado(item.estado);
-                                  setEditObs(item.observacion_resolucion || "");
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2 py-1 text-[11px] font-semibold text-neutral-700 hover:border-[#E85A28] hover:text-[#E85A28]"
-                              >
-                                <Wrench className="h-3 w-3" />
-                                Destino
-                              </button>
-                            )}
-                            {puedeEliminar && (
-                              <button
-                                type="button"
-                                onClick={() => void handleEliminar(item)}
-                                title="Eliminar registro"
-                                className="rounded-lg border border-red-200 bg-white p-1 text-red-600 hover:bg-red-50"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      )}
+                      <td className="px-3 py-2.5 text-right align-top whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {!item.sucursal_nombre.toLowerCase().includes("cristal") && (
+                            <button
+                              type="button"
+                              onClick={() => void handleTrasladarCristal(item)}
+                              title="Trasladar componente dañado a Almacén Cristal"
+                              className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-900 hover:bg-sky-100 cursor-pointer"
+                            >
+                              <ArrowRightLeft className="h-3 w-3" />
+                              A Cristal
+                            </button>
+                          )}
+                          {puedeGestionarEstado && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setItemEditando(item);
+                                setEditEstado(item.estado);
+                                setEditObs(item.observacion_resolucion || "");
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2 py-1 text-[11px] font-semibold text-neutral-700 hover:border-[#E85A28] hover:text-[#E85A28]"
+                            >
+                              <Wrench className="h-3 w-3" />
+                              Destino
+                            </button>
+                          )}
+                          {puedeEliminar && (
+                            <button
+                              type="button"
+                              onClick={() => void handleEliminar(item)}
+                              title="Eliminar registro"
+                              className="rounded-lg border border-red-200 bg-white p-1 text-red-600 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   );
                 })

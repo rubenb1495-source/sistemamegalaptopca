@@ -594,6 +594,29 @@ def resolver_garantia(
                 usuario_id=usuario_actual.id,
             )
         )
+        # Ingresar la pieza dañada retirada al Almacén de Componentes Dañados
+        from app.rutas.componentes_danados import registrar_componente_danado_interno
+
+        registrar_componente_danado_interno(
+            bd,
+            usuario_id=usuario_actual.id,
+            sucursal_id=caso.sucursal_id,
+            descripcion=(
+                getattr(caso, "descripcion_componente_historico", None)
+                or art.descripcion
+                or "Componente dañado (Garantía Histórica)"
+            ),
+            cantidad=int(datos.componente_sustituto_cantidad),
+            origen="GARANTIA",
+            motivo_falla=(caso.falla_reportada or datos.diagnostico or f"Cambio garantía {caso.numero_caso}")[:480],
+            articulo_id=art.id,
+            sku=art.sku or "",
+            equipo_id=caso.equipo_id,
+            serial_equipo=caso.serial_o_codigo or "",
+            documento_ref=caso.numero_caso,
+            descontado_stock=False,
+            costo_unitario_usd=costo_u,
+        )
         if costo_garantia > 0:
             crear_asiento_contable(
                 bd=bd,
