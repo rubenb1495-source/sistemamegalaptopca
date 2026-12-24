@@ -196,6 +196,37 @@ export default function PaginaPreparaciones() {
     }
   };
 
+  const handleDesglosarEquipo = async (eq: EquipoInventario) => {
+    const componentes = window.prompt(
+      `Desglosar equipo ${eq.serial} (${eq.modelo}).\n¿Qué componente(s) se retiraron? (ej. RAM 8GB, SSD 256GB, Batería):`,
+      ""
+    );
+    if (!componentes || componentes.trim().length < 3) return;
+    setError(null);
+    setExito(null);
+    setProcesando(true);
+    try {
+      const resp = await solicitarApi<{ mensaje: string }>(
+        `/api/taller/equipos/${eq.id}/desglosar`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            componentes_retirados: componentes.trim(),
+            nota: "",
+          }),
+        }
+      );
+      setExito(resp.mensaje);
+      await cargarDatos();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi ? err.message : "No se pudo registrar el desglose."
+      );
+    } finally {
+      setProcesando(false);
+    }
+  };
+
   const abrirHistorial = async (eq: EquipoInventario) => {
     setHistorialEquipo(eq);
     setHistorialItems([]);
@@ -511,6 +542,15 @@ export default function PaginaPreparaciones() {
                           className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-600 hover:text-white px-2.5 py-1 text-xs font-bold text-emerald-800 cursor-pointer transition-colors"
                         >
                           Tabulador
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDesglosarEquipo(eq)}
+                          disabled={procesando}
+                          title="Registrar retiro de componentes (pasa a POR_PREPARAR y habilita nueva preparación)"
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-600 hover:text-white px-2.5 py-1 text-xs font-bold text-amber-900 cursor-pointer transition-colors disabled:opacity-50"
+                        >
+                          Desglosar
                         </button>
                         <Link
                           href={`/dashboard/logistica/trazabilidad?serial=${encodeURIComponent(eq.serial)}`}

@@ -1608,6 +1608,82 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         except Exception as _exc_57:
             print(f"[SYNC-FIX-N0057] ERROR {_exc_57}", flush=True)
             bd.rollback()
+
+        # Corrección idempotente Nota N-0069 (Bancamiga Ref 603974): Bs 610.713,00 -> Bs 6.107,13
+        try:
+            from decimal import Decimal as _D69
+            from app.modelos_finanzas import Pago as _Pago69, Venta as _Venta69
+            from app.modelos_contabilidad import (
+                AsientoContable as _As69,
+                AsientoDetalle as _AsDet69,
+                PlanCuenta as _Plan69,
+            )
+            from app.servicios.contabilidad import crear_asiento_contable as _reg_as69
+
+            _v69 = bd.query(_Venta69).filter(_Venta69.numero_venta == "N-0069").first()
+            if _v69 is not None:
+                _p69 = (
+                    bd.query(_Pago69)
+                    .filter(
+                        _Pago69.venta_id == _v69.id,
+                        _Pago69.anulado.is_(False),
+                        _Pago69.referencia == "603974",
+                    )
+                    .first()
+                )
+                if _p69 is not None and _D69(_p69.monto_moneda_origen or 0) > _D69("100000.00"):
+                    _p69.monto_moneda_origen = _D69("6107.13")
+                    _p69.usd_nominal = _D69("6.50")
+                    _p69.usd_real = _D69("5.62")
+                    _p69.cubre_promo_usd = _D69("5.00")
+
+                    if bd.query(_As69).filter(_As69.origen_id == "CORR-N-0069-BANCAMIGA").first() is None:
+                        _as_orig69 = (
+                            bd.query(_As69)
+                            .filter(_As69.origen_tipo == "VENTA", _As69.origen_id == str(_v69.id))
+                            .first()
+                        )
+                        _cta_caja69 = bd.query(_Plan69).filter(_Plan69.codigo == "1.1.01").first()
+                        _debe_caja69 = _D69("0.00")
+                        if _as_orig69 is not None and _cta_caja69 is not None:
+                            _det_cajas69 = (
+                                bd.query(_AsDet69)
+                                .filter(
+                                    _AsDet69.asiento_id == _as_orig69.id,
+                                    _AsDet69.cuenta_contable_id == _cta_caja69.id,
+                                )
+                                .all()
+                            )
+                            _debe_caja69 = sum((_D69(d.debe_usd or 0) for d in _det_cajas69), _D69("0.00"))
+                        _dif_69 = _debe_caja69 - _D69("345.62")
+                        if _dif_69 > _D69("0.00"):
+                            _reg_as69(
+                                bd=bd,
+                                usuario=None,
+                                fecha_op=_v69.fecha,
+                                descripcion="Corrección N-0069: Ajuste pago Bancamiga Ref 603974 de Bs 610.713,00 a Bs 6.107,13",
+                                origen_tipo="VENTA",
+                                origen_id="CORR-N-0069-BANCAMIGA",
+                                lineas=[
+                                    {
+                                        "cuenta_codigo": "4.1.01",
+                                        "debe_usd": _dif_69,
+                                        "haber_usd": _D69("0"),
+                                        "nota": "Ajuste ingreso N-0069 por error decimal en Bs",
+                                    },
+                                    {
+                                        "cuenta_codigo": "1.1.01",
+                                        "debe_usd": _D69("0"),
+                                        "haber_usd": _dif_69,
+                                        "nota": "Ajuste Bancamiga Ref 603974 N-0069 (Bs 610.713 -> Bs 6.107,13)",
+                                    },
+                                ],
+                            )
+                    bd.commit()
+                    print("[SYNC-FIX-N0069] OK Bancamiga Ref 603974 corregido Bs 610,713.00 -> Bs 6,107.13", flush=True)
+        except Exception as _exc_69:
+            print(f"[SYNC-FIX-N0069] ERROR {_exc_69}", flush=True)
+            bd.rollback()
     finally:
         bd.close()
     yield

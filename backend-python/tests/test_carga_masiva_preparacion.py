@@ -461,3 +461,101 @@ def test_buscar_pantalla_y_almacen_sin_tildes():
     assert _buscar_sucursal("Free Market", sucursales, 3).id == 1
 
 
+def test_bloqueo_antiduplicado_correccion_y_desglose(entorno):
+    import json
+    cliente: TestClient = entorno["cliente"]
+    Sesion = entorno["Sesion"]
+
+    hdr_tec = _login(cliente, "tecnico.prep@megalaptop.com", "Tecnico2026!")
+
+    csv_bytes = _construir_csv_punto_y_coma(
+        [
+            {
+                "Fecha": "2026-12-24",
+                "Tecnico": "Técnico Preparación",
+                "Marca": "Dell",
+                "Modelo": "Latitude 3190",
+                "Serial": "SN-DELL-3190-OK",
+                "Windows": "Windows 11 Pro",
+                "Procesador": "Intel Pentium N5030",
+                "RAM_Detectada_Placa": "8 GB DDR4",
+                "Disco_Detectado_Placa": "256 GB NVMe",
+                "Observaciones_Tecnico": "Primera preparación",
+            }
+        ]
+    )
+
+    # 1. Primera carga -> NUEVA (OK, paga $1.00)
+    r1 = cliente.post(
+        "/api/preparacion/carga-masiva/confirmar",
+        headers=hdr_tec,
+        files={"archivo": ("primera.csv", csv_bytes, "text/csv")},
+    )
+    assert r1.status_code == 201, r1.text
+
+    # 2. Segunda carga del mismo serial sin corrección -> BLOQUEADO_DUPLICADO
+    r2_prev = cliente.post(
+        "/api/preparacion/carga-masiva/preview",
+        headers=hdr_tec,
+        files={"archivo": ("duplicada.csv", csv_bytes, "text/csv")},
+    )
+    assert r2_prev.status_code == 200
+    d2 = r2_prev.json()
+    assert d2["errores_count"] == 1
+    assert d2["bloqueados_duplicado_count"] == 1
+    assert d2["filas"][0]["tipo_carga"] == "BLOQUEADO_DUPLICADO"
+
+    r2_conf = cliente.post(
+        "/api/preparacion/carga-masiva/confirmar",
+        headers=hdr_tec,
+        files={"archivo": ("duplicada.csv", csv_bytes, "text/csv")},
+    )
+    assert r2_conf.status_code == 400
+
+    # 3. Técnico marca como CORRECCION con motivo -> permitido con pago $0.00 (anti-doble pago)
+    corr_payload = json.dumps({"SN-DELL-3190-OK": "Faltó actualizar observación de teclado"})
+    r3_prev = cliente.post(
+        "/api/preparacion/carga-masiva/preview",
+        headers=hdr_tec,
+        files={"archivo": ("corr.csv", csv_bytes, "text/csv")},
+        data={"correcciones_json": corr_payload},
+    )
+    assert r3_prev.status_code == 200
+    d3 = r3_prev.json()
+    assert d3["errores_count"] == 0
+    assert d3["filas"][0]["tipo_carga"] == "CORRECCION"
+    assert d3["filas"][0]["pago_tecnico_usd"] == 0.0
+
+    r3_conf = cliente.post(
+        "/api/preparacion/carga-masiva/confirmar",
+        headers=hdr_tec,
+        files={"archivo": ("corr.csv", csv_bytes, "text/csv")},
+        data={"correcciones_json": corr_payload},
+    )
+    assert r3_conf.status_code == 201, r3_conf.text
+
+    # 4. Registrar DESGLOSE del equipo -> se habilita automáticamente como REPREP_DESGLOSE
+    with Sesion() as bd:
+        eq = bd.query(Equipo).filter(Equipo.serial == "SN-DELL-3190-OK").first()
+        eq_id = eq.id
+
+    r_desg = cliente.post(
+        f"/api/taller/equipos/{eq_id}/desglosar",
+        headers=hdr_tec,
+        json={"componentes_retirados": "RAM 8GB y SSD 256GB para otra laptop", "nota": "Autorizado taller"},
+    )
+    assert r_desg.status_code == 200, r_desg.text
+
+    r4_prev = cliente.post(
+        "/api/preparacion/carga-masiva/preview",
+        headers=hdr_tec,
+        files={"archivo": ("reprep.csv", csv_bytes, "text/csv")},
+    )
+    assert r4_prev.status_code == 200
+    d4 = r4_prev.json()
+    assert d4["errores_count"] == 0
+    assert d4["filas"][0]["tipo_carga"] == "REPREP_DESGLOSE"
+    assert d4["filas"][0]["pago_tecnico_usd"] == 1.0
+
+
+

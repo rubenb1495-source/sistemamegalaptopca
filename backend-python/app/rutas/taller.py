@@ -14,6 +14,7 @@ from app.esquemas_logistica import normalizar_serial
 from app.esquemas_taller import (
     CasoActualizarEntrada,
     CasoCrearEntrada,
+    DesgloseEquipoEntrada,
     PreparacionCrearEntrada,
     PresupuestoAprobarEntrada,
     PresupuestoCrearEntrada,
@@ -202,6 +203,33 @@ def registrar_preparacion(
             detail="El equipo indicado no existe en el inventario.",
         )
 
+    # Control anti-duplicado de preparaciones (permite re-preparación automática por devolución/desglose o corrección con motivo)
+    from app.rutas.preparacion_masiva import evaluar_estado_preparacion_previa
+
+    ev_prev = evaluar_estado_preparacion_previa(bd, equipo)
+    nota_prefijo = ""
+    if ev_prev["bloqueado"]:
+        if not datos.es_correccion:
+            p_info = ev_prev.get("ultima_preparacion") or {}
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"El serial '{equipo.serial}' ya fue preparado el {p_info.get('fecha') or 'N/A'} "
+                    f"por {p_info.get('tecnico') or 'Técnico'}. Márcalo como Corrección con motivo "
+                    f"o registra primero un Desglose si le retiraron componentes."
+                ),
+            )
+        if len((datos.motivo_correccion or "").strip()) < 5:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Para registrar una Corrección de preparación debes explicar el motivo (mínimo 5 caracteres).",
+            )
+        nota_prefijo = f"[CORRECCIÓN: {datos.motivo_correccion.strip()}] "
+    elif ev_prev["tipo_carga"] == "REPREP_DEVOLUCION":
+        nota_prefijo = "[RE-PREP DEVOLUCIÓN] "
+    elif ev_prev["tipo_carga"] == "REPREP_DESGLOSE":
+        nota_prefijo = "[RE-PREP DESGLOSE] "
+
     if datos.tipo == TipoPreparacion.ESPECIAL:
         if datos.pago_tecnico_usd is None:
             raise HTTPException(
@@ -209,6 +237,9 @@ def registrar_preparacion(
                 detail="Para una preparación ESPECIAL debes indicar pago_tecnico_usd.",
             )
         pago_tecnico = datos.pago_tecnico_usd
+    elif ev_prev["bloqueado"] and datos.es_correccion:
+        # Candado anti-doble pago en corrección estándar
+        pago_tecnico = Decimal("0.00")
     else:
         pago_tecnico = (
             datos.pago_tecnico_usd
@@ -262,7 +293,7 @@ def registrar_preparacion(
         tipo=datos.tipo.value,
         pago_tecnico_usd=pago_tecnico,
         resultado=datos.resultado.value,
-        nota=datos.nota.strip(),
+        nota=(nota_prefijo + datos.nota.strip()).strip(),
     )
     bd.add(prep)
     bd.flush()
@@ -1218,4 +1249,79 @@ def obtener_resumen_tecnico(
             _serializar_preparacion_detalle(p) for p in preparaciones
         ],
         "detalle_servicios": detalle_servicios,
+    }
+
+
+@enrutador.post("/equipos/{equipo_id}/desglosar")
+def desglosar_equipo(
+    equipo_id: int,
+    datos: "DesgloseEquipoEntrada",
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_TALLER)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Registra que a un equipo se le retiraron componentes (desglose), lo devuelve a POR_PREPARAR
+    y deja trazabilidad en HistorialEstadoEquipo / Auditoría para habilitar su re-preparación automática.
+    """
+    from app.modelos_logistica import HistorialEstadoEquipo
+    from app.rutas.administracion import registrar_auditoria
+
+    equipo = bd.query(Equipo).filter(Equipo.id == equipo_id).first()
+    if equipo is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="El equipo indicado no existe en el inventario.",
+        )
+    if equipo.estado == EstadoEquipo.VENDIDO.value:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"El equipo '{equipo.serial}' ya fue VENDIDO y no puede desglosarse.",
+        )
+
+    estado_anterior = equipo.estado
+    equipo.estado = EstadoEquipo.POR_PREPARAR.value
+    comp_txt = datos.componentes_retirados.strip()
+    nota_extra = f" | {datos.nota.strip()}" if datos.nota.strip() else ""
+    nota_completa = f"DESGLOSE — Componentes retirados: {comp_txt}{nota_extra}"
+    equipo.nota = nota_completa[:500]
+
+    bd.add(
+        HistorialEstadoEquipo(
+            equipo_id=equipo.id,
+            estado_anterior=estado_anterior,
+            estado_nuevo=EstadoEquipo.POR_PREPARAR.value,
+            usuario_id=usuario_actual.id,
+            nota_tecnica=nota_completa,
+        )
+    )
+    bd.add(
+        HistorialProcesoEquipo(
+            equipo_id=equipo.id,
+            estado_anterior=estado_anterior,
+            estado_nuevo=EstadoEquipo.POR_PREPARAR.value,
+            usuario_id=usuario_actual.id,
+            nota=nota_completa,
+        )
+    )
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="TALLER",
+        accion="EQUIPO_DESGLOSADO",
+        entidad_id=equipo.id,
+        datos_anteriores={"estado": estado_anterior},
+        datos_nuevos={
+            "serial": equipo.serial,
+            "estado": EstadoEquipo.POR_PREPARAR.value,
+            "componentes_retirados": comp_txt,
+        },
+    )
+    bd.commit()
+    return {
+        "mensaje": f"Equipo {equipo.serial} marcado como DESGLOSADO (pasa a POR_PREPARAR y queda habilitado para re-preparación).",
+        "equipo_id": equipo.id,
+        "serial": equipo.serial,
+        "estado_anterior": estado_anterior,
+        "estado_nuevo": equipo.estado,
+        "nota": nota_completa,
     }

@@ -87,6 +87,18 @@ interface FilaPreview28 {
   precio_especial_usd?: number | null;
   tipo_preparacion?: "ESTANDAR" | "ESPECIAL" | string;
   detalle_reparacion_adicional?: string;
+  tipo_carga?: "NUEVA" | "REPREP_DEVOLUCION" | "REPREP_DESGLOSE" | "CORRECCION" | "BLOQUEADO_DUPLICADO" | string;
+  bloqueado_duplicado?: boolean;
+  es_correccion?: boolean;
+  motivo_correccion?: string;
+  motivo_habilitacion?: string;
+  ultima_preparacion?: {
+    id: number;
+    fecha: string;
+    tecnico: string;
+    resultado: string;
+    tipo: string;
+  } | null;
   estado_actual: string;
   estado_destino: "LISTO" | "POR_INCIDENCIA" | string;
   componentes_a_descontar: ComponentePreview[];
@@ -98,6 +110,8 @@ interface RespuestaPreview28 {
   total_filas: number;
   validas_count: number;
   errores_count: number;
+  bloqueados_duplicado_count?: number;
+  correcciones_count?: number;
   resumen_listo: number;
   resumen_incidencia: number;
   total_requisiciones_nuevas: number;
@@ -145,6 +159,7 @@ export default function ModalCargaMasivaPreparacion({
 }: Props) {
   const [archivo, setArchivo] = useState<File | null>(null);
   const [preview, setPreview] = useState<RespuestaPreview28 | null>(null);
+  const [correcciones, setCorrecciones] = useState<Record<string, string>>({});
   const [analizando, setAnalizando] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -155,6 +170,7 @@ export default function ModalCargaMasivaPreparacion({
   const reiniciar = () => {
     setArchivo(null);
     setPreview(null);
+    setCorrecciones({});
     setError(null);
     setExito(null);
   };
@@ -164,15 +180,24 @@ export default function ModalCargaMasivaPreparacion({
     alCerrar();
   };
 
-  const analizarArchivo = async (file: File) => {
+  const analizarArchivo = async (
+    file: File,
+    mapaCorrecciones: Record<string, string> = {}
+  ) => {
     setArchivo(file);
-    setPreview(null);
+    if (Object.keys(mapaCorrecciones).length === 0) {
+      setCorrecciones({});
+      setPreview(null);
+    }
     setError(null);
     setExito(null);
     setAnalizando(true);
     try {
       const formData = new FormData();
       formData.append("archivo", file);
+      if (Object.keys(mapaCorrecciones).length > 0) {
+        formData.append("correcciones_json", JSON.stringify(mapaCorrecciones));
+      }
       const token = obtenerToken();
       const resp = await fetch(
         `${URL_BASE_API}/api/preparacion/carga-masiva/preview`,
@@ -199,6 +224,18 @@ export default function ModalCargaMasivaPreparacion({
     }
   };
 
+  const toggleCorreccion = (serial: string, activar: boolean) => {
+    setCorrecciones((prev) => {
+      const next = { ...prev };
+      if (activar) {
+        next[serial] = next[serial] ?? "";
+      } else {
+        delete next[serial];
+      }
+      return next;
+    });
+  };
+
   const confirmarCarga = async () => {
     if (!archivo || !preview) return;
     setConfirmando(true);
@@ -206,6 +243,9 @@ export default function ModalCargaMasivaPreparacion({
     try {
       const formData = new FormData();
       formData.append("archivo", archivo);
+      if (Object.keys(correcciones).length > 0) {
+        formData.append("correcciones_json", JSON.stringify(correcciones));
+      }
       const token = obtenerToken();
       const resp = await fetch(
         `${URL_BASE_API}/api/preparacion/carga-masiva/confirmar`,
@@ -406,6 +446,7 @@ export default function ModalCargaMasivaPreparacion({
                     <tr>
                       <th className="px-3 py-2.5">Fila</th>
                       <th className="px-3 py-2.5">Serial / Equipo</th>
+                      <th className="px-3 py-2.5">Control / Tipo</th>
                       <th className="px-3 py-2.5">Ficha Limpia</th>
                       <th className="px-3 py-2.5">Estado Destino</th>
                       <th className="px-3 py-2.5">Pago Prep.</th>
@@ -435,6 +476,97 @@ export default function ModalCargaMasivaPreparacion({
                           {f.tecnico && (
                             <div className="text-[10px] text-slate-400">
                               Técnico: {f.tecnico}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 min-w-[190px]">
+                          {f.tipo_carga === "NUEVA" && (
+                            <span className="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                              NUEVA
+                            </span>
+                          )}
+                          {f.tipo_carga === "REPREP_DEVOLUCION" && (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
+                                RE-PREP (DEVOLUCIÓN)
+                              </span>
+                              {f.motivo_habilitacion && (
+                                <p className="text-[10px] text-blue-700 leading-snug">
+                                  {f.motivo_habilitacion}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                          {f.tipo_carga === "REPREP_DESGLOSE" && (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-900">
+                                RE-PREP (DESGLOSE)
+                              </span>
+                              {f.motivo_habilitacion && (
+                                <p className="text-[10px] text-sky-800 leading-snug">
+                                  {f.motivo_habilitacion}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                          {(f.tipo_carga === "BLOQUEADO_DUPLICADO" || f.tipo_carga === "CORRECCION") && (
+                            <div className="space-y-1.5">
+                              <span
+                                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  f.tipo_carga === "CORRECCION"
+                                    ? "bg-amber-100 text-amber-900 border border-amber-300"
+                                    : "bg-red-100 text-red-800 border border-red-300"
+                                }`}
+                              >
+                                {f.tipo_carga === "CORRECCION"
+                                  ? "CORRECCIÓN ($0.00)"
+                                  : "BLOQUEADO (YA PREPARADO)"}
+                              </span>
+                              {f.ultima_preparacion && (
+                                <p className="text-[10px] text-slate-500">
+                                  Prev.: {f.ultima_preparacion.fecha} ({f.ultima_preparacion.tecnico})
+                                </p>
+                              )}
+                              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={f.serial in correcciones || Boolean(f.es_correccion)}
+                                  onChange={(e) => {
+                                    const activar = e.target.checked;
+                                    toggleCorreccion(f.serial, activar);
+                                    if (!activar && archivo) {
+                                      const next = { ...correcciones };
+                                      delete next[f.serial];
+                                      void analizarArchivo(archivo, next);
+                                    }
+                                  }}
+                                />
+                                Marcar como Corrección
+                              </label>
+                              {(f.serial in correcciones || Boolean(f.es_correccion)) && (
+                                <div className="space-y-1">
+                                  <input
+                                    type="text"
+                                    value={correcciones[f.serial] ?? f.motivo_correccion ?? ""}
+                                    onChange={(e) =>
+                                      setCorrecciones((prev) => ({
+                                        ...prev,
+                                        [f.serial]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="¿Por qué es corrección? (mín. 5 chars)"
+                                    className="w-full rounded-lg border border-amber-300 bg-white px-2 py-1 text-[11px] text-slate-800"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={analizando || !archivo}
+                                    onClick={() => archivo && void analizarArchivo(archivo, correcciones)}
+                                    className="rounded-lg bg-amber-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-amber-700 cursor-pointer disabled:opacity-50"
+                                  >
+                                    Validar corrección
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           )}
                         </td>

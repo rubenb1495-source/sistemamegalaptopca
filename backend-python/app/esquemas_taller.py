@@ -32,6 +32,13 @@ class PreparacionCrearEntrada(BaseModel):
     resultado: ResultadoPreparacion
     repuestos_faltantes: list[RepuestoFaltanteEntrada] = Field(default_factory=list)
     nota: str = Field(default="", max_length=1000)
+    es_correccion: bool = False
+    motivo_correccion: str = Field(default="", max_length=500)
+
+
+class DesgloseEquipoEntrada(BaseModel):
+    componentes_retirados: str = Field(min_length=3, max_length=400)
+    nota: str = Field(default="", max_length=500)
 
 
 class RepuestoEstadoEntrada(BaseModel):

@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import unicodedata
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -356,10 +357,143 @@ def _costo_unitario_articulo(bd: Session, articulo: CatalogoArticulo) -> Decimal
     return Decimal("0.00")
 
 
+def _parsear_correcciones_json(raw_json: str) -> dict[str, str]:
+    if not raw_json or not raw_json.strip():
+        return {}
+    try:
+        data = json.loads(raw_json)
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    salida: dict[str, str] = {}
+    for k, v in data.items():
+        sn = normalizar_serial(str(k or ""))
+        if sn:
+            salida[sn] = str(v or "").strip()
+    return salida
+
+
+def evaluar_estado_preparacion_previa(bd: Session, equipo: Equipo) -> dict[str, Any]:
+    """
+    Evalúa si el equipo ya tiene una preparación previa y si está habilitado
+    automáticamente para re-preparación (por devolución de cliente, desglose / retiro
+    de componentes o incidencia/hospital) o si debe bloquearse salvo Corrección explícita.
+    """
+    from app.modelos_taller import Preparacion
+    from app.modelos_operaciones import DevolucionGarantia
+    from app.modelos_logistica import ComponenteDanado
+
+    ult_prep = (
+        bd.query(Preparacion)
+        .options(joinedload(Preparacion.tecnico))
+        .filter(Preparacion.equipo_id == equipo.id)
+        .order_by(Preparacion.id.desc())
+        .first()
+    )
+    if ult_prep is None:
+        return {
+            "tiene_previa": False,
+            "tipo_carga": "NUEVA",
+            "bloqueado": False,
+            "motivo_habilitacion": "",
+            "ultima_preparacion": None,
+        }
+
+    ref_ts = ult_prep.creado_en
+    tec_prev = ult_prep.tecnico.nombre if ult_prep.tecnico else "Técnico"
+    fecha_prev = ult_prep.fecha.isoformat() if ult_prep.fecha else ""
+    info_prev = {
+        "id": ult_prep.id,
+        "fecha": fecha_prev,
+        "tecnico": tec_prev,
+        "resultado": ult_prep.resultado,
+        "tipo": ult_prep.tipo,
+    }
+
+    # 1. Devolución / cambio de cliente posterior a la última preparación
+    q_dev = bd.query(DevolucionGarantia).filter(DevolucionGarantia.equipo_origen_id == equipo.id)
+    if ref_ts is not None:
+        q_dev = q_dev.filter(DevolucionGarantia.creado_en >= ref_ts)
+    dev_post = q_dev.order_by(DevolucionGarantia.id.desc()).first()
+    if dev_post is not None and equipo.estado != EstadoEquipo.LISTO.value:
+        return {
+            "tiene_previa": True,
+            "tipo_carga": "REPREP_DEVOLUCION",
+            "bloqueado": False,
+            "motivo_habilitacion": f"Devolución {dev_post.numero_operacion} posterior a la preparación del {fecha_prev}",
+            "ultima_preparacion": info_prev,
+        }
+
+    ult_hist = (
+        bd.query(HistorialEstadoEquipo)
+        .filter(HistorialEstadoEquipo.equipo_id == equipo.id)
+        .order_by(HistorialEstadoEquipo.id.desc())
+        .first()
+    )
+    if (
+        ult_hist is not None
+        and ult_hist.estado_anterior == EstadoEquipo.VENDIDO.value
+        and equipo.estado != EstadoEquipo.LISTO.value
+    ):
+        return {
+            "tiene_previa": True,
+            "tipo_carga": "REPREP_DEVOLUCION",
+            "bloqueado": False,
+            "motivo_habilitacion": f"Equipo reingresado desde VENDIDO tras preparación del {fecha_prev}",
+            "ultima_preparacion": info_prev,
+        }
+
+    # 2. Desglose (retiro de componentes) o estado HOSPITAL / POR_INCIDENCIA posterior a la última preparación
+    if (
+        ult_hist is not None
+        and "DESGLOSE" in (ult_hist.nota_tecnica or "").upper()
+        and equipo.estado == EstadoEquipo.POR_PREPARAR.value
+    ):
+        return {
+            "tiene_previa": True,
+            "tipo_carga": "REPREP_DESGLOSE",
+            "bloqueado": False,
+            "motivo_habilitacion": f"Equipo desglosado tras preparación del {fecha_prev}",
+            "ultima_preparacion": info_prev,
+        }
+
+    q_dan = bd.query(ComponenteDanado).filter(ComponenteDanado.equipo_id == equipo.id)
+    if ref_ts is not None:
+        q_dan = q_dan.filter(ComponenteDanado.creado_en > ref_ts)
+    if q_dan.first() is not None and equipo.estado != EstadoEquipo.LISTO.value:
+        return {
+            "tiene_previa": True,
+            "tipo_carga": "REPREP_DESGLOSE",
+            "bloqueado": False,
+            "motivo_habilitacion": f"Retiro/daño de componente registrado tras preparación del {fecha_prev}",
+            "ultima_preparacion": info_prev,
+        }
+
+    if equipo.estado in (EstadoEquipo.HOSPITAL.value, EstadoEquipo.POR_INCIDENCIA.value):
+        return {
+            "tiene_previa": True,
+            "tipo_carga": "REPREP_DESGLOSE",
+            "bloqueado": False,
+            "motivo_habilitacion": f"Equipo en estado {equipo.estado} pendiente de completar reparación",
+            "ultima_preparacion": info_prev,
+        }
+
+    # 3. Ya preparado y sin devolución ni desglose -> BLOQUEADO salvo Corrección explícita
+    return {
+        "tiene_previa": True,
+        "tipo_carga": "BLOQUEADO_DUPLICADO",
+        "bloqueado": True,
+        "motivo_habilitacion": "",
+        "ultima_preparacion": info_prev,
+    }
+
+
 def _analizar_lote_preparacion(
     bd: Session,
     filas_crudas: list[tuple[int, dict[str, str]]],
     incluir_costos: bool,
+    correcciones_map: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     sucursales = (
         bd.query(Sucursal)
@@ -462,6 +596,56 @@ def _analizar_lote_preparacion(
 
         pago_tecnico_dec = precio_especial_dec if precio_especial_dec is not None else Decimal("1.00")
         tipo_preparacion = "ESPECIAL" if (precio_especial_dec is not None or bool(detalle_rep_adic)) else "ESTANDAR"
+
+        # Control anti-duplicado de preparaciones (NUEVA / REPREP_DEVOLUCION / REPREP_DESGLOSE / CORRECCION / BLOQUEADO_DUPLICADO)
+        mapa_corr = correcciones_map or {}
+        es_corr_csv = _quitar_tildes(raw.get("es_correccion", "")).upper() in ("SI", "YES", "TRUE", "1", "X", "CORRECCION")
+        motivo_corr_csv = (raw.get("motivo_correccion", "") or raw.get("razon_correccion", "")).strip()
+        motivo_corr_ui = mapa_corr.get(serial_norm, "") or (
+            mapa_corr.get(serial_sistema_norm, "") if serial_sistema_norm else ""
+        )
+        marcado_correccion = es_corr_csv or (serial_norm in mapa_corr) or (bool(serial_sistema_norm) and serial_sistema_norm in mapa_corr)
+        motivo_correccion = (motivo_corr_ui or motivo_corr_csv).strip()
+
+        tipo_carga = "NUEVA"
+        bloqueado_duplicado = False
+        motivo_habilitacion = ""
+        ultima_preparacion = None
+
+        if equipo is not None and equipo.estado != EstadoEquipo.VENDIDO.value:
+            ev_prev = evaluar_estado_preparacion_previa(bd, equipo)
+            ultima_preparacion = ev_prev["ultima_preparacion"]
+            motivo_habilitacion = ev_prev["motivo_habilitacion"]
+            if ev_prev["bloqueado"]:
+                if marcado_correccion:
+                    tipo_carga = "CORRECCION"
+                    bloqueado_duplicado = False
+                    if len(motivo_correccion) < 5:
+                        errores.append(
+                            "Al marcar como Corrección debes escribir el motivo del porqué (mínimo 5 caracteres)."
+                        )
+                    # Candado anti-doble pago: en una Corrección el pago es $0.00 salvo precio especial explícito
+                    if precio_especial_dec is None:
+                        pago_tecnico_dec = Decimal("0.00")
+                else:
+                    tipo_carga = "BLOQUEADO_DUPLICADO"
+                    bloqueado_duplicado = True
+                    p_info = ultima_preparacion or {}
+                    errores.append(
+                        f"BLOQUEADO: El serial '{equipo.serial}' ya fue preparado el {p_info.get('fecha') or 'N/A'} "
+                        f"por {p_info.get('tecnico') or 'Técnico'}. Solo puede recargarse si es Corrección (con motivo) "
+                        f"o si fue devuelto/desglosado."
+                    )
+            else:
+                tipo_carga = ev_prev["tipo_carga"]
+                if marcado_correccion and tipo_carga != "NUEVA":
+                    tipo_carga = "CORRECCION"
+                    if len(motivo_correccion) < 5:
+                        errores.append(
+                            "Al marcar como Corrección debes escribir el motivo del porqué (mínimo 5 caracteres)."
+                        )
+                    if precio_especial_dec is None:
+                        pago_tecnico_dec = Decimal("0.00")
 
         marca = raw.get("marca", "")
         modelo = raw.get("modelo", "")
@@ -577,6 +761,12 @@ def _analizar_lote_preparacion(
                 "precio_especial_usd": _r2(precio_especial_dec) if precio_especial_dec is not None else None,
                 "tipo_preparacion": tipo_preparacion,
                 "detalle_reparacion_adicional": detalle_rep_adic,
+                "tipo_carga": tipo_carga,
+                "bloqueado_duplicado": bloqueado_duplicado,
+                "es_correccion": tipo_carga == "CORRECCION",
+                "motivo_correccion": motivo_correccion,
+                "motivo_habilitacion": motivo_habilitacion,
+                "ultima_preparacion": ultima_preparacion,
                 "estado_actual": equipo.estado if equipo else "",
                 "estado_destino": estado_destino,
                 "componentes_a_descontar": componentes_descuento,
@@ -596,10 +786,15 @@ def _analizar_lote_preparacion(
         Decimal("0.00"),
     )
 
+    bloqueados_duplicado_count = sum(1 for f in filas_out if f.get("bloqueado_duplicado"))
+    correcciones_count = sum(1 for f in filas_out if f.get("es_correccion"))
+
     return {
         "total_filas": len(filas_out),
         "validas_count": validas_count,
         "errores_count": errores_count,
+        "bloqueados_duplicado_count": bloqueados_duplicado_count,
+        "correcciones_count": correcciones_count,
         "resumen_listo": resumen_listo,
         "resumen_incidencia": resumen_incidencia,
         "total_requisiciones_nuevas": total_requisiciones_nuevas,
@@ -741,15 +936,19 @@ def descargar_plantilla_preparacion_28(
 @enrutador.post("/api/preparacion/carga-masiva/preview")
 async def preview_carga_masiva_preparacion(
     archivo: UploadFile = File(...),
+    correcciones_json: str = Form(default=""),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PREPARACION_MASIVA)),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
-    """Valida el archivo .csv / .xlsx de 28 columnas y devuelve vista previa sin modificar la BD."""
+    """Valida el archivo .csv / .xlsx de preparación y devuelve vista previa sin modificar la BD."""
     contenido = await archivo.read()
     filas = _leer_archivo_preparacion(contenido, archivo.filename or "preparacion.csv")
     if not filas:
         raise HTTPException(status_code=400, detail="El archivo no contiene filas de datos.")
-    analisis = _analizar_lote_preparacion(bd, filas, puede_ver_costos(usuario_actual.rol))
+    corr_map = _parsear_correcciones_json(correcciones_json)
+    analisis = _analizar_lote_preparacion(
+        bd, filas, puede_ver_costos(usuario_actual.rol), correcciones_map=corr_map
+    )
     analisis["nombre_archivo"] = archivo.filename or "preparacion.csv"
     return _limpiar_campos_internos(analisis)
 
@@ -757,6 +956,7 @@ async def preview_carga_masiva_preparacion(
 @enrutador.post("/api/preparacion/carga-masiva/confirmar", status_code=status.HTTP_201_CREATED)
 async def confirmar_carga_masiva_preparacion(
     archivo: UploadFile = File(...),
+    correcciones_json: str = Form(default=""),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PREPARACION_MASIVA)),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
@@ -771,7 +971,8 @@ async def confirmar_carga_masiva_preparacion(
     if not filas:
         raise HTTPException(status_code=400, detail="El archivo no contiene filas de datos.")
 
-    analisis = _analizar_lote_preparacion(bd, filas, incluir_costos=True)
+    corr_map = _parsear_correcciones_json(correcciones_json)
+    analisis = _analizar_lote_preparacion(bd, filas, incluir_costos=True, correcciones_map=corr_map)
     if analisis["errores_count"] > 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -855,10 +1056,17 @@ async def confirmar_carga_masiva_preparacion(
                     )
                 )
 
-            # Sumar comisión de preparación (precio especial si viene indicado, o $1.00 estándar si aún no tenía)
-            pago_prep_fila = _q2(Decimal(str(f.get("pago_tecnico_usd") or "1.00")))
+            # Sumar comisión de preparación:
+            # - En CORRECCION sin precio especial: $0.00 (evita doble pago al técnico)
+            # - En REPREP_DEVOLUCION / REPREP_DESGLOSE o ESPECIAL: suma pago_prep_fila
+            # - En NUEVA estándar: $1.00
+            raw_pago = f.get("pago_tecnico_usd")
+            pago_prep_fila = _q2(Decimal(str(raw_pago if raw_pago is not None else "1.00")))
             es_especial = f.get("tipo_preparacion") == "ESPECIAL"
-            if es_especial:
+            tipo_carga_fila = f.get("tipo_carga") or "NUEVA"
+            if tipo_carga_fila == "CORRECCION":
+                comision_nueva = pago_prep_fila if pago_prep_fila > Decimal("0.00") else Decimal("0.00")
+            elif es_especial or tipo_carga_fila in ("REPREP_DEVOLUCION", "REPREP_DESGLOSE"):
                 comision_nueva = pago_prep_fila
             else:
                 comision_nueva = (
@@ -943,6 +1151,26 @@ async def confirmar_carga_masiva_preparacion(
 
             detalle_rep_adic = (f.get("detalle_reparacion_adicional") or "").strip()
             partes_nota = [f"Carga masiva ({f['tecnico'] or usuario_actual.nombre})"]
+            if tipo_carga_fila == "CORRECCION":
+                partes_nota.append(f"[CORRECCIÓN: {f.get('motivo_correccion') or ''}]")
+                from app.rutas.administracion import registrar_auditoria
+
+                registrar_auditoria(
+                    bd,
+                    usuario=usuario_actual,
+                    modulo="TALLER",
+                    accion="PREPARACION_CORRECCION",
+                    entidad_id=eq.id,
+                    datos_nuevos={
+                        "serial": eq.serial,
+                        "motivo_correccion": f.get("motivo_correccion") or "",
+                        "pago_tecnico_usd": _r2(pago_prep_fila),
+                    },
+                )
+            elif tipo_carga_fila == "REPREP_DEVOLUCION":
+                partes_nota.append("[RE-PREP DEVOLUCIÓN]")
+            elif tipo_carga_fila == "REPREP_DESGLOSE":
+                partes_nota.append("[RE-PREP DESGLOSE/INCIDENCIA]")
             if es_especial:
                 partes_nota.append(f"Prep. Especial ${_r2(pago_prep_fila):.2f}")
             if detalle_rep_adic:
