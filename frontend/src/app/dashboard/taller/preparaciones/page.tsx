@@ -227,13 +227,21 @@ export default function PaginaPreparaciones() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/descargas/MESH_MEGALAPTOP_USB.zip"
+            download="MESH_MEGALAPTOP_USB.zip"
+            className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+          >
+            <Download className="h-4 w-4 text-emerald-700" />
+            Descargar MESH USB (.zip)
+          </a>
           <button
             type="button"
             onClick={() => void descargarPlantillaPreparacion28("xlsx")}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Download className="h-4 w-4 text-[#1F3673]" />
-            Descargar Plantilla (28 columnas)
+            Descargar Plantilla (31 cols)
           </button>
           <button
             type="button"
