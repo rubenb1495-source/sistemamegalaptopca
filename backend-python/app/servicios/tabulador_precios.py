@@ -325,15 +325,154 @@ def calcular_costo_total_equipo(equipo: Equipo) -> Decimal:
     return _q2(equipo.costo_final_usd or 0)
 
 
+def inferir_y_poblar_specs_tabulador(
+    equipo: Equipo,
+    procesador: str | None = None,
+    ram_texto: str | None = None,
+    disco_texto: str | None = None,
+    sobrescribir: bool = False,
+) -> bool:
+    """Infiere marca_cpu, familia_cpu, generacion_cpu, es_serie_h, ram_gb, ssd_gb y pantalla desde texto real de hardware."""
+    import re as _re
+
+    modelo = (equipo.modelo or "").strip()
+    cfg = (equipo.configuracion or "").strip()
+    proc_src = " ".join(x for x in [procesador or "", cfg, modelo] if x).strip()
+    ram_src = " ".join(x for x in [ram_texto or "", getattr(equipo, "ram_detectada", "") or "", cfg] if x).strip()
+    disco_src = " ".join(x for x in [disco_texto or "", getattr(equipo, "disco_detectado", "") or "", cfg] if x).strip()
+    gpu_src = (getattr(equipo, "gpu_video", "") or "").strip()
+
+    if not proc_src:
+        return False
+
+    marca: str | None = None
+    familia: str | None = None
+    generacion: str | None = None
+    es_h = False
+
+    gen_map_intel = {
+        3: "3ra", 4: "4ta", 5: "5ta", 6: "6ta", 7: "7ma", 8: "8va",
+        9: "9na", 10: "10ma", 11: "11va", 12: "12va", 13: "13va",
+    }
+
+    # 1. Intel Core i3/i5/i7 (ej: i5-7300U, i5-10400H, i7-1165G7, i7 6th)
+    m_intel = _re.search(r"\bi([357])\s*[- ]\s*(\d{4,5})([a-z]{0,2})\b", proc_src, _re.IGNORECASE)
+    if m_intel:
+        marca = "INTEL"
+        familia = f"CORE_I{m_intel.group(1)}"
+        num_str = m_intel.group(2)
+        suf = (m_intel.group(3) or "").upper()
+        gen_num = int(num_str[:2]) if len(num_str) == 5 else int(num_str[0])
+        generacion = gen_map_intel.get(gen_num)
+        es_h = suf in ("H", "HQ", "HK", "HX")
+    else:
+        m_intel_gen = _re.search(r"\bi([357])\s+(\d{1,2})(?:th|ra|ta|ma|va|na)?\b", proc_src, _re.IGNORECASE)
+        if m_intel_gen:
+            marca = "INTEL"
+            familia = f"CORE_I{m_intel_gen.group(1)}"
+            generacion = gen_map_intel.get(int(m_intel_gen.group(2)))
+
+    # 2. AMD Ryzen 3/5/7 (ej: Ryzen 3 3200U, Ryzen 5 5600H)
+    if not marca:
+        m_ryzen = _re.search(r"ryzen\s*([357])\s*(?:pro\s*)?(\d{4})([a-z]{0,2})\b", proc_src, _re.IGNORECASE)
+        if m_ryzen:
+            marca = "AMD"
+            familia = f"RYZEN_{m_ryzen.group(1)}"
+            serie_num = int(m_ryzen.group(2))
+            suf = (m_ryzen.group(3) or "").upper()
+            miles = (serie_num // 1000) * 1000
+            if familia == "RYZEN_3" and serie_num in (7020, 7320, 7520):
+                generacion = "Serie 6000/7020"
+            elif 2000 <= miles <= 7000:
+                generacion = f"Serie {miles}"
+            es_h = suf in ("H", "HS", "HX")
+
+    # 3. Intel Celeron / Pentium o AMD Athlon
+    if not marca:
+        if _re.search(r"\b(celeron|pentium|n4\d{3}|n3\d{3}|n5\d{3})\b", proc_src, _re.IGNORECASE):
+            marca = "INTEL"
+            familia = "CELERON_PENTIUM"
+        elif _re.search(r"\b(athlon|a4-|a6-|a8-|a9-|a10-|a12-)\b", proc_src, _re.IGNORECASE):
+            marca = "AMD"
+            familia = "ATHLON_A"
+
+    if not marca or not familia:
+        return False
+
+    # Pantalla
+    pant = '14"'
+    mod_low = f"{modelo} {cfg}".lower()
+    if any(k in mod_low for k in ('17.3"', "17.3", "7710", "7720", "7730", "7740", "7750")):
+        pant = '17.3"'
+    elif any(k in mod_low for k in ('15.6"', "15.6", '15.5"', "precision 35", "latitude 55", "3551", "3510", "5580", "5590", "5500", "5510", "5520")):
+        pant = '15.6"'
+    elif any(k in mod_low for k in ('13"', '13.3"', "11e", "yoga 11e", "x390", "x395", "l380", "l390")):
+        pant = '13"'
+    elif any(k in mod_low for k in ('12.5"', "x260", "x270", "x280")):
+        pant = '12.5"'
+
+    if familia in FAMILIAS_PANTALLA_BASE and not generacion:
+        generacion = pant if pant in ('13"', '14"', '15.6"') else '14"'
+
+    if not generacion:
+        return False
+
+    # RAM GB (priorizar "(X GB Total)" si viene de script de carga masiva)
+    ram_gb: int | None = None
+    m_ram_tot = _re.search(r"\((\d+)\s*GB\s*Total\)", ram_src, _re.IGNORECASE)
+    if m_ram_tot:
+        ram_gb = int(m_ram_tot.group(1))
+    else:
+        m_ram = _re.search(r"\b(4|8|12|16|24|32|64)\s*GB(?:\s*(?:RAM|DDR\d))?\b", ram_src, _re.IGNORECASE)
+        if m_ram:
+            ram_gb = int(m_ram.group(1))
+
+    # SSD GB (ignorar USB pendrive de diagnóstico "VendorCo ProductCode USB Device")
+    disco_limpio = _re.sub(r"[^|/,]*USB[^|/,]*", "", disco_src, flags=_re.IGNORECASE)
+    ssd_gb: int | None = None
+    if _re.search(r"\b(1\s*TB|1000\s*GB|1024\s*GB|953\s*GB|931\s*GB)\b", disco_limpio, _re.IGNORECASE):
+        ssd_gb = 1000
+    elif _re.search(r"\b(512\s*GB|500\s*GB|480\s*GB|476\s*GB|477\s*GB)\b", disco_limpio, _re.IGNORECASE):
+        ssd_gb = 512
+    elif _re.search(r"\b(256\s*GB|240\s*GB|238\s*GB|239\s*GB)\b", disco_limpio, _re.IGNORECASE):
+        ssd_gb = 256
+    elif _re.search(r"\b(128\s*GB|120\s*GB|119\s*GB|118\s*GB)\b", disco_limpio, _re.IGNORECASE):
+        ssd_gb = 128
+
+    tiene_gpu = bool(_re.search(r"\b(nvidia|geforce|quadro|gtx|rtx|mx\d{3}|radeon\s+pro|rx\s*\d{3,4})\b", gpu_src, _re.IGNORECASE))
+
+    if sobrescribir or not equipo.marca_cpu:
+        equipo.marca_cpu = marca
+    if sobrescribir or not equipo.familia_cpu:
+        equipo.familia_cpu = familia
+    if sobrescribir or not equipo.generacion_cpu:
+        equipo.generacion_cpu = generacion
+    if es_h:
+        equipo.es_serie_h = True
+    if ram_gb is not None and (sobrescribir or not equipo.ram_gb):
+        equipo.ram_gb = ram_gb
+    if ssd_gb is not None and (sobrescribir or not equipo.ssd_gb):
+        equipo.ssd_gb = ssd_gb
+    if sobrescribir or not equipo.pantalla_pulgadas:
+        equipo.pantalla_pulgadas = pant
+    if tiene_gpu:
+        equipo.tiene_grafica_dedicada = True
+    return True
+
+
 def aplicar_tabulador_a_equipo(bd: Session, equipo: Equipo) -> dict[str, Any]:
     """
     Recalcula `precio_tabulador_usd` para el equipo usando sus specs estructuradas:
+    - Si faltan specs estructuradas, intenta inferirlas automáticamente desde `configuracion`/`ram_detectada`/`disco_detectado`.
     - Si `precio_personalizado == False`, asigna automáticamente `precio_promo_usd = precio_tabulador_usd`.
     - Si `precio_personalizado == True`, conserva el precio manual y solo actualiza `precio_tabulador_usd`.
     - Evalúa siempre la alerta pasiva `alerta_margen_bajo` sin bloquear.
     """
     adic = obtener_adicionales(bd)
     res_calc: dict[str, Any] = {"encontrado": False, "precio_tabulador_usd": None, "desglose": {}}
+
+    if not (equipo.marca_cpu and equipo.familia_cpu):
+        inferir_y_poblar_specs_tabulador(equipo)
 
     if equipo.marca_cpu and equipo.familia_cpu and (
         equipo.generacion_cpu or equipo.familia_cpu in FAMILIAS_PANTALLA_BASE

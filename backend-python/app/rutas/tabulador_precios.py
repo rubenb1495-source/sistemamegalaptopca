@@ -118,6 +118,49 @@ def _recalcular_equipos_no_personalizados(bd: Session) -> dict[str, int]:
     }
 
 
+@enrutador.post("/tabulador-precios/sincronizar-desde-specs")
+def sincronizar_tabulador_desde_specs(
+    solo_sin_precio: bool = True,
+    usuario: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION.value)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Infiere specs estructuradas desde `configuracion` y aplica el Tabulador 2026 a equipos sin precio (o todos no manuales)."""
+    from app.servicios.tabulador_precios import inferir_y_poblar_specs_tabulador
+
+    asegurar_semilla_tabulador(bd)
+    equipos = (
+        bd.query(Equipo)
+        .filter(Equipo.estado.in_(list(ESTADOS_RECALCULABLES)))
+        .all()
+    )
+    actualizados: list[dict[str, Any]] = []
+    for eq in equipos:
+        if eq.precio_personalizado:
+            continue
+        if solo_sin_precio and Decimal(eq.precio_promo_usd or 0) > Decimal("0"):
+            continue
+        if inferir_y_poblar_specs_tabulador(eq, sobrescribir=False):
+            res = aplicar_tabulador_a_equipo(bd, eq)
+            if res.get("encontrado") and res.get("precio_tabulador_usd") is not None:
+                actualizados.append(
+                    {
+                        "serial": eq.serial,
+                        "modelo": eq.modelo,
+                        "cpu": f"{eq.marca_cpu} {eq.familia_cpu} {eq.generacion_cpu}",
+                        "ram_gb": eq.ram_gb,
+                        "ssd_gb": eq.ssd_gb,
+                        "precio_promo_usd": float(eq.precio_promo_usd or 0),
+                    }
+                )
+    bd.commit()
+    return {
+        "ok": True,
+        "solo_sin_precio": solo_sin_precio,
+        "cantidad_actualizados": len(actualizados),
+        "equipos": actualizados,
+    }
+
+
 class ActualizarCpuEntrada(BaseModel):
     precio_base_usd: float = Field(..., ge=0)
     equivalente_intel: str | None = None

@@ -653,6 +653,21 @@ async def confirmar_carga_masiva_preparacion(
             if f["procesador"] and not eq.configuracion:
                 eq.configuracion = f"{f['procesador']} / {f['ram_detectada']} / {f['disco_detectado']}".strip(" /")
 
+            # Inferir specs estructuradas del Tabulador 2026 y asignar precio automático si no es manual
+            from app.servicios.tabulador_precios import (
+                aplicar_tabulador_a_equipo,
+                inferir_y_poblar_specs_tabulador,
+            )
+
+            inferir_y_poblar_specs_tabulador(
+                eq,
+                procesador=f["procesador"],
+                ram_texto=f["ram_detectada"],
+                disco_texto=f["disco_detectado"],
+                sobrescribir=True,
+            )
+            aplicar_tabulador_a_equipo(bd, eq)
+
             # Descontar componentes instalados y sumar costo + asiento contable cuadrado
             costo_comps_fila = Decimal("0.00")
             for c in f["componentes_a_descontar"]:
