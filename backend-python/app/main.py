@@ -1531,6 +1531,83 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         except Exception as _exc_112:
             print(f"[SYNC-FIX-N0112] ERROR {_exc_112}", flush=True)
             bd.rollback()
+
+        # Corrección idempotente Nota N-0057 (Bancamiga Ref 533858): 1,221,120.00 BS -> 12,211.20 BS
+        try:
+            from decimal import Decimal as _D57
+            from app.modelos_finanzas import Pago as _Pago57, Venta as _Venta57
+            from app.modelos_contabilidad import (
+                AsientoContable as _As57,
+                DetalleAsiento as _AsDet57,
+                PlanCuenta as _Plan57,
+            )
+            from app.servicios.contabilidad import crear_asiento_contable as _reg_as57
+
+            _v57 = bd.query(_Venta57).filter(_Venta57.numero_venta == "N-0057").first()
+            if _v57 is not None:
+                _p57 = (
+                    bd.query(_Pago57)
+                    .filter(
+                        _Pago57.venta_id == _v57.id,
+                        _Pago57.anulado.is_(False),
+                        _Pago57.referencia == "533858",
+                    )
+                    .first()
+                )
+                if _p57 is not None and _D57(_p57.monto_moneda_origen or 0) > _D57("100000.00"):
+                    _p57.monto_moneda_origen = _D57("12211.20")
+                    _p57.usd_nominal = _D57("13.00")
+                    _p57.usd_real = _D57("11.18")
+                    _p57.cubre_promo_usd = _D57("10.00")
+
+                    if bd.query(_As57).filter(_As57.origen_id == "CORR-N-0057-BANCAMIGA").first() is None:
+                        _as_orig57 = (
+                            bd.query(_As57)
+                            .filter(_As57.origen_tipo == "VENTA", _As57.origen_id == str(_v57.id))
+                            .first()
+                        )
+                        _cta_caja57 = bd.query(_Plan57).filter(_Plan57.codigo == "1.1.01").first()
+                        _debe_caja57 = _D57("0.00")
+                        if _as_orig57 is not None and _cta_caja57 is not None:
+                            _det_caja57 = (
+                                bd.query(_AsDet57)
+                                .filter(
+                                    _AsDet57.asiento_id == _as_orig57.id,
+                                    _AsDet57.cuenta_contable_id == _cta_caja57.id,
+                                )
+                                .first()
+                            )
+                            if _det_caja57 is not None:
+                                _debe_caja57 = _D57(_det_caja57.debe_usd or 0)
+                        _dif_57 = _debe_caja57 - _D57("11.18")
+                        if _dif_57 > _D57("0.00"):
+                            _reg_as57(
+                                bd=bd,
+                                usuario=None,
+                                fecha_op=_v57.fecha,
+                                descripcion="Corrección N-0057: Ajuste pago Bancamiga Ref 533858 de Bs 1.221.120,00 a Bs 12.211,20",
+                                origen_tipo="VENTA",
+                                origen_id="CORR-N-0057-BANCAMIGA",
+                                lineas=[
+                                    {
+                                        "cuenta_codigo": "4.1.01",
+                                        "debe_usd": _dif_57,
+                                        "haber_usd": _D57("0"),
+                                        "nota": "Ajuste ingreso N-0057 por error decimal en Bs",
+                                    },
+                                    {
+                                        "cuenta_codigo": "1.1.01",
+                                        "debe_usd": _D57("0"),
+                                        "haber_usd": _dif_57,
+                                        "nota": "Ajuste Bancamiga Ref 533858 N-0057 (Bs 1.221.120 -> Bs 12.211,20)",
+                                    },
+                                ],
+                            )
+                    bd.commit()
+                    print("[SYNC-FIX-N0057] OK Bancamiga Ref 533858 corregido Bs 1,221,120.00 -> Bs 12,211.20", flush=True)
+        except Exception as _exc_57:
+            print(f"[SYNC-FIX-N0057] ERROR {_exc_57}", flush=True)
+            bd.rollback()
     finally:
         bd.close()
     yield
