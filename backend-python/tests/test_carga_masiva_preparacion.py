@@ -433,3 +433,31 @@ def test_carga_masiva_precio_especial_preparacion(entorno):
         assert Decimal(prep.pago_tecnico_usd) == Decimal("8.50")
         assert "Reparación de bisagra" in prep.nota
 
+
+def test_buscar_pantalla_y_almacen_sin_tildes():
+    from types import SimpleNamespace
+    from app.rutas.preparacion_masiva import _buscar_articulo_componente, _buscar_sucursal
+
+    articulos = [
+        SimpleNamespace(id=300, sku="PANT-PANTALLA-P-LAPTOP-14", descripcion='Pantalla p/laptop 14" 30pines sin borde'),
+        SimpleNamespace(id=302, sku="PANT-PANTALLA-P-LAPTOP-14-02", descripcion='Pantalla p/laptop 14" 40pines sin borde'),
+        SimpleNamespace(id=309, sku="PANT-PANTALLA-P-LAPTOP-14-04", descripcion='Pantalla p/laptop 14.1" 30pines con borde'),
+        SimpleNamespace(id=303, sku="PANT-PANTALLA-P-LAPTOP-15", descripcion='Pantalla p/laptop 15.6" 30pines sin borde'),
+    ]
+    sucursales = [
+        SimpleNamespace(id=1, nombre="MegaLaptop Free Market"),
+        SimpleNamespace(id=2, nombre="MegaLaptop Gran Bazar"),
+        SimpleNamespace(id=3, nombre="Almacén Cristal"),
+    ]
+
+    assert _buscar_articulo_componente("Pantalla 14 30 pines sin borde", articulos, "Pantalla").id == 300
+    assert _buscar_articulo_componente('14" 40 pines sin borde', articulos, "Pantalla").id == 302
+    assert _buscar_articulo_componente("15.6 30pines", articulos, "Pantalla").id == 303
+    assert _buscar_articulo_componente("PANT-PANTALLA-P-LAPTOP-14", articulos, "Pantalla").id == 300
+
+    assert _buscar_sucursal("Almacen Cristal", sucursales, 1).id == 3
+    assert _buscar_sucursal("DEPOSITO", sucursales, 1).id == 3
+    assert _buscar_sucursal("bodega", sucursales, 1).id == 3
+    assert _buscar_sucursal("Free Market", sucursales, 3).id == 1
+
+

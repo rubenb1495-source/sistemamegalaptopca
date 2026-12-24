@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import unicodedata
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Literal
@@ -218,34 +219,117 @@ def _leer_archivo_preparacion(contenido: bytes, nombre_archivo: str) -> list[tup
     raise HTTPException(status_code=400, detail="Formato no soportado. Sube un archivo .csv o .xlsx.")
 
 
+def _quitar_tildes(texto: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", limpiar_mojibake(texto))
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower().strip()
+
+
+def _normalizar_texto_componente(texto: str) -> str:
+    s = _quitar_tildes(texto)
+    # Normalizar "30 pines" -> "30pines", "40 pines" -> "40pines", "14 pulgadas" -> "14"
+    s = re.sub(r"(\d+)\s+pines\b", r"\1pines", s)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*(?:pulgadas|pulg|in)\b", r"\1", s)
+    s = s.replace('"', " ").replace("''", " ").replace("'", " ")
+    s = re.sub(r"[/\-_,()]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _tokens_componente(texto: str) -> list[str]:
+    norm = _normalizar_texto_componente(texto)
+    # Ignorar conectores cortos irrelevantes
+    stop = {"p", "para", "de", "la", "el", "en", "y", "laptop"}
+    return [t for t in norm.split(" ") if t and t not in stop]
+
+
 def _buscar_articulo_componente(
     texto: str,
     articulos: list[CatalogoArticulo],
+    etiqueta: str = "",
 ) -> CatalogoArticulo | None:
-    clave = texto.strip().lower()
-    if not clave:
+    clave_raw = _quitar_tildes(texto)
+    if not clave_raw:
         return None
+    clave_norm = _normalizar_texto_componente(texto)
+
+    # 1. Coincidencia exacta por SKU
     for a in articulos:
-        if (a.sku or "").strip().lower() == clave:
+        if _quitar_tildes(a.sku or "") == clave_raw:
             return a
+    # 2. Coincidencia exacta por descripción (normalizada)
     for a in articulos:
-        if (a.descripcion or "").strip().lower() == clave:
+        if _normalizar_texto_componente(a.descripcion or "") == clave_norm:
             return a
+    # 3. Subcadena directa en SKU o descripción normalizada
     for a in articulos:
-        if clave in (a.descripcion or "").strip().lower() or clave in (a.sku or "").strip().lower():
+        sku_n = _quitar_tildes(a.sku or "")
+        desc_n = _normalizar_texto_componente(a.descripcion or "")
+        if clave_raw in sku_n or (clave_norm and clave_norm in desc_n):
             return a
+
+    # 4. Búsqueda inteligente por tokens (ej. "Pantalla 14 30 pines sin borde" -> 'Pantalla p/laptop 14" 30pines sin borde')
+    tokens = _tokens_componente(texto)
+    if not tokens:
+        return None
+
+    etiqueta_norm = _quitar_tildes(etiqueta)
+    candidatos: list[tuple[int, int, CatalogoArticulo]] = []
+    for a in articulos:
+        sku_n = _normalizar_texto_componente(a.sku or "")
+        desc_n = _normalizar_texto_componente(a.descripcion or "")
+        combinado = f"{sku_n} {desc_n}"
+        palabras_art = set(combinado.split(" "))
+
+        ok = True
+        for tok in tokens:
+            # Para tokens numéricos (ej. "14" vs "14.1" o "15.6"), exigir coincidencia exacta de palabra
+            if re.fullmatch(r"\d+(?:\.\d+)?", tok):
+                if tok not in palabras_art:
+                    ok = False
+                    break
+            else:
+                if tok not in palabras_art and tok not in combinado:
+                    ok = False
+                    break
+        if ok:
+            # Preferir artículos que coincidan con el tipo de slot (ej. Pantalla / Batería / Teclado)
+            bonus_slot = 0
+            if etiqueta_norm and etiqueta_norm not in ("otros", ""):
+                if etiqueta_norm in combinado or (etiqueta_norm == "pantalla" and "pant" in sku_n):
+                    bonus_slot = 1
+            candidatos.append((bonus_slot, -len(desc_n), a))
+
+    if candidatos:
+        candidatos.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        return candidatos[0][2]
     return None
 
 
 def _buscar_sucursal(nombre: str, sucursales: list[Sucursal], fallback_id: int | None) -> Sucursal | None:
-    limpio = nombre.strip().lower()
+    limpio = _quitar_tildes(nombre)
     if limpio:
+        # 1. Exacta sin tildes
         for s in sucursales:
-            if s.nombre.strip().lower() == limpio:
+            if _quitar_tildes(s.nombre) == limpio:
                 return s
+        # 2. Subcadena sin tildes
         for s in sucursales:
-            if limpio in s.nombre.strip().lower() or s.nombre.strip().lower() in limpio:
+            sn = _quitar_tildes(s.nombre)
+            if limpio in sn or sn in limpio:
                 return s
+        # 3. Sinónimos habituales (DEPOSITO / BODEGA / CRISTAL -> Almacén Cristal; FREE -> Free Market; GRAN -> Gran Bazar)
+        if any(k in limpio for k in ("cristal", "deposito", "bodega", "taller", "central")):
+            for s in sucursales:
+                sn = _quitar_tildes(s.nombre)
+                if any(k in sn for k in ("cristal", "deposito", "bodega")):
+                    return s
+        if "free" in limpio or "market" in limpio:
+            for s in sucursales:
+                if "free" in _quitar_tildes(s.nombre):
+                    return s
+        if "gran" in limpio or "bazar" in limpio:
+            for s in sucursales:
+                if "gran" in _quitar_tildes(s.nombre) or "bazar" in _quitar_tildes(s.nombre):
+                    return s
     if fallback_id is not None:
         for s in sucursales:
             if s.id == fallback_id:
@@ -400,7 +484,7 @@ def _analizar_lote_preparacion(
             if comp_txt.upper() in VALORES_VACIOS_COMPONENTE:
                 continue
             alm_txt = raw.get(col_alm, "").strip()
-            art = _buscar_articulo_componente(comp_txt, articulos)
+            art = _buscar_articulo_componente(comp_txt, articulos, etiqueta=etiqueta)
             suc = _buscar_sucursal(alm_txt, sucursales, equipo.ubicacion_id if equipo else None)
             if art is None:
                 errores.append(f"{etiqueta} '{comp_txt}' no encontrado en el catálogo de componentes/accesorios.")
