@@ -427,6 +427,18 @@ export default function DisenoDashboard({
       titulo: "Finanzas",
       enlaces: [
         {
+          href: "/dashboard/finanzas/tesoreria",
+          etiqueta: "Tesorería y Cambios",
+          icono: <Wallet className="w-4 h-4 shrink-0" />,
+          visible: tieneMod("tesoreria", esAdmin || esDirector),
+        },
+        {
+          href: "/dashboard/finanzas/pagos",
+          etiqueta: "CxC, CxP y Pagos",
+          icono: <CheckSquare className="w-4 h-4 shrink-0 text-[#0FA8E0]" />,
+          visible: tieneMod("clientes", esAdmin),
+        },
+        {
           href: "/dashboard/fiscal",
           etiqueta: "Gestión Fiscal",
           icono: <Receipt className="w-4 h-4 shrink-0" />,
@@ -479,18 +491,6 @@ export default function DisenoDashboard({
           etiqueta: "Préstamos",
           icono: <Wallet className="w-4 h-4 shrink-0" />,
           visible: tieneMod("prestamos", esAdmin || esDirector),
-        },
-        {
-          href: "/dashboard/finanzas/tesoreria",
-          etiqueta: "Tesorería y Cambios",
-          icono: <Wallet className="w-4 h-4 shrink-0" />,
-          visible: tieneMod("tesoreria", esAdmin || esDirector),
-        },
-        {
-          href: "/dashboard/finanzas/pagos",
-          etiqueta: "Pagos y CxC",
-          icono: <CheckSquare className="w-4 h-4 shrink-0" />,
-          visible: tieneMod("clientes", esAdmin),
         },
         {
           href: "/dashboard/finanzas/cashea",
@@ -830,7 +830,7 @@ export default function DisenoDashboard({
                         { href: "/dashboard/ventas/nueva", label: "Nueva Venta (POS)", perm: "ventas_pos", fb: true },
                         { href: "/dashboard/contable", label: "Nuevo Gasto Operativo", perm: "gastos", fb: esAdmin },
                         { href: "/dashboard/finanzas/tesoreria", label: "Tesorería (Ingreso / Egreso / Cambio)", perm: "tesoreria", fb: esAdmin },
-                        { href: "/dashboard/finanzas/pagos", label: "Pagos y Nueva CxC", perm: "clientes", fb: esAdmin },
+                        { href: "/dashboard/finanzas/pagos", label: "CxC, CxP y Pagos", perm: "clientes", fb: esAdmin },
                         { href: "/dashboard/logistica/traslados", label: "Nuevo Traslado de Inventario", perm: "traslados", fb: true },
                         { href: "/dashboard/cierre-diario", label: "Cierre de Caja Diario", perm: "cierre_diario", fb: true },
                         { href: "/dashboard/finanzas/conciliacion", label: "Conciliación Bancaria", perm: "conciliacion_bancaria", fb: esAdmin },

@@ -1,9 +1,24 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, ArrowLeftRight, CheckCircle2, CheckSquare, Copy, FileSpreadsheet, Lock, Package, Pencil, Plus } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeftRight,
+  Building2,
+  CheckCircle2,
+  CheckSquare,
+  Copy,
+  CreditCard,
+  FileSpreadsheet,
+  Lock,
+  Package,
+  Pencil,
+  Plus,
+  Users,
+} from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
 import {
+  ModalAbonarCxpMercancia,
   ModalCobrarCxcMercancia,
   ModalCruzarCxcCxp,
 } from "@/components/ModalesCompensacionFinanzas";
@@ -28,12 +43,35 @@ import type {
 } from "@/tipos/finanzas";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
+
+interface CxpProveedorPendiente {
+  id: number;
+  proveedor_nombre: string;
+  concepto: string;
+  referencia?: string;
+  monto_original_usd: number;
+  monto_pagado_usd?: number;
+  monto_pendiente_usd: number;
+  estado: string;
+  fecha_emision?: string | null;
+  fecha_vencimiento?: string | null;
+}
+
+interface RespuestaAdminCxp {
+  proveedores?: CxpProveedorPendiente[];
+}
+
+type PestanaFinanzas = "cxc" | "cxp" | "pagos" | "cashea";
+
 export default function PaginaFinanzasPagos() {
   const { usuario } = usarSesion();
   const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
   const esDireccion = usuario?.rol === "DIRECCION";
+  const [pestanaActiva, setPestanaActiva] = useState<PestanaFinanzas>("cxc");
   const [pagos, setPagos] = useState<PagoBandeja[]>([]);
   const [cuentas, setCuentas] = useState<CuentaPorCobrarResumen[]>([]);
+  const [cuentasCashea, setCuentasCashea] = useState<CuentaPorCobrarResumen[]>([]);
+  const [cxpProveedores, setCxpProveedores] = useState<CxpProveedorPendiente[]>([]);
   const [instrumentos, setInstrumentos] = useState<InstrumentoFinanciero[]>([]);
   const [tasaHoy, setTasaHoy] = useState<TasaHoy | null>(null);
   const [filtroInst, setFiltroInst] = useState("");
@@ -63,25 +101,35 @@ export default function PaginaFinanzasPagos() {
   const [editCxcEstado, setEditCxcEstado] = useState<"PENDIENTE" | "PAGADA" | "ANULADA">("PENDIENTE");
   const [editCxcObs, setEditCxcObs] = useState("");
 
-  // Modales Compensación CxC (Mercancía / Cruce CxP — solo Dirección/Administración)
+  // Modales Compensación CxC / CxP (Mercancía / Cruce — solo Dirección/Administración)
   const [cxcMercancia, setCxcMercancia] = useState<CuentaPorCobrarResumen | null>(null);
   const [cxcCruzar, setCxcCruzar] = useState<CuentaPorCobrarResumen | null>(null);
+  const [cxpMercancia, setCxpMercancia] = useState<CxpProveedorPendiente | null>(null);
 
   const cargarDatos = useCallback(async () => {
     setCargando(true);
     setError(null);
     try {
       const qs = filtroInst ? `?instrumento_id=${filtroInst}` : "";
-      const [respPagos, respCxc, respInst, respTasa] = await Promise.all([
+      const [respPagos, respCxc, respCashea, respCxp, respInst, respTasa] = await Promise.all([
         solicitarApi<PagoBandeja[]>(`/api/finanzas/pagos${qs}`),
         solicitarApi<CuentaPorCobrarResumen[]>(
           "/api/finanzas/cuentas-por-cobrar?tipo=CLIENTE&estado=PENDIENTE"
         ),
+        solicitarApi<CuentaPorCobrarResumen[]>(
+          "/api/finanzas/cuentas-por-cobrar?tipo=CASHEA&estado=PENDIENTE"
+        ).catch(() => []),
+        solicitarApi<RespuestaAdminCxp>("/api/admin/cxp").catch(() => ({ proveedores: [] })),
         solicitarApi<InstrumentoFinanciero[]>("/api/finanzas/instrumentos?solo_liquidos=true"),
         solicitarApi<TasaHoy>("/api/tasas/hoy").catch(() => null),
       ]);
       setPagos(respPagos);
       setCuentas(respCxc);
+      setCuentasCashea(Array.isArray(respCashea) ? respCashea : []);
+      const provPend = (respCxp?.proveedores || []).filter(
+        (p) => Number(p.monto_pendiente_usd || 0) > 0.009 && p.estado !== "PAGADA"
+      );
+      setCxpProveedores(provPend);
       setInstrumentos(respInst);
       setTasaHoy(respTasa);
       if (respInst[0] && !instAbono) setInstAbono(String(respInst[0].id));
@@ -192,8 +240,10 @@ export default function PaginaFinanzasPagos() {
     return cuentas.filter((c) =>
       [
         c.numero_venta || "",
+        c.fecha_venta || "",
         c.sucursal || "",
         c.cliente || "",
+        c.tipo || "",
         String(c.saldo_pendiente_usd),
       ]
         .join(" ")
@@ -201,6 +251,69 @@ export default function PaginaFinanzasPagos() {
         .includes(q)
     );
   }, [cuentas, busqueda]);
+
+  const cxpFiltradas = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    if (!q) return cxpProveedores;
+    return cxpProveedores.filter((p) =>
+      [
+        p.proveedor_nombre || "",
+        p.concepto || "",
+        p.referencia || "",
+        p.estado || "",
+        String(p.monto_pendiente_usd),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [cxpProveedores, busqueda]);
+
+  const casheaFiltradas = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    if (!q) return cuentasCashea;
+    return cuentasCashea.filter((c) =>
+      [
+        c.numero_venta || "",
+        c.sucursal || "",
+        c.cliente || "",
+        c.fecha_venta || "",
+        String(c.saldo_pendiente_usd),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [cuentasCashea, busqueda]);
+
+  const totalCxcUsd = useMemo(
+    () => cuentas.reduce((acc, c) => acc + Number(c.saldo_pendiente_usd || 0), 0),
+    [cuentas]
+  );
+  const totalCxpUsd = useMemo(
+    () => cxpProveedores.reduce((acc, p) => acc + Number(p.monto_pendiente_usd || 0), 0),
+    [cxpProveedores]
+  );
+  const pagosPendientesCount = useMemo(
+    () =>
+      pagos.filter(
+        (p) => p.estado_verificacion === "PENDIENTE" && p.tipo_movimiento !== "EGRESO"
+      ).length,
+    [pagos]
+  );
+  const totalCasheaUsd = useMemo(
+    () => cuentasCashea.reduce((acc, c) => acc + Number(c.saldo_pendiente_usd || 0), 0),
+    [cuentasCashea]
+  );
+
+  const conteoTab =
+    pestanaActiva === "cxc"
+      ? { total: cuentas.length, filtrados: cuentasFiltradas.length }
+      : pestanaActiva === "cxp"
+      ? { total: cxpProveedores.length, filtrados: cxpFiltradas.length }
+      : pestanaActiva === "pagos"
+      ? { total: pagos.length, filtrados: pagosFiltrados.length }
+      : { total: cuentasCashea.length, filtrados: casheaFiltradas.length };
 
   const copiarPagoWa = async (p: PagoBandeja) => {
     const txt = formatearWhatsAppPago(p, {
@@ -222,11 +335,10 @@ export default function PaginaFinanzasPagos() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-black text-slate-900">
-            Verificación de Pagos Digitales y Cuentas por Cobrar
+            CxC, CxP y Pagos Digitales
           </h2>
           <p className="text-sm text-slate-500">
-            Confirma transferencias, Pago Móvil, Zelle y Binance recibidos, y
-            registra abonos de saldos pendientes.
+            Gestiona cuentas por cobrar, deudas con proveedores, verificación de pagos digitales y órdenes Cashea desde un solo panel.
           </p>
         </div>
 
@@ -319,17 +431,184 @@ export default function PaginaFinanzasPagos() {
         </div>
       )}
 
-      <div className="bg-white rounded-2xl border border-slate-200 p-4">
+      {/* 4 Tarjetas KPI Clickeables */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+        <button
+          type="button"
+          onClick={() => setPestanaActiva("cxc")}
+          className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+            pestanaActiva === "cxc"
+              ? "bg-[#EDF3FA] border-[#1F3673] ring-2 ring-[#1F3673]/20 shadow-sm"
+              : "bg-white border-slate-200 hover:border-[#1F3673]/40"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-[#1F3673]">
+              CxC Clientes / Aliados
+            </span>
+            <Users className="w-4 h-4 text-[#0FA8E0]" />
+          </div>
+          <p className="mt-2 text-2xl font-black text-slate-900">
+            {formatearUsd(totalCxcUsd)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {cuentas.length} cuenta(s) pendiente(s)
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPestanaActiva("cxp")}
+          className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+            pestanaActiva === "cxp"
+              ? "bg-amber-50 border-amber-500 ring-2 ring-amber-500/20 shadow-sm"
+              : "bg-white border-slate-200 hover:border-amber-400"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-amber-800">
+              CxP Proveedores
+            </span>
+            <Building2 className="w-4 h-4 text-amber-600" />
+          </div>
+          <p className="mt-2 text-2xl font-black text-slate-900">
+            {formatearUsd(totalCxpUsd)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {cxpProveedores.length} deuda(s) por pagar
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPestanaActiva("pagos")}
+          className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+            pestanaActiva === "pagos"
+              ? "bg-emerald-50 border-emerald-600 ring-2 ring-emerald-600/20 shadow-sm"
+              : "bg-white border-slate-200 hover:border-emerald-400"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-emerald-800">
+              Pagos Digitales
+            </span>
+            <CheckSquare className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <p className="text-2xl font-black text-slate-900">{pagos.length}</p>
+            {pagosPendientesCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
+                {pagosPendientesCount} por verificar
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Transferencias, Pago Móvil, Zelle y Binance
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPestanaActiva("cashea")}
+          className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+            pestanaActiva === "cashea"
+              ? "bg-indigo-50 border-indigo-600 ring-2 ring-indigo-600/20 shadow-sm"
+              : "bg-white border-slate-200 hover:border-indigo-400"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-indigo-800">
+              Cashea por Cobrar
+            </span>
+            <CreditCard className="w-4 h-4 text-indigo-600" />
+          </div>
+          <p className="mt-2 text-2xl font-black text-slate-900">
+            {formatearUsd(totalCasheaUsd)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {cuentasCashea.length} orden(es) financiada(s)
+          </p>
+        </button>
+      </div>
+
+      {/* Barra de 4 Pestañas + Buscador */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3">
+          {(
+            [
+              {
+                id: "cxc",
+                label: "CxC Clientes / Aliados",
+                badge: cuentas.length,
+                badgeCls: "bg-[#1F3673]/10 text-[#1F3673]",
+              },
+              {
+                id: "cxp",
+                label: "CxP Proveedores",
+                badge: cxpProveedores.length,
+                badgeCls: "bg-amber-100 text-amber-800",
+              },
+              {
+                id: "pagos",
+                label: "Pagos Digitales",
+                badge: pagosPendientesCount > 0 ? `${pagosPendientesCount} pend.` : pagos.length,
+                badgeCls:
+                  pagosPendientesCount > 0
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-emerald-100 text-emerald-800",
+              },
+              {
+                id: "cashea",
+                label: "Cashea por Cobrar",
+                badge: cuentasCashea.length,
+                badgeCls: "bg-indigo-100 text-indigo-800",
+              },
+            ] as const
+          ).map((t) => {
+            const activa = pestanaActiva === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setPestanaActiva(t.id)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  activa
+                    ? "bg-[#1F3673] text-white shadow-xs"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                <span>{t.label}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                    activa ? "bg-white/20 text-white" : t.badgeCls
+                  }`}
+                >
+                  {t.badge}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         <BuscadorTabla
           valor={busqueda}
           alCambiar={setBusqueda}
-          placeholder="Buscar por referencia, instrumento/banco, cliente, nro. de venta o monto..."
-          totalRegistros={pagos.length}
-          totalFiltrados={pagosFiltrados.length}
+          placeholder={
+            pestanaActiva === "cxc"
+              ? "Buscar CxC por cliente, aliado, nota, sucursal o monto..."
+              : pestanaActiva === "cxp"
+              ? "Buscar CxP por proveedor, concepto, referencia o monto..."
+              : pestanaActiva === "cashea"
+              ? "Buscar orden Cashea por cliente, nota, sucursal o fecha..."
+              : "Buscar pago por referencia, instrumento/banco, nota o monto..."
+          }
+          totalRegistros={conteoTab.total}
+          totalFiltrados={conteoTab.filtrados}
         />
       </div>
 
-      {/* Bandeja de pagos */}
+      {/* Pestaña 3: Bandeja de pagos digitales */}
+      {pestanaActiva === "pagos" && (
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
         <div className="px-5 py-3 border-b border-slate-200 font-bold text-sm">
           Pagos registrados ({pagosFiltrados.length})
@@ -454,8 +733,10 @@ export default function PaginaFinanzasPagos() {
           </div>
         )}
       </div>
+      )}
 
-      {/* Cuentas por cobrar clientes */}
+      {/* Pestaña 1 (por defecto): Cuentas por cobrar clientes / aliados */}
+      {pestanaActiva === "cxc" && (
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
         <div className="px-5 py-3 border-b border-slate-200 font-bold text-sm">
           Saldos pendientes de clientes ({cuentasFiltradas.length})
@@ -541,6 +822,132 @@ export default function PaginaFinanzasPagos() {
           </table>
         )}
       </div>
+      )}
+
+      {/* Pestaña 2: CxP Proveedores */}
+      {pestanaActiva === "cxp" && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-200 font-bold text-sm flex items-center justify-between">
+            <span>Cuentas por Pagar — Proveedores ({cxpFiltradas.length})</span>
+            <span className="text-xs font-black text-amber-800">
+              Total pendiente: {formatearUsd(totalCxpUsd)}
+            </span>
+          </div>
+          {cargando ? (
+            <div className="p-6 h-24 bg-slate-100 animate-pulse" />
+          ) : cxpFiltradas.length === 0 ? (
+            <p className="p-8 text-center text-sm text-slate-500">
+              No hay cuentas por pagar a proveedores pendientes.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Proveedor</th>
+                    <th className="px-4 py-3">Concepto / Ref.</th>
+                    <th className="px-4 py-3">Vencimiento</th>
+                    <th className="px-4 py-3 text-right">Pendiente</th>
+                    <th className="px-4 py-3 text-right">Acción</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {cxpFiltradas.map((p) => (
+                    <tr key={p.id}>
+                      <td className="px-4 py-3 font-bold text-slate-900">
+                        {p.proveedor_nombre}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-700">
+                        <p className="font-medium">{p.concepto}</p>
+                        {p.referencia && (
+                          <p className="font-mono text-[11px] text-slate-500 mt-0.5">
+                            Ref: {p.referencia}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {p.fecha_vencimiento || "—"}
+                      </td>
+                      <td className="px-4 py-3 text-right font-black text-amber-900">
+                        {formatearUsd(p.monto_pendiente_usd)}
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        {esAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => setCxpMercancia(p)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-600 hover:text-white text-xs font-bold transition cursor-pointer"
+                          >
+                            <Package className="w-3.5 h-3.5" />
+                            Abonar con Mercancía
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Pestaña 4: Cashea por Cobrar */}
+      {pestanaActiva === "cashea" && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-200 font-bold text-sm flex items-center justify-between">
+            <span>Órdenes Cashea por Cobrar ({casheaFiltradas.length})</span>
+            <span className="text-xs font-black text-indigo-800">
+              Total financiado: {formatearUsd(totalCasheaUsd)}
+            </span>
+          </div>
+          {cargando ? (
+            <div className="p-6 h-24 bg-slate-100 animate-pulse" />
+          ) : casheaFiltradas.length === 0 ? (
+            <p className="p-8 text-center text-sm text-slate-500">
+              No hay órdenes de Cashea pendientes por cobrar.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Nota / Fecha</th>
+                    <th className="px-4 py-3">Sucursal</th>
+                    <th className="px-4 py-3">Cliente</th>
+                    <th className="px-4 py-3 text-right">Financiado</th>
+                    <th className="px-4 py-3 text-right">Neto por Cobrar</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {casheaFiltradas.map((c) => (
+                    <tr key={c.id}>
+                      <td className="px-4 py-3 text-xs">
+                        <p className="font-mono font-bold text-slate-900">
+                          {c.numero_venta}
+                        </p>
+                        <p className="text-slate-500">{c.fecha_venta || "—"}</p>
+                      </td>
+                      <td className="px-4 py-3 text-xs">{c.sucursal}</td>
+                      <td className="px-4 py-3 font-medium text-slate-800">
+                        {c.cliente}
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold text-slate-900">
+                        {formatearUsd(c.saldo_pendiente_usd)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-black text-indigo-800">
+                        {formatearUsd(
+                          c.cashea_neto_por_cobrar_usd ?? c.saldo_pendiente_usd
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {modalNuevaCxc && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
@@ -802,6 +1209,23 @@ export default function PaginaFinanzasPagos() {
             if (next) setCxcCruzar(next);
           }}
           onCerrar={() => setCxcCruzar(null)}
+          onCompletado={(msg) => {
+            setExito(msg);
+            void cargarDatos();
+          }}
+        />
+      )}
+
+      {cxpMercancia && (
+        <ModalAbonarCxpMercancia
+          key={cxpMercancia.id}
+          cxp={cxpMercancia}
+          todasCxp={cxpProveedores}
+          onCambiarCxp={(id) => {
+            const next = cxpProveedores.find((x) => x.id === id);
+            if (next) setCxpMercancia(next);
+          }}
+          onCerrar={() => setCxpMercancia(null)}
           onCompletado={(msg) => {
             setExito(msg);
             void cargarDatos();
