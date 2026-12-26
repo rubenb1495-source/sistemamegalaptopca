@@ -809,6 +809,51 @@ def generar_comprobante_garantia_pdf(
         raise HTTPException(status_code=404, detail="Garantía no encontrada.")
 
     datos = _serializar_garantia(caso, hoy)
+
+    # Buscar equipos / componentes / cargadores entregados o reingresados en este caso
+    movs_caso = (
+        bd.query(MovimientoInventario)
+        .options(
+            joinedload(MovimientoInventario.equipo),
+            joinedload(MovimientoInventario.articulo),
+        )
+        .filter(MovimientoInventario.documento_ref == caso.numero_caso)
+        .order_by(MovimientoInventario.id.asc())
+        .all()
+    )
+    equipos_entregados: list[str] = []
+    articulos_entregados: list[str] = []
+    articulos_devueltos: list[str] = []
+    for mv in movs_caso:
+        if mv.equipo is not None and int(mv.cantidad or 0) < 0:
+            eq_e = mv.equipo
+            specs_partes = []
+            if (eq_e.configuracion or "").strip():
+                specs_partes.append(eq_e.configuracion.strip())
+            else:
+                if getattr(eq_e, "ram_detectada", None):
+                    specs_partes.append(str(eq_e.ram_detectada).strip())
+                elif getattr(eq_e, "ram_gb", None):
+                    specs_partes.append(f"{eq_e.ram_gb}GB RAM")
+                if getattr(eq_e, "disco_detectado", None):
+                    specs_partes.append(str(eq_e.disco_detectado).strip())
+                elif getattr(eq_e, "ssd_gb", None):
+                    specs_partes.append(f"{eq_e.ssd_gb}GB SSD")
+            specs_txt = f" · Specs: {' / '.join(specs_partes)}" if specs_partes else ""
+            equipos_entregados.append(
+                f"<b>{eq_e.modelo or 'Equipo'}</b> · Serial: <b>{eq_e.serial}</b>{specs_txt}"
+            )
+        elif mv.articulo is not None and int(mv.cantidad or 0) < 0:
+            cant_abs = abs(int(mv.cantidad or 0))
+            articulos_entregados.append(
+                f"{cant_abs}× <b>{mv.articulo.sku}</b> — {mv.articulo.descripcion}"
+            )
+        elif mv.articulo is not None and int(mv.cantidad or 0) > 0:
+            cant_abs = abs(int(mv.cantidad or 0))
+            articulos_devueltos.append(
+                f"{cant_abs}× {mv.articulo.sku} — {mv.articulo.descripcion}"
+            )
+
     buf = BytesIO()
     doc = SimpleDocTemplate(
         buf,
@@ -821,11 +866,19 @@ def generar_comprobante_garantia_pdf(
     ancho_util = letter[0] - 1.2 * inch
 
     etiqueta = "GARANTÍA HISTÓRICA" if datos["es_venta_historica"] else "GARANTÍA DE SISTEMA"
-    titulo = f"COMPROBANTE DE RECEPCIÓN DE GARANTÍA — {datos['numero_caso']}  [{etiqueta}]"
-    sub = f"Sede recepción: {datos['sucursal'] or 'Principal'} · Fecha emisión: {_ahora_caracas().strftime('%d/%m/%Y %I:%M %p')} (America/Caracas)"
+    es_resuelta = datos["estado"] == EstadoCasoPostventa.ENTREGADO.value
+    titulo_pref = (
+        "COMPROBANTE DE CAMBIO / RESOLUCIÓN DE GARANTÍA"
+        if es_resuelta
+        else "COMPROBANTE DE RECEPCIÓN DE GARANTÍA"
+    )
+    titulo = f"{titulo_pref} — {datos['numero_caso']}  [{etiqueta}]"
+    sub = f"Sede: {datos['sucursal'] or 'Principal'} · Fecha emisión: {_ahora_caracas().strftime('%d/%m/%Y %I:%M %p')} (America/Caracas)"
 
     estilo_txt = ParagraphStyle("GarTxt", fontName="Helvetica", fontSize=9, leading=12, textColor=colors.HexColor("#0F172A"))
     estilo_lbl = ParagraphStyle("GarLbl", fontName="Helvetica-Bold", fontSize=9, leading=12, textColor=colors.HexColor("#1F3673"))
+    estilo_dest = ParagraphStyle("GarDest", fontName="Helvetica", fontSize=9.5, leading=13, textColor=colors.HexColor("#064E3B"))
+    estilo_dest_lbl = ParagraphStyle("GarDestLbl", fontName="Helvetica-Bold", fontSize=9.5, leading=13, textColor=colors.HexColor("#065F46"))
 
     story: list[Any] = construir_encabezado_corporativo(
         titulo,
@@ -839,14 +892,21 @@ def generar_comprobante_garantia_pdf(
         [Paragraph("Tipo de Garantía:", estilo_lbl), Paragraph(f"<b>{etiqueta}</b> · Vigencia: {datos['vigencia_estado']}", estilo_txt)],
         [Paragraph("Cliente:", estilo_lbl), Paragraph(f"{datos['cliente'] or '—'} · Doc: {datos['cliente_cedula'] or '—'} · Tel: {datos['cliente_telefono'] or '—'}", estilo_txt)],
         [Paragraph("Compra Original:", estilo_lbl), Paragraph(f"Fecha: {datos['fecha_compra_original'] or '—'} ({datos['dias_transcurridos'] if datos['dias_transcurridos'] is not None else '—'} días) · Nota/Ref: {datos['nro_nota_historica'] or '—'} · Sede: {datos['sucursal_venta_original'] or '—'}", estilo_txt)],
-        [Paragraph("Ítem / Tipo:", estilo_lbl), Paragraph(f"{datos['tipo_item']} · {datos['descripcion_equipo']}", estilo_txt)],
-        [Paragraph("Serial / Código:", estilo_lbl), Paragraph(datos["serial_historico"] or datos["serial_o_codigo"] or "—", estilo_txt)],
+        [Paragraph("Ítem Recibido (Defectuoso):", estilo_lbl), Paragraph(f"{datos['tipo_item']} · {datos['descripcion_equipo']}", estilo_txt)],
+        [Paragraph("Serial / Código Recibido:", estilo_lbl), Paragraph(datos["serial_historico"] or datos["serial_o_codigo"] or "—", estilo_txt)],
         [Paragraph("Cargador / Accesorios:", estilo_lbl), Paragraph("Trae cargador: SÍ" if datos["trae_cargador"] else "Trae cargador: NO", estilo_txt)],
         [Paragraph("Falla Reportada:", estilo_lbl), Paragraph(datos["falla_reportada"] or "—", estilo_txt)],
         [Paragraph("Estado Físico / Obs.:", estilo_lbl), Paragraph(datos["estado_fisico"] or "Sin observaciones físicas", estilo_txt)],
-        [Paragraph("Estado / Resolución:", estilo_lbl), Paragraph(f"{datos['estado']}" + (f" · {datos['resolucion_garantia']}" if datos["resolucion_garantia"] else ""), estilo_txt)],
+        [Paragraph("Estado / Resolución:", estilo_lbl), Paragraph(f"<b>{datos['estado']}</b>" + (f" · <b>{datos['resolucion_garantia']}</b>" if datos["resolucion_garantia"] else ""), estilo_txt)],
     ]
-    tabla = Table(filas, colWidths=[1.8 * inch, ancho_util - 1.8 * inch])
+    if datos.get("diagnostico"):
+        filas.append([Paragraph("Diagnóstico Técnico:", estilo_lbl), Paragraph(datos["diagnostico"], estilo_txt)])
+    if datos.get("trabajo_realizado"):
+        filas.append([Paragraph("Detalle / Solución:", estilo_lbl), Paragraph(datos["trabajo_realizado"], estilo_txt)])
+    if datos.get("fecha_cierre"):
+        filas.append([Paragraph("Fecha de Entrega:", estilo_lbl), Paragraph(str(datos["fecha_cierre"])[:19].replace("T", " "), estilo_txt)])
+
+    tabla = Table(filas, colWidths=[1.9 * inch, ancho_util - 1.9 * inch])
     tabla.setStyle(
         TableStyle(
             [
@@ -861,7 +921,51 @@ def generar_comprobante_garantia_pdf(
         )
     )
     story.append(tabla)
-    story.append(Spacer(1, 36))
+
+    # Bloque destacado con el equipo y/o componentes entregados al cliente (soporte cliente y empresa)
+    if equipos_entregados or articulos_entregados or articulos_devueltos:
+        story.append(Spacer(1, 12))
+        filas_ent: list[list[Any]] = []
+        if equipos_entregados:
+            filas_ent.append([
+                Paragraph("Equipo Entregado al Cliente (Sustituto):", estilo_dest_lbl),
+                Paragraph("<br/>".join(equipos_entregados), estilo_dest),
+            ])
+        if articulos_entregados:
+            filas_ent.append([
+                Paragraph("Componente / Cargador Entregado:", estilo_dest_lbl),
+                Paragraph("<br/>".join(articulos_entregados), estilo_dest),
+            ])
+        if articulos_devueltos:
+            filas_ent.append([
+                Paragraph("Cargador / Ítem Devuelto por Cliente:", estilo_dest_lbl),
+                Paragraph("<br/>".join(articulos_devueltos), estilo_dest),
+            ])
+        tabla_ent = Table(filas_ent, colWidths=[2.1 * inch, ancho_util - 2.1 * inch])
+        tabla_ent.setStyle(
+            TableStyle(
+                [
+                    ("GRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#10B981")),
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ECFDF5")),
+                    ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#D1FAE5")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                    ("TOPPADDING", (0, 0), (-1, -1), 6),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ]
+            )
+        )
+        story.append(tabla_ent)
+        story.append(Spacer(1, 6))
+        story.append(
+            Paragraph(
+                "<i>Soporte oficial de entrega por garantía: el cliente declara recibir conforme el equipo y/o componentes detallados arriba bajo las condiciones vigentes de garantía de MegaLaptop C.A.</i>",
+                ParagraphStyle("GarNota", fontName="Helvetica-Oblique", fontSize=8, leading=10.5, textColor=colors.HexColor("#475569")),
+            )
+        )
+
+    story.append(Spacer(1, 30))
 
     firmas = Table(
         [

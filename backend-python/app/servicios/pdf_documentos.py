@@ -216,10 +216,23 @@ def generar_pdf_devolucion_garantia(dev: DevolucionGarantia) -> bytes:
             )
         )
     if dev.equipo_destino:
+        specs_dest = (dev.equipo_destino.configuracion or "").strip()
+        if not specs_dest:
+            partes_d = []
+            if getattr(dev.equipo_destino, "ram_detectada", None):
+                partes_d.append(str(dev.equipo_destino.ram_detectada).strip())
+            elif getattr(dev.equipo_destino, "ram_gb", None):
+                partes_d.append(f"{dev.equipo_destino.ram_gb}GB RAM")
+            if getattr(dev.equipo_destino, "disco_detectado", None):
+                partes_d.append(str(dev.equipo_destino.disco_detectado).strip())
+            elif getattr(dev.equipo_destino, "ssd_gb", None):
+                partes_d.append(f"{dev.equipo_destino.ssd_gb}GB SSD")
+            specs_dest = " / ".join(partes_d)
+        sufijo_specs = f" · {specs_dest}" if specs_dest else ""
         filas.append(
             (
                 "Equipo entregado (Nuevo)",
-                f"{dev.equipo_destino.modelo} · Serial: {dev.equipo_destino.serial}",
+                f"{dev.equipo_destino.modelo} · Serial: {dev.equipo_destino.serial}{sufijo_specs}",
             )
         )
     if dev.caso_taller:
