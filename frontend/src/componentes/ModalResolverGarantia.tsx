@@ -68,7 +68,7 @@ export default function ModalResolverGarantia({
 
     Promise.all([
       solicitarApi<EquipoDisponible[]>(
-        "/api/logistica/inventario/equipos?estado=LISTO"
+        "/api/logistica/inventario/equipos?estado=LISTO&por_pagina=500"
       ).catch(() => []),
       solicitarApi<CatalogoResp | ArticuloItem[]>(
         "/api/catalogo?por_pagina=1000"

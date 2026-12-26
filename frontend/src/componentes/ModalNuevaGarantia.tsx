@@ -22,6 +22,30 @@ interface ClienteItem {
   telefono?: string;
 }
 
+interface EquipoSustitutoItem {
+  id: number;
+  serial: string;
+  modelo: string;
+  estado: string;
+  ubicacion?: string | null;
+  ubicacion_nombre?: string | null;
+}
+
+interface ArticuloSustitutoItem {
+  id: number;
+  sku: string;
+  descripcion: string;
+  nombre?: string;
+  tipo?: string;
+  categoria?: string;
+}
+
+interface CatalogoResp {
+  elementos?: ArticuloSustitutoItem[];
+}
+
+type ResolucionInmediata = "SOLO_RECIBIR" | "CAMBIO_EQUIPO" | "CAMBIO_COMPONENTE";
+
 interface Props {
   abierto: boolean;
   onCerrar: () => void;
@@ -66,6 +90,18 @@ export default function ModalNuevaGarantia({
   // Comunes
   const [fallaReportada, setFallaReportada] = useState("");
   const [estadoFisico, setEstadoFisico] = useState("");
+
+  // Cambio directo inmediato (opcional)
+  const [resolucionInmediata, setResolucionInmediata] =
+    useState<ResolucionInmediata>("SOLO_RECIBIR");
+  const [equiposListos, setEquiposListos] = useState<EquipoSustitutoItem[]>([]);
+  const [articulosCatalogo, setArticulosCatalogo] = useState<ArticuloSustitutoItem[]>([]);
+  const [busquedaSustituto, setBusquedaSustituto] = useState("");
+  const [equipoSustitutoId, setEquipoSustitutoId] = useState("");
+  const [componenteSustitutoId, setComponenteSustitutoId] = useState("");
+  const [cantidadSustituto, setCantidadSustituto] = useState("1");
+  const [notaResolucion, setNotaResolucion] = useState("");
+
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,10 +112,49 @@ export default function ModalNuevaGarantia({
     if (!sucursalId && activas.length > 0) {
       setSucursalId(String(activas[0].id));
     }
-    solicitarApi<ClienteItem[]>("/api/terceros?tipo=CLIENTE")
-      .then((res) => setClientes(Array.isArray(res) ? res : []))
-      .catch(() => setClientes([]));
+    Promise.all([
+      solicitarApi<ClienteItem[]>("/api/terceros?tipo=CLIENTE").catch(() => []),
+      solicitarApi<EquipoSustitutoItem[]>(
+        "/api/logistica/inventario/equipos?estado=LISTO&por_pagina=500"
+      ).catch(() => []),
+      solicitarApi<CatalogoResp | ArticuloSustitutoItem[]>(
+        "/api/catalogo?por_pagina=1000"
+      ).catch(() => []),
+    ]).then(([cliRes, eqRes, catRes]) => {
+      setClientes(Array.isArray(cliRes) ? cliRes : []);
+      setEquiposListos(Array.isArray(eqRes) ? eqRes : []);
+      const listaArts = Array.isArray(catRes)
+        ? catRes
+        : Array.isArray(catRes?.elementos)
+        ? catRes.elementos
+        : [];
+      setArticulosCatalogo(
+        listaArts.filter((a) => (a.tipo || "").toUpperCase() !== "SERVICIO")
+      );
+    });
   }, [abierto, sucursales, sucursalId]);
+
+  const equiposSustitutosFiltrados = useMemo(() => {
+    const q = busquedaSustituto.trim().toLowerCase();
+    if (!q) return equiposListos;
+    return equiposListos.filter(
+      (eq) =>
+        (eq.serial || "").toLowerCase().includes(q) ||
+        (eq.modelo || "").toLowerCase().includes(q) ||
+        (eq.ubicacion || eq.ubicacion_nombre || "").toLowerCase().includes(q)
+    );
+  }, [equiposListos, busquedaSustituto]);
+
+  const articulosSustitutosFiltrados = useMemo(() => {
+    const q = busquedaSustituto.trim().toLowerCase();
+    if (!q) return articulosCatalogo;
+    return articulosCatalogo.filter(
+      (a) =>
+        (a.sku || "").toLowerCase().includes(q) ||
+        (a.descripcion || a.nombre || "").toLowerCase().includes(q) ||
+        (a.categoria || "").toLowerCase().includes(q)
+    );
+  }, [articulosCatalogo, busquedaSustituto]);
 
   const clientesFiltrados = useMemo(() => {
     const q = busquedaCliente.trim().toLowerCase();
@@ -148,6 +223,15 @@ export default function ModalNuevaGarantia({
       return;
     }
 
+    if (resolucionInmediata === "CAMBIO_EQUIPO" && !equipoSustitutoId) {
+      setError("Selecciona el equipo sustituto LISTO a entregar en el cambio directo.");
+      return;
+    }
+    if (resolucionInmediata === "CAMBIO_COMPONENTE" && !componenteSustitutoId) {
+      setError("Selecciona el componente/accesorio sustituto a entregar en el cambio directo.");
+      return;
+    }
+
     setGuardando(true);
     try {
       const payload: Record<string, unknown> = {
@@ -180,10 +264,35 @@ export default function ModalNuevaGarantia({
         payload.nro_nota_historica = notaSistema.trim() || null;
       }
 
-      const creada = await solicitarApi<{ numero_caso: string }>("/api/garantias", {
+      const creada = await solicitarApi<{ id: number; numero_caso: string }>("/api/garantias", {
         method: "POST",
         body: JSON.stringify(payload),
       });
+
+      let mensajeFinal = `Garantía ${creada.numero_caso} registrada correctamente.`;
+      if (resolucionInmediata !== "SOLO_RECIBIR") {
+        const resPayload: Record<string, unknown> = {
+          resolucion: resolucionInmediata,
+          trabajo_realizado:
+            notaResolucion.trim() ||
+            (resolucionInmediata === "CAMBIO_EQUIPO"
+              ? "Cambio directo por equipo sustituto"
+              : "Cambio directo por componente sustituto"),
+        };
+        if (resolucionInmediata === "CAMBIO_EQUIPO") {
+          resPayload.equipo_sustituto_id = Number(equipoSustitutoId);
+        } else if (resolucionInmediata === "CAMBIO_COMPONENTE") {
+          resPayload.componente_sustituto_id = Number(componenteSustitutoId);
+          resPayload.componente_sustituto_cantidad = Math.max(1, Number(cantidadSustituto) || 1);
+        }
+        await solicitarApi(`/api/garantias/${creada.id}/resolver`, {
+          method: "PATCH",
+          body: JSON.stringify(resPayload),
+        });
+        mensajeFinal = `Garantía ${creada.numero_caso} registrada y resuelta por ${
+          resolucionInmediata === "CAMBIO_EQUIPO" ? "Cambio de Equipo" : "Cambio de Componente"
+        } correctamente.`;
+      }
 
       // Reset fields
       setSerialHistorico("");
@@ -196,7 +305,13 @@ export default function ModalNuevaGarantia({
       setExcepcionFueraPlazo(false);
       setSerialSistema("");
       setNotaSistema("");
-      onCreada(`Garantía ${creada.numero_caso} registrada correctamente.`);
+      setResolucionInmediata("SOLO_RECIBIR");
+      setBusquedaSustituto("");
+      setEquipoSustitutoId("");
+      setComponenteSustitutoId("");
+      setCantidadSustituto("1");
+      setNotaResolucion("");
+      onCreada(mensajeFinal);
       onCerrar();
     } catch (err) {
       setError(
@@ -637,6 +752,153 @@ export default function ModalNuevaGarantia({
             </div>
           </div>
 
+          {/* 5. Cambio directo inmediato (opcional) */}
+          <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-3">
+            <div>
+              <p className="text-xs font-black text-emerald-900">
+                5. Acción inmediata (Cambio Directo opcional)
+              </p>
+              <p className="text-[11px] text-emerald-800/80">
+                Puedes recibir el caso para Taller o realizar de una vez el cambio directo por otro equipo o componente del inventario.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setResolucionInmediata("SOLO_RECIBIR");
+                  setBusquedaSustituto("");
+                }}
+                className={`px-3 py-2 rounded-xl border text-xs font-bold text-left cursor-pointer transition ${
+                  resolucionInmediata === "SOLO_RECIBIR"
+                    ? "bg-[#1F3673] text-white border-[#1F3673]"
+                    : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                Solo Recibir (Taller)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setResolucionInmediata("CAMBIO_EQUIPO");
+                  setBusquedaSustituto("");
+                }}
+                className={`px-3 py-2 rounded-xl border text-xs font-bold text-left cursor-pointer transition ${
+                  resolucionInmediata === "CAMBIO_EQUIPO"
+                    ? "bg-emerald-700 text-white border-emerald-700"
+                    : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                Cambio Directo por Equipo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setResolucionInmediata("CAMBIO_COMPONENTE");
+                  setBusquedaSustituto("");
+                }}
+                className={`px-3 py-2 rounded-xl border text-xs font-bold text-left cursor-pointer transition ${
+                  resolucionInmediata === "CAMBIO_COMPONENTE"
+                    ? "bg-amber-600 text-white border-amber-600"
+                    : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                Cambio Directo por Componente
+              </button>
+            </div>
+
+            {resolucionInmediata === "CAMBIO_EQUIPO" && (
+              <div className="space-y-2 pt-1">
+                <input
+                  type="text"
+                  value={busquedaSustituto}
+                  onChange={(e) => setBusquedaSustituto(e.target.value)}
+                  placeholder="Buscar equipo sustituto LISTO por serial, modelo o sede..."
+                  className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+                />
+                <select
+                  required
+                  value={equipoSustitutoId}
+                  onChange={(e) => setEquipoSustitutoId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                >
+                  <option value="">
+                    Seleccionar equipo LISTO ({equiposSustitutosFiltrados.length})...
+                  </option>
+                  {equiposSustitutosFiltrados.map((eq) => (
+                    <option key={eq.id} value={eq.id}>
+                      {eq.serial} — {eq.modelo}
+                      {eq.ubicacion || eq.ubicacion_nombre
+                        ? ` · ${eq.ubicacion || eq.ubicacion_nombre}`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={notaResolucion}
+                  onChange={(e) => setNotaResolucion(e.target.value)}
+                  placeholder="Detalle del cambio directo (opcional)..."
+                  className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+                />
+                <p className="text-[11px] text-emerald-900">
+                  El equipo defectuoso entrará automáticamente a <strong>HOSPITAL</strong> y el sustituto se descontará del stock contra <strong>Gasto por Garantías (6.1.03)</strong>.
+                </p>
+              </div>
+            )}
+
+            {resolucionInmediata === "CAMBIO_COMPONENTE" && (
+              <div className="space-y-2 pt-1">
+                <input
+                  type="text"
+                  value={busquedaSustituto}
+                  onChange={(e) => setBusquedaSustituto(e.target.value)}
+                  placeholder="Buscar componente/accesorio por SKU, modelo o descripción..."
+                  className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                  <div className="sm:col-span-3">
+                    <select
+                      required
+                      value={componenteSustitutoId}
+                      onChange={(e) => setComponenteSustitutoId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                    >
+                      <option value="">
+                        Seleccionar componente/accesorio ({articulosSustitutosFiltrados.length})...
+                      </option>
+                      {articulosSustitutosFiltrados.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.sku} — {a.descripcion || a.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <input
+                      type="number"
+                      min={1}
+                      value={cantidadSustituto}
+                      onChange={(e) => setCantidadSustituto(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                      title="Cantidad"
+                    />
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={notaResolucion}
+                  onChange={(e) => setNotaResolucion(e.target.value)}
+                  placeholder="Detalle del cambio directo (opcional)..."
+                  className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+                />
+                <p className="text-[11px] text-amber-900">
+                  Se descontará el componente sustituto del stock y la pieza dañada ingresará automáticamente al <strong>Almacén de Componentes Dañados</strong>.
+                </p>
+              </div>
+            )}
+          </div>
+
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
             <button
               type="button"
@@ -651,7 +913,11 @@ export default function ModalNuevaGarantia({
               className="px-4 py-2 rounded-xl bg-[#1F3673] hover:bg-[#152652] text-white text-sm font-bold disabled:opacity-50 cursor-pointer"
             >
               {guardando
-                ? "Registrando..."
+                ? "Procesando..."
+                : resolucionInmediata === "CAMBIO_EQUIPO"
+                ? "Registrar y Cambiar Equipo"
+                : resolucionInmediata === "CAMBIO_COMPONENTE"
+                ? "Registrar y Cambiar Componente"
                 : modo === "HISTORICA"
                 ? "Registrar Garantía Histórica"
                 : "Registrar Garantía"}
