@@ -9,6 +9,7 @@ import {
   CheckSquare,
   Copy,
   CreditCard,
+  Eye,
   FileSpreadsheet,
   Lock,
   Package,
@@ -17,6 +18,7 @@ import {
   Users,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import { ModalDetalleCuentaFinanzas } from "@/components/ModalDetalleCuentaFinanzas";
 import {
   ModalAbonarCxpMercancia,
   ModalCobrarCxcMercancia,
@@ -68,9 +70,13 @@ export default function PaginaFinanzasPagos() {
   const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
   const esDireccion = usuario?.rol === "DIRECCION";
   const [pestanaActiva, setPestanaActiva] = useState<PestanaFinanzas>("cxc");
+  const [filtroEstadoCxc, setFiltroEstadoCxc] = useState<"PENDIENTE" | "PAGADA" | "TODAS">("PENDIENTE");
+  const [filtroEstadoCxp, setFiltroEstadoCxp] = useState<"PENDIENTE" | "PAGADA" | "TODAS">("PENDIENTE");
   const [pagos, setPagos] = useState<PagoBandeja[]>([]);
+  const [cuentasTodas, setCuentasTodas] = useState<CuentaPorCobrarResumen[]>([]);
   const [cuentas, setCuentas] = useState<CuentaPorCobrarResumen[]>([]);
   const [cuentasCashea, setCuentasCashea] = useState<CuentaPorCobrarResumen[]>([]);
+  const [cxpTodas, setCxpTodas] = useState<CxpProveedorPendiente[]>([]);
   const [cxpProveedores, setCxpProveedores] = useState<CxpProveedorPendiente[]>([]);
   const [instrumentos, setInstrumentos] = useState<InstrumentoFinanciero[]>([]);
   const [tasaHoy, setTasaHoy] = useState<TasaHoy | null>(null);
@@ -105,16 +111,17 @@ export default function PaginaFinanzasPagos() {
   const [cxcMercancia, setCxcMercancia] = useState<CuentaPorCobrarResumen | null>(null);
   const [cxcCruzar, setCxcCruzar] = useState<CuentaPorCobrarResumen | null>(null);
   const [cxpMercancia, setCxpMercancia] = useState<CxpProveedorPendiente | null>(null);
+  const [detalleCuenta, setDetalleCuenta] = useState<{ tipo: "CXC" | "CXP"; id: number } | null>(null);
 
   const cargarDatos = useCallback(async () => {
     setCargando(true);
     setError(null);
     try {
       const qs = filtroInst ? `?instrumento_id=${filtroInst}` : "";
-      const [respPagos, respCxc, respCashea, respCxp, respInst, respTasa] = await Promise.all([
+      const [respPagos, respCxcTodas, respCashea, respCxp, respInst, respTasa] = await Promise.all([
         solicitarApi<PagoBandeja[]>(`/api/finanzas/pagos${qs}`),
         solicitarApi<CuentaPorCobrarResumen[]>(
-          "/api/finanzas/cuentas-por-cobrar?tipo=CLIENTE&estado=PENDIENTE"
+          "/api/finanzas/cuentas-por-cobrar?tipo=CLIENTE"
         ),
         solicitarApi<CuentaPorCobrarResumen[]>(
           "/api/finanzas/cuentas-por-cobrar?tipo=CASHEA&estado=PENDIENTE"
@@ -124,9 +131,17 @@ export default function PaginaFinanzasPagos() {
         solicitarApi<TasaHoy>("/api/tasas/hoy").catch(() => null),
       ]);
       setPagos(respPagos);
-      setCuentas(respCxc);
+      const listaCxc = Array.isArray(respCxcTodas) ? respCxcTodas : [];
+      setCuentasTodas(listaCxc);
+      setCuentas(
+        listaCxc.filter(
+          (c) => Number(c.saldo_pendiente_usd || 0) > 0.009 && c.estado !== "PAGADA" && c.estado !== "ANULADA"
+        )
+      );
       setCuentasCashea(Array.isArray(respCashea) ? respCashea : []);
-      const provPend = (respCxp?.proveedores || []).filter(
+      const listaCxp = respCxp?.proveedores || [];
+      setCxpTodas(listaCxp);
+      const provPend = listaCxp.filter(
         (p) => Number(p.monto_pendiente_usd || 0) > 0.009 && p.estado !== "PAGADA"
       );
       setCxpProveedores(provPend);
@@ -234,40 +249,65 @@ export default function PaginaFinanzasPagos() {
     );
   }, [pagos, busqueda]);
 
+  const cuentasPagadasCount = useMemo(
+    () => cuentasTodas.filter((c) => c.estado === "PAGADA").length,
+    [cuentasTodas]
+  );
+
+  const cxpPagadasCount = useMemo(
+    () => cxpTodas.filter((p) => p.estado === "PAGADA").length,
+    [cxpTodas]
+  );
+
   const cuentasFiltradas = useMemo(() => {
+    const base =
+      filtroEstadoCxc === "PENDIENTE"
+        ? cuentas
+        : filtroEstadoCxc === "PAGADA"
+        ? cuentasTodas.filter((c) => c.estado === "PAGADA")
+        : cuentasTodas;
     const q = busqueda.trim().toLowerCase();
-    if (!q) return cuentas;
-    return cuentas.filter((c) =>
+    if (!q) return base;
+    return base.filter((c) =>
       [
         c.numero_venta || "",
         c.fecha_venta || "",
         c.sucursal || "",
         c.cliente || "",
+        c.estado || "",
         c.tipo || "",
+        String(c.monto_original_usd),
         String(c.saldo_pendiente_usd),
       ]
         .join(" ")
         .toLowerCase()
         .includes(q)
     );
-  }, [cuentas, busqueda]);
+  }, [cuentas, cuentasTodas, filtroEstadoCxc, busqueda]);
 
   const cxpFiltradas = useMemo(() => {
+    const base =
+      filtroEstadoCxp === "PENDIENTE"
+        ? cxpProveedores
+        : filtroEstadoCxp === "PAGADA"
+        ? cxpTodas.filter((p) => p.estado === "PAGADA")
+        : cxpTodas;
     const q = busqueda.trim().toLowerCase();
-    if (!q) return cxpProveedores;
-    return cxpProveedores.filter((p) =>
+    if (!q) return base;
+    return base.filter((p) =>
       [
         p.proveedor_nombre || "",
         p.concepto || "",
         p.referencia || "",
         p.estado || "",
+        String(p.monto_original_usd),
         String(p.monto_pendiente_usd),
       ]
         .join(" ")
         .toLowerCase()
         .includes(q)
     );
-  }, [cxpProveedores, busqueda]);
+  }, [cxpProveedores, cxpTodas, filtroEstadoCxp, busqueda]);
 
   const casheaFiltradas = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
@@ -738,37 +778,91 @@ export default function PaginaFinanzasPagos() {
       {/* Pestaña 1 (por defecto): Cuentas por cobrar clientes / aliados */}
       {pestanaActiva === "cxc" && (
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div className="px-5 py-3 border-b border-slate-200 font-bold text-sm">
-          Saldos pendientes de clientes ({cuentasFiltradas.length})
+        <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold text-sm">
+            Cuentas por Cobrar — Clientes / Aliados ({cuentasFiltradas.length})
+          </span>
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                { id: "PENDIENTE", label: `Pendientes (${cuentas.length})` },
+                { id: "PAGADA", label: `Pagadas / Historial (${cuentasPagadasCount})` },
+                { id: "TODAS", label: `Todas (${cuentasTodas.length})` },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setFiltroEstadoCxc(opt.id)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  filtroEstadoCxc === opt.id
+                    ? "bg-[#1F3673] text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
         {cuentasFiltradas.length === 0 ? (
           <p className="p-8 text-center text-sm text-slate-500">
-            No hay cuentas por cobrar de clientes pendientes.
+            No hay cuentas por cobrar en este filtro.
           </p>
         ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
               <tr>
-                <th className="px-4 py-3">Nota</th>
+                <th className="px-4 py-3">Nota / Ref.</th>
                 <th className="px-4 py-3">Sucursal</th>
-                <th className="px-4 py-3">Cliente</th>
+                <th className="px-4 py-3">Cliente / Aliado</th>
+                <th className="px-4 py-3">Estado</th>
+                <th className="px-4 py-3 text-right">Original</th>
                 <th className="px-4 py-3 text-right">Saldo Pendiente</th>
                 <th className="px-4 py-3 text-right">Acción</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {cuentasFiltradas.map((c) => (
-                <tr key={c.id}>
-                  <td className="px-4 py-3 font-mono font-bold">
-                    {c.numero_venta}
+              {cuentasFiltradas.map((c) => {
+                const esPagada = c.estado === "PAGADA" || Number(c.saldo_pendiente_usd || 0) <= 0.009;
+                return (
+                <tr key={c.id} className={esPagada ? "bg-slate-50/40" : ""}>
+                  <td className="px-4 py-3 font-mono font-bold text-xs">
+                    {c.numero_venta || `CxC #${c.id}`}
                   </td>
-                  <td className="px-4 py-3">{c.sucursal}</td>
-                  <td className="px-4 py-3">{c.cliente}</td>
+                  <td className="px-4 py-3 text-xs">{c.sucursal || "—"}</td>
+                  <td className="px-4 py-3 font-semibold text-slate-900">{c.cliente}</td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                        esPagada
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-amber-50 text-amber-800"
+                      }`}
+                    >
+                      {c.estado}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right text-xs text-slate-600">
+                    {formatearUsd(c.monto_original_usd)}
+                  </td>
                   <td className="px-4 py-3 text-right font-black text-[#001D3D]">
                     {formatearUsd(c.saldo_pendiente_usd)}
                   </td>
                   <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                    {esDireccion && (
+                    {esAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setDetalleCuenta({ tipo: "CXC", id: c.id })}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-900 hover:text-white text-xs font-bold transition cursor-pointer"
+                        title="Ver historial de cruces, abonos y asientos contables"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Ver detalle
+                      </button>
+                    )}
+                    {!esPagada && esDireccion && (
                       <button
                         type="button"
                         onClick={() => {
@@ -783,7 +877,7 @@ export default function PaginaFinanzasPagos() {
                         Editar
                       </button>
                     )}
-                    {esAdmin && (
+                    {!esPagada && esAdmin && (
                       <>
                         <button
                           type="button"
@@ -805,21 +899,25 @@ export default function PaginaFinanzasPagos() {
                         </button>
                       </>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCxcAbono(c);
-                        setMontoAbono(String(c.saldo_pendiente_usd));
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-[#1F3673] hover:bg-[#152652] text-white text-xs font-bold cursor-pointer"
-                    >
-                      Registrar abono
-                    </button>
+                    {!esPagada && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCxcAbono(c);
+                          setMontoAbono(String(c.saldo_pendiente_usd));
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1F3673] hover:bg-[#152652] text-white text-xs font-bold cursor-pointer"
+                      >
+                        Registrar abono
+                      </button>
+                    )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
       )}
@@ -827,17 +925,43 @@ export default function PaginaFinanzasPagos() {
       {/* Pestaña 2: CxP Proveedores */}
       {pestanaActiva === "cxp" && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-          <div className="px-5 py-3 border-b border-slate-200 font-bold text-sm flex items-center justify-between">
-            <span>Cuentas por Pagar — Proveedores ({cxpFiltradas.length})</span>
-            <span className="text-xs font-black text-amber-800">
-              Total pendiente: {formatearUsd(totalCxpUsd)}
-            </span>
+          <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-bold text-sm">
+                Cuentas por Pagar — Proveedores ({cxpFiltradas.length})
+              </span>
+              <span className="ml-3 text-xs font-black text-amber-800">
+                Total pendiente: {formatearUsd(totalCxpUsd)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { id: "PENDIENTE", label: `Pendientes (${cxpProveedores.length})` },
+                  { id: "PAGADA", label: `Pagadas / Historial (${cxpPagadasCount})` },
+                  { id: "TODAS", label: `Todas (${cxpTodas.length})` },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setFiltroEstadoCxp(opt.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    filtroEstadoCxp === opt.id
+                      ? "bg-amber-600 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
           {cargando ? (
             <div className="p-6 h-24 bg-slate-100 animate-pulse" />
           ) : cxpFiltradas.length === 0 ? (
             <p className="p-8 text-center text-sm text-slate-500">
-              No hay cuentas por pagar a proveedores pendientes.
+              No hay cuentas por pagar a proveedores en este filtro.
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -846,14 +970,17 @@ export default function PaginaFinanzasPagos() {
                   <tr>
                     <th className="px-4 py-3">Proveedor</th>
                     <th className="px-4 py-3">Concepto / Ref.</th>
-                    <th className="px-4 py-3">Vencimiento</th>
+                    <th className="px-4 py-3">Estado</th>
+                    <th className="px-4 py-3 text-right">Original</th>
                     <th className="px-4 py-3 text-right">Pendiente</th>
                     <th className="px-4 py-3 text-right">Acción</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {cxpFiltradas.map((p) => (
-                    <tr key={p.id}>
+                  {cxpFiltradas.map((p) => {
+                    const esPagada = p.estado === "PAGADA" || Number(p.monto_pendiente_usd || 0) <= 0.009;
+                    return (
+                    <tr key={p.id} className={esPagada ? "bg-slate-50/40" : ""}>
                       <td className="px-4 py-3 font-bold text-slate-900">
                         {p.proveedor_nombre}
                       </td>
@@ -865,14 +992,38 @@ export default function PaginaFinanzasPagos() {
                           </p>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-600">
-                        {p.fecha_vencimiento || "—"}
+                      <td className="px-4 py-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            esPagada
+                              ? "bg-emerald-50 text-emerald-700"
+                              : p.estado === "PARCIAL"
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-rose-50 text-rose-700"
+                          }`}
+                        >
+                          {p.estado}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs text-slate-600">
+                        {formatearUsd(p.monto_original_usd)}
                       </td>
                       <td className="px-4 py-3 text-right font-black text-amber-900">
                         {formatearUsd(p.monto_pendiente_usd)}
                       </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
                         {esAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => setDetalleCuenta({ tipo: "CXP", id: p.id })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-900 hover:text-white text-xs font-bold transition cursor-pointer"
+                            title="Ver historial de cruces, pagos y asientos contables"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Ver detalle
+                          </button>
+                        )}
+                        {!esPagada && esAdmin && (
                           <button
                             type="button"
                             onClick={() => setCxpMercancia(p)}
@@ -884,7 +1035,8 @@ export default function PaginaFinanzasPagos() {
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1230,6 +1382,18 @@ export default function PaginaFinanzasPagos() {
             setExito(msg);
             void cargarDatos();
           }}
+        />
+      )}
+
+      {detalleCuenta && (
+        <ModalDetalleCuentaFinanzas
+          key={`${detalleCuenta.tipo}-${detalleCuenta.id}`}
+          tipo={detalleCuenta.tipo}
+          cuentaId={detalleCuenta.id}
+          onCerrar={() => setDetalleCuenta(null)}
+          onSeleccionarCuenta={(nuevoTipo, nuevoId) =>
+            setDetalleCuenta({ tipo: nuevoTipo, id: nuevoId })
+          }
         />
       )}
     </div>

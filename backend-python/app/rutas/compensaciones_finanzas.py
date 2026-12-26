@@ -10,18 +10,20 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
 from app.configuracion import configuracion
 from app.modelos import Sucursal, Usuario
 from app.modelos_admin import AuditLog
+from app.modelos_contabilidad import AsientoContable, AsientoDetalle
 from app.modelos_finanzas import (
     CuentaPorCobrar,
     CuentaPorPagar,
     EstadoCuentaPorCobrar,
     EstadoVenta,
+    Pago,
     TipoCuentaPorCobrar,
     Venta,
 )
@@ -1078,3 +1080,419 @@ def descargar_comprobante_compensacion_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="Comprobante_{codigo}.pdf"'},
     )
+
+
+def _token_contraparte(nombre: str | None) -> str | None:
+    if not nombre:
+        return None
+    for palabra in nombre.strip().upper().replace(",", " ").replace(".", " ").split():
+        if len(palabra) >= 4 and palabra not in ("CLIENTE", "GENERAL", "PROVEEDOR", "TIENDA", "COMPRA"):
+            return palabra
+    return None
+
+
+def _serializar_asiento_detalle(asiento: AsientoContable) -> dict[str, Any]:
+    lineas = []
+    total_debe = Decimal("0")
+    total_haber = Decimal("0")
+    toca_caja_bancos = False
+    for d in asiento.detalles:
+        cod = d.cuenta.codigo if d.cuenta else ""
+        nom = d.cuenta.nombre if d.cuenta else ""
+        debe = Decimal(d.debe_usd or 0)
+        haber = Decimal(d.haber_usd or 0)
+        total_debe += debe
+        total_haber += haber
+        if cod.startswith("1.1.01"):
+            toca_caja_bancos = True
+        lineas.append(
+            {
+                "cuenta_codigo": cod,
+                "cuenta_nombre": nom,
+                "debe_usd": _r2(debe),
+                "haber_usd": _r2(haber),
+                "nota": d.nota or "",
+            }
+        )
+    return {
+        "id": asiento.id,
+        "fecha": asiento.fecha.isoformat() if asiento.fecha else None,
+        "origen_tipo": asiento.origen_tipo,
+        "origen_id": asiento.origen_id,
+        "descripcion": asiento.descripcion,
+        "creado_por": asiento.creado_por,
+        "toca_caja_bancos": toca_caja_bancos,
+        "total_debe_usd": _r2(total_debe),
+        "total_haber_usd": _r2(total_haber),
+        "detalles": lineas,
+    }
+
+
+def _serializar_pago_detalle(p: Pago) -> dict[str, Any]:
+    return {
+        "id": p.id,
+        "fecha": p.fecha.isoformat() if p.fecha else None,
+        "tipo_movimiento": p.tipo_movimiento,
+        "tipo_documento": p.tipo_documento,
+        "instrumento": p.instrumento.nombre if p.instrumento else "",
+        "moneda": p.moneda,
+        "monto_moneda_origen": _r2(p.monto_moneda_origen or 0),
+        "usd_nominal": _r2(p.usd_nominal or 0),
+        "usd_real": _r2(p.usd_real or 0),
+        "referencia": p.referencia or "",
+        "estado_verificacion": p.estado_verificacion,
+        "nota": p.nota or "",
+    }
+
+
+def _serializar_audit_detalle(a: AuditLog) -> dict[str, Any]:
+    resumen = ""
+    severidad = "NORMAL"
+    try:
+        datos = json.loads(a.datos_nuevos_json or "{}")
+        if isinstance(datos, dict):
+            resumen = str(
+                datos.get("motivo")
+                or datos.get("resumen")
+                or datos.get("concepto")
+                or datos.get("descripcion")
+                or datos.get("observaciones")
+                or ""
+            )
+            if datos.get("severidad"):
+                severidad = str(datos.get("severidad"))
+            if not resumen:
+                partes = [f"{k}: {v}" for k, v in list(datos.items())[:4] if v not in (None, "", [])]
+                resumen = " · ".join(partes)
+    except Exception:
+        resumen = (a.datos_nuevos_json or "")[:200]
+    return {
+        "id": a.id,
+        "fecha": a.fecha_hora.isoformat() if a.fecha_hora else None,
+        "modulo": a.modulo,
+        "accion": a.accion,
+        "entidad_id": a.entidad_id,
+        "usuario": a.usuario_nombre or "",
+        "resumen": resumen,
+        "severidad": severidad,
+    }
+
+
+@enrutador.get("/cxc/{cxc_id}/detalle")
+def obtener_detalle_cxc(
+    cxc_id: int,
+    _: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    cxc = (
+        bd.query(CuentaPorCobrar)
+        .options(
+            joinedload(CuentaPorCobrar.venta).joinedload(Venta.sucursal),
+            joinedload(CuentaPorCobrar.cliente),
+            joinedload(CuentaPorCobrar.sucursal),
+        )
+        .filter(CuentaPorCobrar.id == cxc_id)
+        .first()
+    )
+    if not cxc:
+        raise HTTPException(status_code=404, detail="Cuenta por cobrar no encontrada.")
+
+    cliente_nombre = cxc.cliente.nombre if cxc.cliente else "Cliente general"
+    nro_nota = (cxc.venta.numero_venta if cxc.venta else (cxc.nro_nota_anterior or "")).strip()
+    token = _token_contraparte(cliente_nombre)
+    es_apertura_o_conc = (cxc.nro_nota_anterior or "").upper().startswith(("APERTURA-", "CONC-"))
+
+    # 1. Pagos / Abonos líquidos o registrados en tabla pagos
+    cond_pagos = [
+        (Pago.origen_tipo.in_(["ABONO_CXC", "CUENTA_POR_COBRAR", "CXC"])) & (Pago.origen_id == cxc.id),
+        Pago.nota.ilike(f"%CXC#{cxc.id}%"),
+        Pago.nota.ilike(f"%CXC #{cxc.id}%"),
+    ]
+    if cxc.venta_id:
+        cond_pagos.append(
+            (Pago.venta_id == cxc.venta_id) & (Pago.tipo_documento == "ABONO")
+        )
+    if nro_nota and len(nro_nota) >= 4:
+        cond_pagos.append(Pago.nota.ilike(f"%{nro_nota}%"))
+
+    pagos = (
+        bd.query(Pago)
+        .options(joinedload(Pago.instrumento))
+        .filter(Pago.anulado.is_(False), or_(*cond_pagos))
+        .order_by(Pago.fecha.asc(), Pago.id.asc())
+        .all()
+    )
+
+    # 2. Asientos contables de abonos, cruces, mercancía y conciliación
+    cond_asientos = [
+        (AsientoContable.origen_id == str(cxc.id))
+        & (
+            AsientoContable.origen_tipo.in_(
+                [
+                    "ABONO_CXC",
+                    "COMPENSACION_CXC",
+                    "CRUCE_CXC_CXP",
+                    "COMPENSACION_CXC_CXP",
+                    "CUENTA_POR_COBRAR",
+                    "CXC",
+                ]
+            )
+        ),
+        AsientoContable.descripcion.ilike(f"%CXC#{cxc.id}%"),
+        AsientoContable.descripcion.ilike(f"%CXC #{cxc.id}%"),
+    ]
+    if nro_nota and len(nro_nota) >= 4:
+        cond_asientos.append(AsientoContable.origen_id.ilike(f"%{nro_nota}%"))
+        cond_asientos.append(AsientoContable.descripcion.ilike(f"%{nro_nota}%"))
+    if es_apertura_o_conc and token:
+        cond_asientos.append(
+            AsientoContable.origen_tipo.in_(
+                [
+                    "COMPENSACION_CXC_CXP",
+                    "COMPENSACION_CXC",
+                    "CRUCE_CXC_CXP",
+                    "AJUSTE_CXC",
+                    "PAGO_CXP",
+                ]
+            )
+            & or_(
+                AsientoContable.descripcion.ilike(f"%{token}%"),
+                AsientoContable.origen_id.ilike(f"%{token}%"),
+            )
+        )
+
+    asientos = (
+        bd.query(AsientoContable)
+        .options(joinedload(AsientoContable.detalles).joinedload(AsientoDetalle.cuenta))
+        .filter(or_(*cond_asientos))
+        .order_by(AsientoContable.fecha.asc(), AsientoContable.id.asc())
+        .all()
+    )
+
+    # 3. Auditoría relacionada
+    cond_audit = [
+        AuditLog.entidad_id == str(cxc.id),
+        AuditLog.datos_nuevos_json.ilike(f'%"cxc_id": {cxc.id}%'),
+        AuditLog.datos_nuevos_json.ilike(f"%CXC#{cxc.id}%"),
+        AuditLog.datos_nuevos_json.ilike(f"%CXC #{cxc.id}%"),
+    ]
+    if nro_nota and len(nro_nota) >= 4:
+        cond_audit.append(AuditLog.datos_nuevos_json.ilike(f"%{nro_nota}%"))
+    if es_apertura_o_conc and token:
+        cond_audit.append(
+            (AuditLog.modulo.in_(["COMPENSACIONES", "FINANZAS", "CONCILIACION"]))
+            & AuditLog.datos_nuevos_json.ilike(f"%{token}%")
+        )
+
+    auditoria = (
+        bd.query(AuditLog)
+        .filter(or_(*cond_audit))
+        .order_by(AuditLog.fecha_hora.desc())
+        .limit(30)
+        .all()
+    )
+
+    # 4. Cuentas relacionadas del mismo tercero (ej. CxP nacida de la conciliación)
+    cxp_relacionadas: list[dict[str, Any]] = []
+    if token:
+        for p in (
+            bd.query(CuentaPorPagar)
+            .filter(CuentaPorPagar.proveedor_nombre.ilike(f"%{token}%"))
+            .order_by(CuentaPorPagar.id.desc())
+            .limit(10)
+            .all()
+        ):
+            cxp_relacionadas.append(
+                {
+                    "id": p.id,
+                    "tipo": "CXP",
+                    "contraparte": p.proveedor_nombre,
+                    "referencia": p.referencia or f"CxP #{p.id}",
+                    "concepto": p.concepto,
+                    "monto_original_usd": _r2(p.monto_original_usd),
+                    "monto_pendiente_usd": _r2(p.monto_pendiente_usd),
+                    "estado": p.estado,
+                }
+            )
+
+    monto_orig = Decimal(cxc.monto_original_usd or 0)
+    saldo_pend = Decimal(cxc.saldo_pendiente_usd or 0)
+    return {
+        "tipo_cuenta": "CXC",
+        "cuenta": {
+            "id": cxc.id,
+            "contraparte": cliente_nombre,
+            "referencia": nro_nota or f"CxC #{cxc.id}",
+            "sucursal": (
+                cxc.venta.sucursal.nombre
+                if cxc.venta and cxc.venta.sucursal
+                else (cxc.sucursal.nombre if cxc.sucursal else "Sin sucursal")
+            ),
+            "fecha": (
+                cxc.venta.fecha.isoformat()
+                if cxc.venta
+                else (cxc.fecha_venta_original.isoformat() if cxc.fecha_venta_original else None)
+            ),
+            "fecha_vencimiento": cxc.fecha_vencimiento.isoformat() if cxc.fecha_vencimiento else None,
+            "estado": cxc.estado,
+            "monto_original_usd": _r2(monto_orig),
+            "monto_abonado_usd": _r2(max(Decimal("0"), monto_orig - saldo_pend)),
+            "saldo_pendiente_usd": _r2(saldo_pend),
+            "observaciones": cxc.observaciones or "",
+        },
+        "pagos": [_serializar_pago_detalle(p) for p in pagos],
+        "asientos": [_serializar_asiento_detalle(a) for a in asientos],
+        "auditoria": [_serializar_audit_detalle(a) for a in auditoria],
+        "cuentas_relacionadas": cxp_relacionadas,
+    }
+
+
+@enrutador.get("/cxp/{cxp_id}/detalle")
+def obtener_detalle_cxp(
+    cxp_id: int,
+    _: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    cxp = bd.query(CuentaPorPagar).filter(CuentaPorPagar.id == cxp_id).first()
+    if not cxp:
+        raise HTTPException(status_code=404, detail="Cuenta por pagar no encontrada.")
+
+    ref = (cxp.referencia or "").strip()
+    token = _token_contraparte(cxp.proveedor_nombre)
+    es_apertura_o_conc = ref.upper().startswith(("APERTURA-", "CONC-"))
+
+    # 1. Pagos vinculados
+    cond_pagos = [
+        (Pago.origen_tipo.in_(["PAGO_CXP", "CXP", "CUENTA_POR_PAGAR"])) & (Pago.origen_id == cxp.id),
+        Pago.nota.ilike(f"%CxP#{cxp.id}%"),
+        Pago.nota.ilike(f"%CXP #{cxp.id}%"),
+    ]
+    if ref and len(ref) >= 4:
+        cond_pagos.append(Pago.nota.ilike(f"%{ref}%"))
+        cond_pagos.append(Pago.referencia.ilike(f"%{ref}%"))
+
+    pagos = (
+        bd.query(Pago)
+        .options(joinedload(Pago.instrumento))
+        .filter(Pago.anulado.is_(False), or_(*cond_pagos))
+        .order_by(Pago.fecha.asc(), Pago.id.asc())
+        .all()
+    )
+
+    # 2. Asientos contables vinculados
+    cond_asientos = [
+        (AsientoContable.origen_id == str(cxp.id))
+        & (
+            AsientoContable.origen_tipo.in_(
+                [
+                    "PAGO_CXP",
+                    "COMPENSACION_CXP",
+                    "CRUCE_CXC_CXP",
+                    "COMPENSACION_CXC_CXP",
+                    "CUENTA_POR_PAGAR",
+                    "CXP",
+                ]
+            )
+        ),
+        AsientoContable.descripcion.ilike(f"%CxP#{cxp.id}%"),
+        AsientoContable.descripcion.ilike(f"%CXP #{cxp.id}%"),
+    ]
+    if ref and len(ref) >= 4:
+        cond_asientos.append(AsientoContable.origen_id.ilike(f"%{ref}%"))
+        cond_asientos.append(AsientoContable.descripcion.ilike(f"%{ref}%"))
+    if es_apertura_o_conc and token:
+        cond_asientos.append(
+            AsientoContable.origen_tipo.in_(
+                [
+                    "COMPENSACION_CXC_CXP",
+                    "COMPENSACION_CXP",
+                    "CRUCE_CXC_CXP",
+                    "PAGO_CXP",
+                ]
+            )
+            & or_(
+                AsientoContable.descripcion.ilike(f"%{token}%"),
+                AsientoContable.origen_id.ilike(f"%{token}%"),
+            )
+        )
+
+    asientos = (
+        bd.query(AsientoContable)
+        .options(joinedload(AsientoContable.detalles).joinedload(AsientoDetalle.cuenta))
+        .filter(or_(*cond_asientos))
+        .order_by(AsientoContable.fecha.asc(), AsientoContable.id.asc())
+        .all()
+    )
+
+    # 3. Auditoría relacionada
+    cond_audit = [
+        AuditLog.entidad_id == str(cxp.id),
+        AuditLog.datos_nuevos_json.ilike(f'%"cxp_id": {cxp.id}%'),
+        AuditLog.datos_nuevos_json.ilike(f"%CxP#{cxp.id}%"),
+        AuditLog.datos_nuevos_json.ilike(f"%CXP #{cxp.id}%"),
+    ]
+    if ref and len(ref) >= 4:
+        cond_audit.append(AuditLog.datos_nuevos_json.ilike(f"%{ref}%"))
+    if es_apertura_o_conc and token:
+        cond_audit.append(
+            (AuditLog.modulo.in_(["COMPENSACIONES", "FINANZAS", "CONCILIACION"]))
+            & AuditLog.datos_nuevos_json.ilike(f"%{token}%")
+        )
+
+    auditoria = (
+        bd.query(AuditLog)
+        .filter(or_(*cond_audit))
+        .order_by(AuditLog.fecha_hora.desc())
+        .limit(30)
+        .all()
+    )
+
+    # 4. CxC relacionadas del mismo tercero
+    cxc_relacionadas: list[dict[str, Any]] = []
+    if token:
+        for c in (
+            bd.query(CuentaPorCobrar)
+            .options(joinedload(CuentaPorCobrar.cliente), joinedload(CuentaPorCobrar.venta))
+            .filter(CuentaPorCobrar.tipo == TipoCuentaPorCobrar.CLIENTE.value)
+            .order_by(CuentaPorCobrar.id.desc())
+            .all()
+        ):
+            cli_nom = c.cliente.nombre if c.cliente else ""
+            if token in cli_nom.upper() or token in (c.nro_nota_anterior or "").upper():
+                cxc_relacionadas.append(
+                    {
+                        "id": c.id,
+                        "tipo": "CXC",
+                        "contraparte": cli_nom or "Cliente",
+                        "referencia": (c.venta.numero_venta if c.venta else (c.nro_nota_anterior or f"CxC #{c.id}")),
+                        "concepto": c.observaciones or "",
+                        "monto_original_usd": _r2(c.monto_original_usd),
+                        "monto_pendiente_usd": _r2(c.saldo_pendiente_usd),
+                        "estado": c.estado,
+                    }
+                )
+            if len(cxc_relacionadas) >= 10:
+                break
+
+    monto_orig = Decimal(cxp.monto_original_usd or 0)
+    saldo_pend = Decimal(cxp.monto_pendiente_usd or 0)
+    return {
+        "tipo_cuenta": "CXP",
+        "cuenta": {
+            "id": cxp.id,
+            "contraparte": cxp.proveedor_nombre,
+            "referencia": ref or f"CxP #{cxp.id}",
+            "sucursal": "Administración",
+            "fecha": cxp.creado_en.date().isoformat() if cxp.creado_en else None,
+            "fecha_vencimiento": cxp.fecha_vencimiento.isoformat() if cxp.fecha_vencimiento else None,
+            "estado": cxp.estado,
+            "monto_original_usd": _r2(monto_orig),
+            "monto_abonado_usd": _r2(max(Decimal("0"), monto_orig - saldo_pend)),
+            "saldo_pendiente_usd": _r2(saldo_pend),
+            "observaciones": cxp.concepto or "",
+        },
+        "pagos": [_serializar_pago_detalle(p) for p in pagos],
+        "asientos": [_serializar_asiento_detalle(a) for a in asientos],
+        "auditoria": [_serializar_audit_detalle(a) for a in auditoria],
+        "cuentas_relacionadas": cxc_relacionadas,
+    }
