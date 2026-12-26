@@ -1865,7 +1865,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                         estado="PARCIAL",
                         fecha_vencimiento=_dt_tk(2026, 12, 31),
                         origen_tipo="COMPENSACION_CXC_CXP",
-                        origen_id="CONC-TEKIO-SALDO-20261223",
+                        origen_id=None,
                     )
                     bd.add(_cxp_saldo)
 
@@ -1895,7 +1895,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                             referencia="348736",
                             estado_verificacion=_EstVerTk.CONFIRMADO.value,
                             origen_tipo="PAGO_CXP",
-                            origen_id="CONC-TEKIO-BINANCE-348736",
+                            origen_id=None,
                             nota="Abono CxP Tekio Electronics (Conciliación 23/12/2026 · $64.69 -> $50.00)",
                         )
                     )
