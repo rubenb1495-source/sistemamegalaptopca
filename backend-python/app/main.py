@@ -1750,26 +1750,6 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                     )
 
                 # 2. Cargo adicional 18/12/2026: Zelle Iader asumido por Tekio (+$1,876.70)
-                _cxc_iader = (
-                    bd.query(_CxCtk)
-                    .filter(_CxCtk.nro_nota_anterior == "ZELLE-IADER-TEKIO-20261218")
-                    .first()
-                )
-                if _cxc_iader is None:
-                    _cxc_iader = _CxCtk(
-                        venta_id=None,
-                        cliente_id=_ter_tekio.id if _ter_tekio else None,
-                        sucursal_id=_suc_fm.id if _suc_fm else 1,
-                        tipo="CLIENTE",
-                        nro_nota_anterior="ZELLE-IADER-TEKIO-20261218",
-                        fecha_venta_original=_dt_tk(2026, 12, 18),
-                        monto_original_usd=_Dtk("1876.70"),
-                        saldo_pendiente_usd=_Dtk("0.00"),
-                        estado="PAGADA",
-                        observaciones="Zelle recibido por Iader asumido por Tekio (18/12/2026) — Saldado en conciliación dic-2026",
-                    )
-                    bd.add(_cxc_iader)
-                    bd.flush()
                 if bd.query(_Astk).filter(_Astk.origen_id == "CONC-TEKIO-ZELLE-IADER").first() is None:
                     _reg_astk(
                         bd=bd,
@@ -1784,13 +1764,14 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                         ],
                     )
 
-                # 3. Saldar CxC histórica Tekio (#26: $10,978.34) y las 3 CxP Tekio (#3, #4, #6: $1,999.00)
+                # 3. Saldar CxC histórica Tekio (#26: $10,978.34 + $1,876.70 Zelle Iader = $12,855.04) y las 3 CxP Tekio (#3, #4, #6)
                 _cxc_26 = bd.query(_CxCtk).filter(_CxCtk.id == 26).first()
                 if _cxc_26 is not None:
+                    _cxc_26.monto_original_usd = _Dtk("12855.04")
                     _cxc_26.saldo_pendiente_usd = _Dtk("0.00")
                     _cxc_26.estado = "PAGADA"
                     _cxc_26.observaciones = (
-                        "Saldo inicial Apertura 01/12/2026 ($10,978.34) + Zelle Iader ($1,876.70) = $12,855.04 · "
+                        "Saldo inicial Apertura 01/12/2026 ($10,978.34) + Zelle Iader 18/12 ($1,876.70) = $12,855.04 · "
                         "Saldada con 11 notas mercancía ($7,094.00) + Cashea 07/12 ($5,545.73) + iPhone 13 ($280.00)"
                     )
 
