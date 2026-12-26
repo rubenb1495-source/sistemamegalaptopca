@@ -1695,7 +1695,6 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
             from app.modelos_finanzas import (
                 CuentaPorCobrar as _CxCtk,
                 CuentaPorPagar as _CxPtk,
-                EstadoCuentaCobrar as _EstCxCtk,
                 EstadoVerificacionPago as _EstVerTk,
                 EstadoVenta as _EstVtk,
                 InstrumentoFinanciero as _InstTk,
@@ -1731,7 +1730,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 _cxc_81 = bd.query(_CxCtk).filter(_CxCtk.id == 40).first()
                 if _cxc_81 is not None and _Dtk(_cxc_81.saldo_pendiente_usd or 0) > _Dtk("0"):
                     _cxc_81.saldo_pendiente_usd = _Dtk("0.00")
-                    _cxc_81.estado = _EstCxCtk.PAGADA.value
+                    _cxc_81.estado = "PAGADA"
                     _cxc_81.observaciones = "Compensada 1-a-1 con Nota Tekio N-0029 ($175.00 · 7 baterías)"
                 _v_81 = bd.query(_VentaTk).filter(_VentaTk.numero_venta == "N-0081").first()
                 if _v_81 is not None:
@@ -1766,7 +1765,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                         fecha_venta_original=_dt_tk(2026, 12, 18),
                         monto_original_usd=_Dtk("1876.70"),
                         saldo_pendiente_usd=_Dtk("0.00"),
-                        estado=_EstCxCtk.PAGADA.value,
+                        estado="PAGADA",
                         observaciones="Zelle recibido por Iader asumido por Tekio (18/12/2026) — Saldado en conciliación dic-2026",
                     )
                     bd.add(_cxc_iader)
@@ -1789,7 +1788,7 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 _cxc_26 = bd.query(_CxCtk).filter(_CxCtk.id == 26).first()
                 if _cxc_26 is not None:
                     _cxc_26.saldo_pendiente_usd = _Dtk("0.00")
-                    _cxc_26.estado = _EstCxCtk.PAGADA.value
+                    _cxc_26.estado = "PAGADA"
                     _cxc_26.observaciones = (
                         "Saldo inicial Apertura 01/12/2026 ($10,978.34) + Zelle Iader ($1,876.70) = $12,855.04 · "
                         "Saldada con 11 notas mercancía ($7,094.00) + Cashea 07/12 ($5,545.73) + iPhone 13 ($280.00)"
