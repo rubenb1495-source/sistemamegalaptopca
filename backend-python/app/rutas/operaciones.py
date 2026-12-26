@@ -685,6 +685,101 @@ def crear_devolucion_garantia(
         diferencia_usd = -usd_nominal
         diferencia_promo_usd = -venta.total_promo_usd
 
+    # Cambio opcional de cargador al cambiar equipo (CAMBIO_IGUAL / UPGRADE / DOWNGRADE)
+    notas_cargador: list[str] = []
+    if tipo in (
+        TipoResolucionDevolucion.CAMBIO_IGUAL,
+        TipoResolucionDevolucion.CAMBIO_UPGRADE,
+        TipoResolucionDevolucion.CAMBIO_DOWNGRADE,
+    ):
+        if datos.cargador_entregado_id is not None:
+            carg_ent = (
+                bd.query(CatalogoArticulo)
+                .filter(CatalogoArticulo.id == datos.cargador_entregado_id)
+                .first()
+            )
+            if carg_ent is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="El cargador entregado seleccionado no existe en el catálogo.",
+                )
+            stock_carg = calcular_stock_componente(bd, carg_ent.id, venta.sucursal_id)
+            if stock_carg < 1:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Stock insuficiente del cargador '{carg_ent.descripcion}' en esta sucursal (disponible: {stock_carg}).",
+                )
+            _, _, costo_ce = obtener_precio_y_costo_articulo(bd, carg_ent.id, fecha_op)
+            costo_garantia_usd = (costo_garantia_usd + costo_ce).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.TALLER.value,
+                    articulo_id=carg_ent.id,
+                    equipo_id=equipo_destino.id if equipo_destino else None,
+                    sucursal_id=venta.sucursal_id,
+                    cantidad=-1,
+                    costo_unitario_usd=costo_ce,
+                    documento_ref=numero_op,
+                    motivo=f"Cargador entregado por cambio de equipo ({numero_op})",
+                    usuario_id=usuario_actual.id,
+                )
+            )
+            notas_cargador.append(f"Cargador entregado: {carg_ent.sku}")
+
+        if datos.cargador_devuelto_id is not None:
+            carg_dev = (
+                bd.query(CatalogoArticulo)
+                .filter(CatalogoArticulo.id == datos.cargador_devuelto_id)
+                .first()
+            )
+            if carg_dev is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="El cargador devuelto seleccionado no existe en el catálogo.",
+                )
+            _, _, costo_cd = obtener_precio_y_costo_articulo(bd, carg_dev.id, fecha_op)
+            if datos.cargador_devuelto_danado:
+                from app.rutas.componentes_danados import registrar_componente_danado_interno
+
+                registrar_componente_danado_interno(
+                    bd,
+                    usuario_id=usuario_actual.id,
+                    sucursal_id=venta.sucursal_id,
+                    descripcion=carg_dev.descripcion or "Cargador devuelto dañado",
+                    cantidad=1,
+                    origen="GARANTIA",
+                    motivo_falla=f"Cargador devuelto dañado en cambio de equipo ({numero_op})",
+                    articulo_id=carg_dev.id,
+                    sku=carg_dev.sku or "",
+                    equipo_id=equipo_origen.id if equipo_origen else None,
+                    serial_equipo=equipo_origen.serial if equipo_origen else venta.numero_venta,
+                    documento_ref=numero_op,
+                    descontado_stock=False,
+                    costo_unitario_usd=costo_cd,
+                )
+                notas_cargador.append(f"Cargador devuelto (DAÑADO → Almacén Dañados): {carg_dev.sku}")
+            else:
+                bd.add(
+                    MovimientoInventario(
+                        tipo=TipoMovimientoInventario.AJUSTE_POSITIVO.value,
+                        articulo_id=carg_dev.id,
+                        equipo_id=None,
+                        sucursal_id=venta.sucursal_id,
+                        cantidad=1,
+                        costo_unitario_usd=costo_cd,
+                        documento_ref=numero_op,
+                        motivo=f"Reingreso cargador bueno por cambio de equipo ({numero_op})",
+                        usuario_id=usuario_actual.id,
+                    )
+                )
+                notas_cargador.append(f"Cargador devuelto (reingreso stock): {carg_dev.sku}")
+
+    motivo_final = datos.motivo.strip()
+    if notas_cargador:
+        motivo_final = f"{motivo_final} | {' | '.join(notas_cargador)}"[:500]
+
     registro = DevolucionGarantia(
         numero_operacion=numero_op,
         venta_id=venta.id,
@@ -700,7 +795,7 @@ def crear_devolucion_garantia(
         instrumento_id=instrumento.id if instrumento else None,
         dejar_saldo_favor=datos.dejar_saldo_favor,
         referencia_pago=datos.referencia_pago.strip(),
-        motivo=datos.motivo.strip(),
+        motivo=motivo_final,
         autorizado_por_id=usuario_actual.id,
         fecha=fecha_op,
     )

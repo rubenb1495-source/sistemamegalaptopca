@@ -18,6 +18,10 @@ class DevolucionGarantiaCrearEntrada(BaseModel):
     componente_afectado: str = Field(default="", max_length=160)
     articulo_repuesto_id: int | None = None
     cantidad_repuesto: int = Field(default=1, gt=0)
+    # Cambio opcional de cargador al cambiar equipo (CAMBIO_IGUAL / UPGRADE / DOWNGRADE)
+    cargador_entregado_id: int | None = None
+    cargador_devuelto_id: int | None = None
+    cargador_devuelto_danado: bool = False
     # Para CAMBIO_UPGRADE / CAMBIO_DOWNGRADE / REEMBOLSO_TOTAL
     instrumento_id: int | None = None
     monto_pagado_origen: Decimal | None = Field(default=None, ge=0)

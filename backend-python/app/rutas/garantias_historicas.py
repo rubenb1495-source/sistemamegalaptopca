@@ -168,6 +168,10 @@ class GarantiaResolverEntrada(BaseModel):
     repuesto_cantidad: int = Field(default=1, ge=1, le=50)
     # Para CAMBIO_EQUIPO (sustituto del inventario)
     equipo_sustituto_id: int | None = None
+    # Cambio opcional de cargador al cambiar equipo (si el sustituto usa otro cargador)
+    cargador_entregado_id: int | None = None
+    cargador_devuelto_id: int | None = None
+    cargador_devuelto_danado: bool = False
     # Para CAMBIO_COMPONENTE (sustituto del inventario)
     componente_sustituto_id: int | None = None
     componente_sustituto_cantidad: int = Field(default=1, ge=1, le=50)
@@ -545,6 +549,135 @@ def resolver_garantia(
                     {"cuenta_codigo": "6.1.03", "debe_usd": costo_garantia, "haber_usd": Decimal("0"), "nota": f"Gasto por garantía {caso.numero_caso}"},
                     {"cuenta_codigo": "1.1.03", "debe_usd": Decimal("0"), "haber_usd": costo_garantia, "nota": f"Baja inventario equipo sustituto {eq_sust.serial}"},
                 ],
+            )
+
+        # 3. Cambio opcional de cargador (si el equipo sustituto usa un cargador distinto)
+        notas_cargador: list[str] = []
+        if datos.cargador_entregado_id is not None:
+            carg_ent = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == datos.cargador_entregado_id).first()
+            if carg_ent is None:
+                raise HTTPException(status_code=404, detail="Cargador entregado no encontrado en el catálogo.")
+            stock_carg = int(
+                bd.query(func.coalesce(func.sum(MovimientoInventario.cantidad), 0))
+                .filter(
+                    MovimientoInventario.articulo_id == carg_ent.id,
+                    MovimientoInventario.equipo_id.is_(None),
+                )
+                .scalar()
+                or 0
+            )
+            if stock_carg < 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Stock insuficiente del cargador '{carg_ent.sku}' (disponible: {stock_carg}).",
+                )
+            ult_mov_ce = (
+                bd.query(MovimientoInventario)
+                .filter(
+                    MovimientoInventario.articulo_id == carg_ent.id,
+                    MovimientoInventario.cantidad > 0,
+                    MovimientoInventario.costo_unitario_usd > 0,
+                )
+                .order_by(MovimientoInventario.id.desc())
+                .first()
+            )
+            costo_ce = _q2(ult_mov_ce.costo_unitario_usd if ult_mov_ce else Decimal("0"))
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.TALLER.value,
+                    articulo_id=carg_ent.id,
+                    sucursal_id=caso.sucursal_id,
+                    cantidad=-1,
+                    costo_unitario_usd=costo_ce,
+                    documento_ref=caso.numero_caso,
+                    motivo=f"Cargador entregado por cambio de equipo en garantía {caso.numero_caso}",
+                    usuario_id=usuario_actual.id,
+                )
+            )
+            costo_garantia = _q2(costo_garantia + costo_ce)
+            notas_cargador.append(f"Cargador entregado: {carg_ent.sku} ({carg_ent.descripcion})")
+            if costo_ce > 0:
+                crear_asiento_contable(
+                    bd=bd,
+                    usuario=usuario_actual,
+                    fecha_op=hoy,
+                    descripcion=f"Cargador entregado por cambio de equipo {caso.numero_caso} ({carg_ent.sku})",
+                    origen_tipo="GARANTIA_HISTORICA",
+                    origen_id=f"{caso.numero_caso}-CARG-ENT",
+                    lineas=[
+                        {"cuenta_codigo": "6.1.03", "debe_usd": costo_ce, "haber_usd": Decimal("0"), "nota": f"Gasto cargador garantía {caso.numero_caso}"},
+                        {"cuenta_codigo": "1.1.05", "debe_usd": Decimal("0"), "haber_usd": costo_ce, "nota": f"Salida cargador {carg_ent.sku}"},
+                    ],
+                )
+
+        if datos.cargador_devuelto_id is not None:
+            carg_dev = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == datos.cargador_devuelto_id).first()
+            if carg_dev is None:
+                raise HTTPException(status_code=404, detail="Cargador devuelto no encontrado en el catálogo.")
+            ult_mov_cd = (
+                bd.query(MovimientoInventario)
+                .filter(
+                    MovimientoInventario.articulo_id == carg_dev.id,
+                    MovimientoInventario.cantidad > 0,
+                    MovimientoInventario.costo_unitario_usd > 0,
+                )
+                .order_by(MovimientoInventario.id.desc())
+                .first()
+            )
+            costo_cd = _q2(ult_mov_cd.costo_unitario_usd if ult_mov_cd else Decimal("0"))
+            if datos.cargador_devuelto_danado:
+                from app.rutas.componentes_danados import registrar_componente_danado_interno
+
+                registrar_componente_danado_interno(
+                    bd,
+                    usuario_id=usuario_actual.id,
+                    sucursal_id=caso.sucursal_id,
+                    descripcion=carg_dev.descripcion or "Cargador devuelto dañado",
+                    cantidad=1,
+                    origen="GARANTIA",
+                    motivo_falla=f"Cargador devuelto dañado en cambio de equipo ({caso.numero_caso})",
+                    articulo_id=carg_dev.id,
+                    sku=carg_dev.sku or "",
+                    equipo_id=equipo_hospital_id,
+                    serial_equipo=caso.serial_o_codigo or "",
+                    documento_ref=caso.numero_caso,
+                    descontado_stock=False,
+                    costo_unitario_usd=costo_cd,
+                )
+                notas_cargador.append(f"Cargador devuelto (DAÑADO → Almacén Dañados): {carg_dev.sku}")
+            else:
+                bd.add(
+                    MovimientoInventario(
+                        tipo=TipoMovimientoInventario.AJUSTE_POSITIVO.value,
+                        articulo_id=carg_dev.id,
+                        sucursal_id=caso.sucursal_id,
+                        cantidad=1,
+                        costo_unitario_usd=costo_cd,
+                        documento_ref=caso.numero_caso,
+                        motivo=f"Reingreso cargador bueno por cambio de equipo en garantía {caso.numero_caso}",
+                        usuario_id=usuario_actual.id,
+                    )
+                )
+                notas_cargador.append(f"Cargador devuelto (reingreso stock): {carg_dev.sku}")
+                if costo_cd > 0:
+                    crear_asiento_contable(
+                        bd=bd,
+                        usuario=usuario_actual,
+                        fecha_op=hoy,
+                        descripcion=f"Reingreso cargador por cambio de equipo {caso.numero_caso} ({carg_dev.sku})",
+                        origen_tipo="GARANTIA_HISTORICA",
+                        origen_id=f"{caso.numero_caso}-CARG-DEV",
+                        lineas=[
+                            {"cuenta_codigo": "1.1.05", "debe_usd": costo_cd, "haber_usd": Decimal("0"), "nota": f"Reingreso cargador {carg_dev.sku}"},
+                            {"cuenta_codigo": "6.1.03", "debe_usd": Decimal("0"), "haber_usd": costo_cd, "nota": f"Compensación cargador devuelto {caso.numero_caso}"},
+                        ],
+                    )
+        if notas_cargador:
+            sufijo_carg = " | ".join(notas_cargador)
+            datos.trabajo_realizado = (
+                f"{datos.trabajo_realizado.strip()} | {sufijo_carg}"
+                if datos.trabajo_realizado.strip()
+                else sufijo_carg
             )
 
     elif datos.resolucion == "CAMBIO_COMPONENTE":

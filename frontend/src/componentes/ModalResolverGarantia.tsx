@@ -47,6 +47,11 @@ export default function ModalResolverGarantia({
   const [equipos, setEquipos] = useState<EquipoDisponible[]>([]);
   const [articulos, setArticulos] = useState<ArticuloItem[]>([]);
   const [equipoSustitutoId, setEquipoSustitutoId] = useState("");
+  const [cambiarCargador, setCambiarCargador] = useState(false);
+  const [busquedaCargador, setBusquedaCargador] = useState("");
+  const [cargadorEntregadoId, setCargadorEntregadoId] = useState("");
+  const [cargadorDevueltoId, setCargadorDevueltoId] = useState("");
+  const [cargadorDevueltoDanado, setCargadorDevueltoDanado] = useState(false);
   const [articuloId, setArticuloId] = useState("");
   const [busquedaItem, setBusquedaItem] = useState("");
   const [cantidad, setCantidad] = useState("1");
@@ -60,6 +65,11 @@ export default function ModalResolverGarantia({
     setError(null);
     setResolucion(caso.tipo_item === "COMPONENTE" ? "CAMBIO_COMPONENTE" : "REPARADO");
     setEquipoSustitutoId("");
+    setCambiarCargador(false);
+    setBusquedaCargador("");
+    setCargadorEntregadoId("");
+    setCargadorDevueltoId("");
+    setCargadorDevueltoDanado(false);
     setArticuloId("");
     setBusquedaItem("");
     setCantidad("1");
@@ -107,6 +117,23 @@ export default function ModalResolverGarantia({
       )
     : articulos;
 
+  const qCarg = busquedaCargador.trim().toLowerCase();
+  const soloCargadores = articulos.filter(
+    (a) =>
+      (a.sku || "").toLowerCase().includes("carg") ||
+      (a.descripcion || a.nombre || "").toLowerCase().includes("cargador") ||
+      (a.categoria || "").toLowerCase().includes("cargador")
+  );
+  const cargadoresFiltrados = qCarg
+    ? articulos.filter(
+        (a) =>
+          (a.sku || "").toLowerCase().includes(qCarg) ||
+          (a.descripcion || a.nombre || "").toLowerCase().includes(qCarg)
+      )
+    : soloCargadores.length > 0
+    ? soloCargadores
+    : articulos;
+
   const manejarResolver = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
@@ -123,6 +150,15 @@ export default function ModalResolverGarantia({
           return;
         }
         payload.equipo_sustituto_id = Number(equipoSustitutoId);
+        if (cambiarCargador) {
+          if (cargadorEntregadoId) {
+            payload.cargador_entregado_id = Number(cargadorEntregadoId);
+          }
+          if (cargadorDevueltoId) {
+            payload.cargador_devuelto_id = Number(cargadorDevueltoId);
+            payload.cargador_devuelto_danado = cargadorDevueltoDanado;
+          }
+        }
       } else if (resolucion === "CAMBIO_COMPONENTE") {
         if (!articuloId) {
           setError("Selecciona el componente sustituto a entregar.");
@@ -233,6 +269,77 @@ export default function ModalResolverGarantia({
                   </option>
                 ))}
               </select>
+
+              <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-2.5 space-y-2">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-sky-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cambiarCargador}
+                    onChange={(e) => setCambiarCargador(e.target.checked)}
+                    className="rounded border-sky-400"
+                  />
+                  ¿Cambiar también el cargador?
+                </label>
+                {cambiarCargador && (
+                  <div className="space-y-2 pt-1">
+                    <input
+                      type="text"
+                      value={busquedaCargador}
+                      onChange={(e) => setBusquedaCargador(e.target.value)}
+                      placeholder="Buscar cargador por marca, punta o SKU..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-0.5">
+                          Cargador entregado (-1 stock)
+                        </label>
+                        <select
+                          value={cargadorEntregadoId}
+                          onChange={(e) => setCargadorEntregadoId(e.target.value)}
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                        >
+                          <option value="">Ninguno...</option>
+                          {cargadoresFiltrados.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.sku} — {c.descripcion || c.nombre}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-0.5">
+                          Cargador devuelto (+1 stock)
+                        </label>
+                        <select
+                          value={cargadorDevueltoId}
+                          onChange={(e) => setCargadorDevueltoId(e.target.value)}
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                        >
+                          <option value="">Ninguno...</option>
+                          {cargadoresFiltrados.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.sku} — {c.descripcion || c.nombre}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    {cargadorDevueltoId && (
+                      <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-amber-900 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cargadorDevueltoDanado}
+                          onChange={(e) => setCargadorDevueltoDanado(e.target.checked)}
+                          className="rounded border-amber-400"
+                        />
+                        Cargador devuelto dañado (enviar al Almacén de Componentes Dañados)
+                      </label>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">
                 El equipo defectuoso ingresará automáticamente al inventario en estado <strong>HOSPITAL</strong> y el costo del sustituto se contabilizará en <strong>Gasto por Garantías (6.1.03)</strong> sin generar ingresos por ventas.
               </p>
