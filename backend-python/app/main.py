@@ -1684,6 +1684,258 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
         except Exception as _exc_69:
             print(f"[SYNC-FIX-N0069] ERROR {_exc_69}", flush=True)
             bd.rollback()
+
+        # Conciliación integral idempotente CxC / CxP con TEKIO ELECTRONICS 2024, C.A. (RIF J-506375184)
+        # Espejo exacto: CxC Tekio -> $0.00 (PAGADA), CxP Tekio -> $50.00 (tras pago Binance Ref 348736 por $14.69)
+        try:
+            from datetime import date as _dt_tk
+            from decimal import Decimal as _Dtk
+            from app.modelos import Sucursal as _SucTk
+            from app.modelos_contabilidad import AsientoContable as _Astk
+            from app.modelos_finanzas import (
+                CuentaPorCobrar as _CxCtk,
+                CuentaPorPagar as _CxPtk,
+                EstadoCuentaCobrar as _EstCxCtk,
+                EstadoVerificacionPago as _EstVerTk,
+                EstadoVenta as _EstVtk,
+                InstrumentoFinanciero as _InstTk,
+                Pago as _PagoTk,
+                TipoDocumentoPago as _TipDocTk,
+                TipoMovimientoPago as _TipMovTk,
+                Venta as _VentaTk,
+            )
+            from app.modelos_logistica import (
+                Equipo as _EqTk,
+                EstadoEquipo as _EstEqTk,
+                Tercero as _TerTk,
+            )
+            from app.servicios.contabilidad import crear_asiento_contable as _reg_astk
+
+            if bd.query(_Astk).filter(_Astk.origen_id == "CONC-TEKIO-BINANCE-348736").first() is None:
+                _ter_tekio = (
+                    bd.query(_TerTk)
+                    .filter(_TerTk.nombre.ilike("%TEKIO%"))
+                    .order_by(_TerTk.id.asc())
+                    .first()
+                )
+                _suc_cristal = (
+                    bd.query(_SucTk).filter(_SucTk.nombre.ilike("%cristal%")).first()
+                    or bd.query(_SucTk).order_by(_SucTk.id.asc()).first()
+                )
+                _suc_fm = (
+                    bd.query(_SucTk).filter(_SucTk.nombre.ilike("%free%")).first()
+                    or _suc_cristal
+                )
+
+                # 1. Compensación 1-a-1 aparte: Nota N-0081 ($175.00) vs Nota Tekio N-0029 ($175.00)
+                _cxc_81 = bd.query(_CxCtk).filter(_CxCtk.id == 40).first()
+                if _cxc_81 is not None and _Dtk(_cxc_81.saldo_pendiente_usd or 0) > _Dtk("0"):
+                    _cxc_81.saldo_pendiente_usd = _Dtk("0.00")
+                    _cxc_81.estado = _EstCxCtk.PAGADA.value
+                    _cxc_81.observaciones = "Compensada 1-a-1 con Nota Tekio N-0029 ($175.00 · 7 baterías)"
+                _v_81 = bd.query(_VentaTk).filter(_VentaTk.numero_venta == "N-0081").first()
+                if _v_81 is not None:
+                    _v_81.estado = _EstVtk.CUADRADA.value
+                if bd.query(_Astk).filter(_Astk.origen_id == "CONC-TEKIO-N0081-N0029").first() is None:
+                    _reg_astk(
+                        bd=bd,
+                        usuario=None,
+                        fecha_op=_dt_tk(2026, 12, 18),
+                        descripcion="Compensación 1-a-1 Tekio: Nota N-0081 ($175.00) vs Compra N-0029 ($175.00)",
+                        origen_tipo="COMPENSACION_CXC_CXP",
+                        origen_id="CONC-TEKIO-N0081-N0029",
+                        lineas=[
+                            {"cuenta_codigo": "2.1.01", "debe_usd": _Dtk("175.00"), "haber_usd": _Dtk("0"), "nota": "Cruce Compra Tekio N-0029"},
+                            {"cuenta_codigo": "1.1.02", "debe_usd": _Dtk("0"), "haber_usd": _Dtk("175.00"), "nota": "Cruce Venta N-0081 a Tekio"},
+                        ],
+                    )
+
+                # 2. Cargo adicional 18/12/2026: Zelle Iader asumido por Tekio (+$1,876.70)
+                _cxc_iader = (
+                    bd.query(_CxCtk)
+                    .filter(_CxCtk.nro_nota_anterior == "ZELLE-IADER-TEKIO-20261218")
+                    .first()
+                )
+                if _cxc_iader is None:
+                    _cxc_iader = _CxCtk(
+                        venta_id=None,
+                        cliente_id=_ter_tekio.id if _ter_tekio else None,
+                        sucursal_id=_suc_fm.id if _suc_fm else 1,
+                        tipo="CLIENTE",
+                        nro_nota_anterior="ZELLE-IADER-TEKIO-20261218",
+                        fecha_venta_original=_dt_tk(2026, 12, 18),
+                        monto_original_usd=_Dtk("1876.70"),
+                        saldo_pendiente_usd=_Dtk("0.00"),
+                        estado=_EstCxCtk.PAGADA.value,
+                        observaciones="Zelle recibido por Iader asumido por Tekio (18/12/2026) — Saldado en conciliación dic-2026",
+                    )
+                    bd.add(_cxc_iader)
+                    bd.flush()
+                if bd.query(_Astk).filter(_Astk.origen_id == "CONC-TEKIO-ZELLE-IADER").first() is None:
+                    _reg_astk(
+                        bd=bd,
+                        usuario=None,
+                        fecha_op=_dt_tk(2026, 12, 18),
+                        descripcion="Cargo CxC Tekio: Zelle recibido por Iader asumido por Tekio ($1,876.70)",
+                        origen_tipo="COMPENSACION_CXC_CXP",
+                        origen_id="CONC-TEKIO-ZELLE-IADER",
+                        lineas=[
+                            {"cuenta_codigo": "1.1.02", "debe_usd": _Dtk("1876.70"), "haber_usd": _Dtk("0"), "nota": "Cargo CxC Tekio Zelle Iader 18/12"},
+                            {"cuenta_codigo": "3.1.01", "debe_usd": _Dtk("0"), "haber_usd": _Dtk("1876.70"), "nota": "Contrapartida patrimonial Zelle Iader"},
+                        ],
+                    )
+
+                # 3. Saldar CxC histórica Tekio (#26: $10,978.34) y las 3 CxP Tekio (#3, #4, #6: $1,999.00)
+                _cxc_26 = bd.query(_CxCtk).filter(_CxCtk.id == 26).first()
+                if _cxc_26 is not None:
+                    _cxc_26.saldo_pendiente_usd = _Dtk("0.00")
+                    _cxc_26.estado = _EstCxCtk.PAGADA.value
+                    _cxc_26.observaciones = (
+                        "Saldo inicial Apertura 01/12/2026 ($10,978.34) + Zelle Iader ($1,876.70) = $12,855.04 · "
+                        "Saldada con 11 notas mercancía ($7,094.00) + Cashea 07/12 ($5,545.73) + iPhone 13 ($280.00)"
+                    )
+
+                for _cxp_id in (3, 4, 6):
+                    _cxp_tk = bd.query(_CxPtk).filter(_CxPtk.id == _cxp_id).first()
+                    if _cxp_tk is not None:
+                        _cxp_tk.monto_pendiente_usd = _Dtk("0.00")
+                        _cxp_tk.estado = "PAGADA"
+
+                # Separar CxP#5 ($70.00 · 20x Cargadores iPad) de Tekio para no contaminar el saldo espejo de $50.00
+                _cxp_5 = bd.query(_CxPtk).filter(_CxPtk.id == 5).first()
+                if _cxp_5 is not None and "TEKIO" in (_cxp_5.proveedor_nombre or "").upper():
+                    _cxp_5.proveedor_nombre = "PROVEEDOR CARGADORES IPAD (POR CONFIRMAR)"
+
+                # Asiento cruce 11 notas de mercancía Tekio ($7,094.00 = $3,524.00 con 2.1.01 + $3,570.00 sin 2.1.01)
+                if bd.query(_Astk).filter(_Astk.origen_id == "CONC-TEKIO-MERCANCIA-DIC").first() is None:
+                    _reg_astk(
+                        bd=bd,
+                        usuario=None,
+                        fecha_op=_dt_tk(2026, 12, 22),
+                        descripcion="Cruce CxC Tekio contra 11 Notas de Mercancía Dic-2026 ($7,094.00)",
+                        origen_tipo="COMPENSACION_CXC_CXP",
+                        origen_id="CONC-TEKIO-MERCANCIA-DIC",
+                        lineas=[
+                            {"cuenta_codigo": "2.1.01", "debe_usd": _Dtk("3524.00"), "haber_usd": _Dtk("0"), "nota": "Cruce 7 notas Tekio con CxP/2.1.01 (N-0030/34/35/41/47/52/55)"},
+                            {"cuenta_codigo": "3.1.01", "debe_usd": _Dtk("3570.00"), "haber_usd": _Dtk("0"), "nota": "Cruce 4 notas Tekio sin 2.1.01 (N-0009/10/15/28)"},
+                            {"cuenta_codigo": "1.1.02", "debe_usd": _Dtk("0"), "haber_usd": _Dtk("7094.00"), "nota": "Rebaja CxC Tekio por 11 notas de mercancía"},
+                        ],
+                    )
+
+                # 4. Cruce Cashea 07/12/2026 ($5,545.73 neto, no líquido)
+                if bd.query(_Astk).filter(_Astk.origen_id == "CONC-TEKIO-CASHEA-0712").first() is None:
+                    _reg_astk(
+                        bd=bd,
+                        usuario=None,
+                        fecha_op=_dt_tk(2026, 12, 7),
+                        descripcion="Cruce CxC Tekio: Pagos Cashea recibidos en MegaLaptop hasta 05/12/2026 ($5,545.73 neto)",
+                        origen_tipo="COMPENSACION_CXC_CXP",
+                        origen_id="CONC-TEKIO-CASHEA-0712",
+                        lineas=[
+                            {"cuenta_codigo": "3.1.01", "debe_usd": _Dtk("5545.73"), "haber_usd": _Dtk("0"), "nota": "Compensación Cashea Tekio hasta 05/12/2026"},
+                            {"cuenta_codigo": "1.1.02", "debe_usd": _Dtk("0"), "haber_usd": _Dtk("5545.73"), "nota": "Rebaja CxC Tekio por Cashea neto"},
+                        ],
+                    )
+
+                # 5. 23/12/2026: iPhone 13 128GB recibido de Tekio ($280.00) -> salda $215.31 CxC y crea CxP $64.69
+                if bd.query(_EqTk).filter(_EqTk.serial == "SIN-SERIAL-IPHONE13-TEKIO").first() is None:
+                    bd.add(
+                        _EqTk(
+                            serial="SIN-SERIAL-IPHONE13-TEKIO",
+                            modelo="Apple iPhone 13 128GB",
+                            configuracion="128GB",
+                            categoria="Celular / Smartphone",
+                            ubicacion_id=_suc_cristal.id if _suc_cristal else 3,
+                            estado=_EstEqTk.POR_PREPARAR.value,
+                            costo_compra_usd=_Dtk("280.00"),
+                            primer_costo_usd=_Dtk("280.00"),
+                            costo_final_usd=_Dtk("280.00"),
+                            precio_promo_usd=_Dtk("0.00"),
+                            fecha_recepcion=_dt_tk(2026, 12, 23),
+                            nota="Recibido de Tekio Electronics 23/12/2026 por compensación CxC/CxP ($280.00)",
+                        )
+                    )
+                if bd.query(_Astk).filter(_Astk.origen_id == "CONC-TEKIO-IPHONE13-2312").first() is None:
+                    _reg_astk(
+                        bd=bd,
+                        usuario=None,
+                        fecha_op=_dt_tk(2026, 12, 23),
+                        descripcion="Compensación Tekio: iPhone 13 128GB ($280.00) salda CxC ($215.31) y genera CxP ($64.69)",
+                        origen_tipo="COMPENSACION_CXC_CXP",
+                        origen_id="CONC-TEKIO-IPHONE13-2312",
+                        lineas=[
+                            {"cuenta_codigo": "1.1.04", "debe_usd": _Dtk("280.00"), "haber_usd": _Dtk("0"), "nota": "Ingreso iPhone 13 128GB recibido de Tekio"},
+                            {"cuenta_codigo": "1.1.02", "debe_usd": _Dtk("0"), "haber_usd": _Dtk("215.31"), "nota": "Cancelación saldo final CxC Tekio"},
+                            {"cuenta_codigo": "2.1.01", "debe_usd": _Dtk("0"), "haber_usd": _Dtk("64.69"), "nota": "Saldo a favor / CxP Tekio Electronics"},
+                        ],
+                    )
+
+                _cxp_saldo = (
+                    bd.query(_CxPtk)
+                    .filter(_CxPtk.referencia == "CONC-TEKIO-SALDO-20261223")
+                    .first()
+                )
+                if _cxp_saldo is None:
+                    _cxp_saldo = _CxPtk(
+                        proveedor_nombre="TEKIO ELECTRONICS 2024, C.A.",
+                        concepto="Saldo conciliado a favor de Tekio tras cruce iPhone 13 ($280.00) — Abonado $14.69 Binance Ref 348736",
+                        referencia="CONC-TEKIO-SALDO-20261223",
+                        monto_original_usd=_Dtk("64.69"),
+                        monto_pendiente_usd=_Dtk("50.00"),
+                        estado="PARCIAL",
+                        fecha_vencimiento=_dt_tk(2026, 12, 31),
+                        origen_tipo="COMPENSACION_CXC_CXP",
+                        origen_id="CONC-TEKIO-SALDO-20261223",
+                    )
+                    bd.add(_cxp_saldo)
+
+                # 6. 23/12/2026: Pago real Binance (USDT) Ref 348736 por $14.69 (rebaja CxP $64.69 -> $50.00)
+                _inst_bin = bd.query(_InstTk).filter(_InstTk.id == 7).first()
+                if (
+                    _inst_bin is not None
+                    and bd.query(_PagoTk)
+                    .filter(_PagoTk.referencia == "348736", _PagoTk.anulado.is_(False))
+                    .first()
+                    is None
+                ):
+                    bd.add(
+                        _PagoTk(
+                            venta_id=None,
+                            instrumento_id=_inst_bin.id,
+                            fecha=_dt_tk(2026, 12, 23),
+                            tipo_movimiento=_TipMovTk.EGRESO.value,
+                            tipo_documento=_TipDocTk.GASTO.value,
+                            monto_moneda_origen=_Dtk("14.69"),
+                            moneda="USDT",
+                            tasa_bcv_dia=_Dtk("948.97"),
+                            tasa_usdt_dia=_Dtk("1098.22"),
+                            usd_nominal=_Dtk("14.69"),
+                            usd_real=_Dtk("14.69"),
+                            cubre_promo_usd=_Dtk("0.00"),
+                            referencia="348736",
+                            estado_verificacion=_EstVerTk.CONFIRMADO.value,
+                            origen_tipo="PAGO_CXP",
+                            origen_id="CONC-TEKIO-BINANCE-348736",
+                            nota="Abono CxP Tekio Electronics (Conciliación 23/12/2026 · $64.69 -> $50.00)",
+                        )
+                    )
+                _reg_astk(
+                    bd=bd,
+                    usuario=None,
+                    fecha_op=_dt_tk(2026, 12, 23),
+                    descripcion="Pago parcial CxP Tekio Electronics por Binance USDT Ref 348736 ($14.69)",
+                    origen_tipo="PAGO_CXP",
+                    origen_id="CONC-TEKIO-BINANCE-348736",
+                    lineas=[
+                        {"cuenta_codigo": "2.1.01", "debe_usd": _Dtk("14.69"), "haber_usd": _Dtk("0"), "nota": "Abono CxP Tekio ($64.69 -> $50.00)"},
+                        {"cuenta_codigo": "1.1.01", "debe_usd": _Dtk("0"), "haber_usd": _Dtk("14.69"), "nota": "Egreso Binance USDT Ref 348736"},
+                    ],
+                )
+                bd.commit()
+                print("[SYNC-CONC-TEKIO] OK Conciliacion espejo completada (CxC $0.00 / CxP $50.00)", flush=True)
+        except Exception as _exc_tk:
+            print(f"[SYNC-CONC-TEKIO] ERROR {_exc_tk}", flush=True)
+            bd.rollback()
     finally:
         bd.close()
     yield
