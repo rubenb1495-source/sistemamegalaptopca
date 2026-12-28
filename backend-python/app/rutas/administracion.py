@@ -2532,6 +2532,7 @@ def listar_deudas_y_adelantos_empleados(
                         "estado": p.estado,
                         "nota": p.nota or "",
                         "pago_id": p.pago_id,
+                        "comprobante_pdf_url": f"/api/admin/nominas/prestamos/{p.id}/comprobante-pdf",
                     }
                     for p in propias
                 ],
@@ -2924,10 +2925,175 @@ def registrar_pago_rapido_nomina(
         "comprobante_pdf_url": (
             f"/api/nomina/pagos/{detalle_id}/comprobante-pdf"
             if nomina_id and detalle_id
-            else None
+            else (
+                f"/api/admin/nominas/prestamos/{prestamo_personal_id}/comprobante-pdf"
+                if prestamo_personal_id
+                else None
+            )
         ),
         "calculo": calc_q,
     }
+
+
+def _generar_comprobante_prestamo_pdf_bytes(
+    pp: PrestamoPersonal,
+    emp: Usuario | None,
+    inst_nombre: str,
+    tasa_bcv: Decimal,
+    saldo_total_emp: Decimal,
+) -> bytes:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    es_prestamo = (pp.tipo or "").upper() == "PRESTAMO"
+    titulo = (
+        "COMPROBANTE DE PRÉSTAMO PERSONAL"
+        if es_prestamo
+        else "COMPROBANTE DE ADELANTO DE SUELDO"
+    )
+    ref = pp.referencia or f"PP-{pp.id}"
+    fecha_str = pp.fecha.isoformat() if pp.fecha else ""
+
+    y = dibujar_encabezado_y_marca_agua(
+        c,
+        titulo,
+        f"Comprobante #{pp.id}  |  Fecha: {fecha_str}  |  Ref: {ref}",
+    )
+
+    nombre_emp = emp.nombre if emp else f"Colaborador #{pp.usuario_id}"
+    ced = emp.cedula if emp and emp.cedula else "N/A"
+    cargo = (emp.cargo or emp.rol) if emp else "Personal"
+    monto_usd = float(pp.monto_original_usd or 0)
+    saldo_pp = float(pp.saldo_pendiente_usd or 0) if pp.estado == "PENDIENTE" else 0.0
+    tasa_num = float(tasa_bcv or 1)
+    monto_bs = monto_usd * tasa_num
+
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(45, y, f"Colaborador: {nombre_emp}")
+    c.setFont("Helvetica", 9.5)
+    c.drawString(350, y, f"C.I.: {ced}")
+    y -= 16
+    c.drawString(45, y, f"Cargo / Rol: {cargo}")
+    c.drawString(350, y, f"Estado: {pp.estado}")
+    y -= 16
+    c.drawString(45, y, f"Caja / Instrumento de Salida: {inst_nombre or 'Tesorería'}")
+    c.drawString(350, y, f"Tasa BCV Ref.: Bs. {tasa_num:,.4f}")
+    y -= 24
+
+    c.setStrokeColorRGB(0.12, 0.21, 0.45)
+    c.line(45, y + 6, 565, y + 6)
+    c.setFont("Helvetica-Bold", 9.5)
+    c.drawString(45, y - 6, "CONCEPTO")
+    c.drawRightString(560, y - 6, "MONTO (USD)")
+    c.line(45, y - 12, 565, y - 12)
+    y -= 28
+
+    c.setFont("Helvetica", 9.5)
+    concepto_txt = pp.nota or ("Préstamo personal" if es_prestamo else "Adelanto de sueldo")
+    c.drawString(45, y, concepto_txt[:85])
+    c.drawRightString(560, y, f"${monto_usd:,.2f}")
+    y -= 20
+    c.drawString(45, y, f"Saldo pendiente de este comprobante")
+    c.drawRightString(560, y, f"${saldo_pp:,.2f}")
+    y -= 18
+    c.drawString(45, y, f"Saldo total acumulado de adelantos/préstamos del colaborador")
+    c.drawRightString(560, y, f"${float(saldo_total_emp):,.2f}")
+    y -= 22
+
+    c.line(45, y, 565, y)
+    y -= 22
+    c.setFont("Helvetica-Bold", 11.5)
+    c.drawString(45, y, "MONTO ENTREGADO:")
+    c.drawRightString(560, y, f"${monto_usd:,.2f} USD  (Bs. {monto_bs:,.2f})")
+
+    y -= 28
+    c.setFont("Helvetica-Oblique", 8.5)
+    c.drawString(
+        45,
+        y,
+        "El colaborador autoriza expresamente a MegaLaptop C.A. a descontar el monto indicado de su(s) próxima(s) quincena(s) o liquidación.",
+    )
+
+    y -= 68
+    c.setFont("Helvetica", 9)
+    c.drawString(45, y, "________________________________________")
+    c.drawString(330, y, "________________________________________")
+    y -= 14
+    c.setFont("Helvetica-Bold", 8.5)
+    c.drawString(45, y, "Recibido Conforme (Colaborador)")
+    c.drawString(330, y, "Entregado por Administración / Dirección")
+    y -= 12
+    c.setFont("Helvetica", 8)
+    c.drawString(45, y, f"{nombre_emp}  |  C.I.: {ced}")
+    c.drawString(330, y, "MegaLaptop C.A.")
+
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+@enrutador.get("/nominas/prestamos/{prestamo_id}/comprobante-pdf")
+def descargar_comprobante_prestamo_pdf(
+    prestamo_id: int,
+    _usuario: Usuario = Depends(requerir_direccion_lectura),
+    bd: Session = Depends(obtener_bd),
+) -> StreamingResponse:
+    pp = bd.query(PrestamoPersonal).filter(PrestamoPersonal.id == prestamo_id).first()
+    if pp is None:
+        raise HTTPException(status_code=404, detail="Adelanto o préstamo no encontrado.")
+    emp = bd.query(Usuario).filter(Usuario.id == pp.usuario_id).first()
+    inst_nombre = "Tesorería"
+    tasa_bcv = Decimal("1")
+    if pp.pago_id:
+        pago = (
+            bd.query(Pago)
+            .options(joinedload(Pago.instrumento))
+            .filter(Pago.id == pp.pago_id)
+            .first()
+        )
+        if pago is not None:
+            if pago.instrumento:
+                inst_nombre = f"{pago.instrumento.nombre} ({pago.instrumento.moneda})"
+            if pago.tasa_bcv_dia and Decimal(pago.tasa_bcv_dia) > Decimal("0"):
+                tasa_bcv = Decimal(pago.tasa_bcv_dia)
+    if tasa_bcv == Decimal("1"):
+        tasa_row = (
+            bd.query(TasaDiaria)
+            .filter(TasaDiaria.fecha <= pp.fecha)
+            .order_by(TasaDiaria.fecha.desc())
+            .first()
+        )
+        if tasa_row and tasa_row.tasa_bcv:
+            tasa_bcv = Decimal(tasa_row.tasa_bcv)
+
+    saldo_total_emp = _q2(
+        sum(
+            (
+                Decimal(d.saldo_pendiente_usd or 0)
+                for d in bd.query(PrestamoPersonal)
+                .filter(
+                    PrestamoPersonal.usuario_id == pp.usuario_id,
+                    PrestamoPersonal.estado == "PENDIENTE",
+                )
+                .all()
+            ),
+            Decimal("0"),
+        )
+    )
+    pdf_bytes = _generar_comprobante_prestamo_pdf_bytes(
+        pp=pp,
+        emp=emp,
+        inst_nombre=inst_nombre,
+        tasa_bcv=tasa_bcv,
+        saldo_total_emp=saldo_total_emp,
+    )
+    prefijo = "Prestamo" if (pp.tipo or "").upper() == "PRESTAMO" else "Adelanto"
+    return StreamingResponse(
+        io.BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="Comprobante_{prefijo}_{pp.id}.pdf"'
+        },
+    )
 
 
 def _generar_recibo_nomina_pdf_bytes(det: NominaDetalle) -> bytes:

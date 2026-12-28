@@ -62,6 +62,7 @@ interface Props {
   instrumentos: InstrumentoSimple[];
   esAdmin: boolean;
   onPagoRegistrado: () => Promise<void> | void;
+  tipoPagoInicial?: TipoPagoRapido;
 }
 
 type TipoPagoRapido = "QUINCENA" | "ADELANTO" | "PRESTAMO";
@@ -156,13 +157,14 @@ export default function PanelNominaPagoRapido({
   instrumentos,
   esAdmin,
   onPagoRegistrado,
+  tipoPagoInicial = "QUINCENA",
 }: Props) {
   const [personal, setPersonal] = useState<PersonalPagoRapidoItem[]>([]);
   const [cargandoPersonal, setCargandoPersonal] = useState(true);
   const [busqueda, setBusqueda] = useState("");
   const [seleccionadoId, setSeleccionadoId] = useState<number | null>(null);
 
-  const [tipoPago, setTipoPago] = useState<TipoPagoRapido>("QUINCENA");
+  const [tipoPago, setTipoPago] = useState<TipoPagoRapido>(tipoPagoInicial);
   const [quincena, setQuincena] = useState(quincenaActualPorDefecto());
   const [estadoQuincena, setEstadoQuincena] = useState<EstadoQuincenaResp | null>(null);
   const [deudasResumen, setDeudasResumen] = useState<DeudaEmpleadoResumen[]>([]);
@@ -447,7 +449,13 @@ export default function PanelNominaPagoRapido({
                   const href = URL.createObjectURL(blob);
                   const a = document.createElement("a");
                   a.href = href;
-                  a.download = `Comprobante_Nomina_${quincena}.pdf`;
+                  const prefPdf =
+                    tipoPago === "ADELANTO"
+                      ? "Comprobante_Adelanto"
+                      : tipoPago === "PRESTAMO"
+                      ? "Comprobante_Prestamo"
+                      : "Comprobante_Nomina";
+                  a.download = `${prefPdf}_${quincena}.pdf`;
                   document.body.appendChild(a);
                   a.click();
                   a.remove();
@@ -962,10 +970,22 @@ export default function PanelNominaPagoRapido({
                       </span>
                     )}
                     {estadoQuincena.quincena_pagada_completa ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 font-bold">
-                        <Lock className="h-3 w-3" />
-                        Quincena pagada 100%
-                      </span>
+                      <div className="inline-flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 font-bold">
+                          <Lock className="h-3 w-3" />
+                          Quincena pagada 100%
+                        </span>
+                        {tipoPago === "QUINCENA" && (
+                          <button
+                            type="button"
+                            onClick={() => cambiarTipoPago("ADELANTO")}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#1F3673] hover:bg-[#152652] text-white px-2.5 py-0.5 text-[10px] font-bold cursor-pointer"
+                          >
+                            <HandCoins className="h-3 w-3" />
+                            Cambiar a Adelanto
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 font-bold">
                         Faltante: {formatearUsd(calcVivo.faltante)}
