@@ -72,10 +72,16 @@ class Preparacion(Base):
     pago_tecnico_usd: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("1.00"), nullable=False)
     resultado: Mapped[str] = mapped_column(String(20), nullable=False)
     nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    estado_comision: Mapped[str] = mapped_column(String(20), default="PENDIENTE", nullable=False, index=True)  # PENDIENTE | LIQUIDADA | ANULADA
+    anulada: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    aprobada_especial: Mapped[bool | None] = mapped_column(Boolean, nullable=True, index=True)
+    aprobada_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    motivo_anulacion: Mapped[str] = mapped_column(Text, default="", nullable=False)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     equipo = relationship("Equipo")
-    tecnico = relationship("Usuario")
+    tecnico = relationship("Usuario", foreign_keys=[tecnico_id])
+    aprobada_por = relationship("Usuario", foreign_keys=[aprobada_por_id])
     componentes = relationship(
         "PreparacionComponente",
         back_populates="preparacion",

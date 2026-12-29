@@ -2294,6 +2294,12 @@ def _calcular_estado_quincena_usuario(
             Preparacion.tecnico_id == emp.id,
             Preparacion.fecha >= f_ini,
             Preparacion.fecha <= f_fin,
+            Preparacion.anulada.is_(False),
+            or_(
+                Preparacion.tipo != "ESPECIAL",
+                Preparacion.aprobada_especial.is_(None),
+                Preparacion.aprobada_especial.is_(True),
+            ),
         )
         .order_by(Preparacion.fecha.desc(), Preparacion.id.desc())
         .all()

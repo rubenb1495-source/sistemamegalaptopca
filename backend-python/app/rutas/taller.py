@@ -6,7 +6,8 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import extract, func, or_
+from pydantic import BaseModel, Field
+from sqlalchemy import extract, func, or_, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
@@ -298,6 +299,19 @@ def registrar_preparacion(
         articulos_info.append((art, comp.cantidad, costo_ref))
 
     hoy = obtener_fecha_hoy()
+    es_admin_prep = usuario_actual.rol in (
+        RolUsuario.DIRECCION.value,
+        RolUsuario.ADMINISTRACION.value,
+    )
+    es_especial_tipo = datos.tipo == TipoPreparacion.ESPECIAL
+    aprobada_esp_init: bool | None = (
+        True if (es_especial_tipo and es_admin_prep) else (False if es_especial_tipo else None)
+    )
+    aprobada_por_init = usuario_actual.id if (es_especial_tipo and es_admin_prep) else None
+    comision_aplicable_ahora = (
+        pago_tecnico if (not es_especial_tipo or aprobada_esp_init is True) else Decimal("0.00")
+    )
+
     prep = Preparacion(
         equipo_id=equipo.id,
         tecnico_id=tecnico_prep_id,
@@ -306,6 +320,10 @@ def registrar_preparacion(
         pago_tecnico_usd=pago_tecnico,
         resultado=datos.resultado.value,
         nota=(nota_prefijo + datos.nota.strip()).strip(),
+        estado_comision="PENDIENTE",
+        anulada=False,
+        aprobada_especial=aprobada_esp_init,
+        aprobada_por_id=aprobada_por_init,
     )
     bd.add(prep)
     bd.flush()
@@ -360,7 +378,7 @@ def registrar_preparacion(
     )
     equipo.primer_costo_usd = primer_base
     equipo.costo_componentes_usd = (equipo.costo_componentes_usd or Decimal("0.00")) + costo_componentes_total
-    equipo.comision_preparacion_usd = (equipo.comision_preparacion_usd or Decimal("0.00")) + pago_tecnico
+    equipo.comision_preparacion_usd = (equipo.comision_preparacion_usd or Decimal("0.00")) + comision_aplicable_ahora
     equipo.costo_taller_usd = equipo.costo_componentes_usd + equipo.comision_preparacion_usd
     equipo.costo_final_usd = primer_base + equipo.costo_componentes_usd + equipo.comision_preparacion_usd
     equipo.estado = datos.resultado.value
@@ -370,8 +388,8 @@ def registrar_preparacion(
     if datos.resultado == ResultadoPreparacion.LISTO:
         aplicar_tabulador_a_equipo(bd, equipo)
 
+    cuenta_destino_prep = "1.1.03" if datos.resultado == ResultadoPreparacion.LISTO else "1.1.04"
     if costo_componentes_total > Decimal("0"):
-        cuenta_destino = "1.1.03" if datos.resultado == ResultadoPreparacion.LISTO else "1.1.04"
         crear_asiento_contable(
             bd=bd,
             usuario=usuario_actual,
@@ -381,7 +399,7 @@ def registrar_preparacion(
             origen_id=prep.id,
             lineas=[
                 {
-                    "cuenta_codigo": cuenta_destino,
+                    "cuenta_codigo": cuenta_destino_prep,
                     "debe_usd": costo_componentes_total,
                     "haber_usd": Decimal("0"),
                     "nota": f"Componentes instalados en {equipo.serial}",
@@ -391,6 +409,29 @@ def registrar_preparacion(
                     "debe_usd": Decimal("0"),
                     "haber_usd": costo_componentes_total,
                     "nota": f"Salida almacén componentes para {equipo.serial}",
+                },
+            ],
+        )
+    if es_especial_tipo and aprobada_esp_init is True and comision_aplicable_ahora > Decimal("0"):
+        crear_asiento_contable(
+            bd=bd,
+            usuario=usuario_actual,
+            fecha_op=hoy,
+            descripcion=f"Mano de obra preparación especial {equipo.serial}",
+            origen_tipo="PREPARACION_ESPECIAL",
+            origen_id=prep.id,
+            lineas=[
+                {
+                    "cuenta_codigo": cuenta_destino_prep,
+                    "debe_usd": comision_aplicable_ahora,
+                    "haber_usd": Decimal("0"),
+                    "nota": f"Mano de obra especial {equipo.serial}",
+                },
+                {
+                    "cuenta_codigo": "2.1.02",
+                    "debe_usd": Decimal("0"),
+                    "haber_usd": comision_aplicable_ahora,
+                    "nota": f"Comisión por pagar preparación especial #{prep.id}",
                 },
             ],
         )
@@ -1038,6 +1079,11 @@ def _serializar_preparacion_detalle(p: Preparacion) -> dict[str, Any]:
         }
         for pc in (p.componentes or [])
     ]
+    comisionable = (not bool(p.anulada)) and (
+        p.tipo != TipoPreparacion.ESPECIAL.value
+        or p.aprobada_especial is None
+        or p.aprobada_especial is True
+    )
     return {
         "id": p.id,
         "fecha": p.fecha.isoformat(),
@@ -1053,6 +1099,13 @@ def _serializar_preparacion_detalle(p: Preparacion) -> dict[str, Any]:
         "tipo": p.tipo,
         "resultado": p.resultado,
         "pago_tecnico_usd": redondear_usd(p.pago_tecnico_usd),
+        "estado_comision": p.estado_comision,
+        "anulada": bool(p.anulada),
+        "aprobada_especial": p.aprobada_especial,
+        "aprobada_por_id": p.aprobada_por_id,
+        "aprobada_por": p.aprobada_por.nombre if getattr(p, "aprobada_por", None) else None,
+        "motivo_anulacion": p.motivo_anulacion or "",
+        "comisionable": comisionable,
         "nota": p.nota or "",
         "componentes": componentes,
     }
@@ -1103,11 +1156,30 @@ def listar_preparaciones_realizadas(
         ]
 
     elementos = [_serializar_preparacion_detalle(p) for p in preparaciones]
-    total_pago = sum((p.pago_tecnico_usd for p in preparaciones), Decimal("0.00"))
+    total_pago = sum(
+        (
+            p.pago_tecnico_usd
+            for p in preparaciones
+            if (not bool(p.anulada))
+            and (
+                p.tipo != TipoPreparacion.ESPECIAL.value
+                or p.aprobada_especial is None
+                or p.aprobada_especial is True
+            )
+        ),
+        Decimal("0.00"),
+    )
     con_componentes = sum(1 for item in elementos if len(item["componentes"]) > 0)
 
     resumen_tecnicos: dict[int, dict[str, Any]] = {}
     for p in preparaciones:
+        if bool(p.anulada):
+            continue
+        es_pagable = (
+            p.tipo != TipoPreparacion.ESPECIAL.value
+            or p.aprobada_especial is None
+            or p.aprobada_especial is True
+        )
         tid = p.tecnico_id
         if tid not in resumen_tecnicos:
             resumen_tecnicos[tid] = {
@@ -1117,7 +1189,8 @@ def listar_preparaciones_realizadas(
                 "total_pago_usd": Decimal("0.00"),
             }
         resumen_tecnicos[tid]["cantidad"] += 1
-        resumen_tecnicos[tid]["total_pago_usd"] += p.pago_tecnico_usd
+        if es_pagable:
+            resumen_tecnicos[tid]["total_pago_usd"] += p.pago_tecnico_usd
 
     por_tecnico = [
         {
@@ -1180,6 +1253,12 @@ def obtener_resumen_tecnico(
             Preparacion.tecnico_id == id_objetivo,
             extract("month", Preparacion.fecha) == mes_obj,
             extract("year", Preparacion.fecha) == anio_obj,
+            Preparacion.anulada.is_(False),
+            or_(
+                Preparacion.tipo != TipoPreparacion.ESPECIAL.value,
+                Preparacion.aprobada_especial.is_(None),
+                Preparacion.aprobada_especial.is_(True),
+            ),
         )
         .order_by(Preparacion.fecha.desc(), Preparacion.id.desc())
         .all()
@@ -1381,3 +1460,205 @@ def desglosar_equipo(
         "estado_nuevo": equipo.estado,
         "nota": nota_completa,
     }
+
+
+class AprobarEspecialEntrada(BaseModel):
+    aprobada: bool
+    motivo: str = Field(default="", max_length=400)
+
+
+class AnularPreparacionEntrada(BaseModel):
+    motivo: str = Field(..., min_length=4, max_length=400)
+
+
+@enrutador.patch("/preparaciones/{preparacion_id}/aprobar-especial")
+def aprobar_preparacion_especial(
+    preparacion_id: int,
+    datos: AprobarEspecialEntrada,
+    usuario_actual: Usuario = Depends(
+        requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION)
+    ),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Aprobación obligatoria de Dirección/Admin para preparaciones ESPECIALES antes de sumar al costo y comisiones."""
+    from app.rutas.administracion import registrar_auditoria
+    from app.servicios.contabilidad import crear_asiento_contable
+
+    prep = (
+        bd.query(Preparacion)
+        .options(
+            joinedload(Preparacion.equipo),
+            joinedload(Preparacion.tecnico),
+            joinedload(Preparacion.aprobada_por),
+            joinedload(Preparacion.componentes).joinedload(PreparacionComponente.articulo),
+        )
+        .filter(Preparacion.id == preparacion_id)
+        .first()
+    )
+    if prep is None:
+        raise HTTPException(status_code=404, detail="Preparación no encontrada.")
+    if prep.tipo != TipoPreparacion.ESPECIAL.value:
+        raise HTTPException(status_code=400, detail="Solo las preparaciones de tipo ESPECIAL requieren aprobación.")
+    if prep.anulada:
+        raise HTTPException(status_code=400, detail="Esta preparación ya se encuentra anulada.")
+    if prep.aprobada_especial is True:
+        raise HTTPException(status_code=400, detail="Esta preparación especial ya fue aprobada.")
+
+    eq = prep.equipo
+    monto = Decimal(prep.pago_tecnico_usd or 0)
+    hoy = obtener_fecha_hoy()
+
+    if datos.aprobada:
+        prep.aprobada_especial = True
+        prep.aprobada_por_id = usuario_actual.id
+        prep.estado_comision = "PENDIENTE"
+        if eq is not None and monto > Decimal("0"):
+            primer_base = (
+                eq.primer_costo_usd
+                if (eq.primer_costo_usd and eq.primer_costo_usd > Decimal("0"))
+                else ((eq.costo_compra_usd or Decimal("0.00")) + (eq.costo_flete_usd or Decimal("0.00")))
+            )
+            eq.primer_costo_usd = primer_base
+            eq.comision_preparacion_usd = (eq.comision_preparacion_usd or Decimal("0.00")) + monto
+            eq.costo_taller_usd = (eq.costo_componentes_usd or Decimal("0.00")) + eq.comision_preparacion_usd
+            eq.costo_final_usd = primer_base + (eq.costo_componentes_usd or Decimal("0.00")) + eq.comision_preparacion_usd
+            cta_dest = "1.1.03" if eq.estado == EstadoEquipo.LISTO.value else "1.1.04"
+            crear_asiento_contable(
+                bd=bd,
+                usuario=usuario_actual,
+                fecha_op=hoy,
+                descripcion=f"Aprobación mano de obra preparación especial {eq.serial} (#{prep.id})",
+                origen_tipo="PREPARACION_ESPECIAL",
+                origen_id=prep.id,
+                lineas=[
+                    {"cuenta_codigo": cta_dest, "debe_usd": monto, "haber_usd": Decimal("0"), "nota": f"Mano de obra especial {eq.serial}"},
+                    {"cuenta_codigo": "2.1.02", "debe_usd": Decimal("0"), "haber_usd": monto, "nota": f"Comisión por pagar preparación especial #{prep.id}"},
+                ],
+            )
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.TALLER.value,
+                    articulo_id=eq.articulo_id,
+                    equipo_id=eq.id,
+                    sucursal_id=eq.ubicacion_id,
+                    cantidad=0,
+                    costo_unitario_usd=monto,
+                    documento_ref=f"PREP-ESP-{prep.id}",
+                    motivo=f"Aprobación preparación especial #{prep.id} (${float(monto):.2f})",
+                    usuario_id=usuario_actual.id,
+                )
+            )
+        registrar_auditoria(
+            bd,
+            usuario=usuario_actual,
+            modulo="TALLER",
+            accion="PREPARACION_ESPECIAL_APROBADA",
+            entidad_id=prep.id,
+            datos_nuevos={"serial": eq.serial if eq else "", "pago_tecnico_usd": redondear_usd(monto)},
+        )
+    else:
+        prep.aprobada_especial = False
+        prep.aprobada_por_id = usuario_actual.id
+        prep.anulada = True
+        prep.estado_comision = "ANULADA"
+        prep.motivo_anulacion = (datos.motivo or "Rechazada por Dirección/Administración").strip()
+        registrar_auditoria(
+            bd,
+            usuario=usuario_actual,
+            modulo="TALLER",
+            accion="PREPARACION_ESPECIAL_RECHAZADA",
+            entidad_id=prep.id,
+            datos_nuevos={"serial": eq.serial if eq else "", "motivo": prep.motivo_anulacion},
+        )
+
+    bd.commit()
+    bd.refresh(prep)
+    return _serializar_preparacion_detalle(prep)
+
+
+@enrutador.patch("/preparaciones/{preparacion_id}/anular")
+def anular_preparacion(
+    preparacion_id: int,
+    datos: AnularPreparacionEntrada,
+    usuario_actual: Usuario = Depends(
+        requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION)
+    ),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Anula una preparación (solo Dirección/Admin), revierte su comisión del costo del equipo y la excluye de comisiones/nómina."""
+    from app.rutas.administracion import registrar_auditoria
+    from app.servicios.contabilidad import crear_asiento_contable
+
+    prep = (
+        bd.query(Preparacion)
+        .options(
+            joinedload(Preparacion.equipo),
+            joinedload(Preparacion.tecnico),
+            joinedload(Preparacion.aprobada_por),
+            joinedload(Preparacion.componentes).joinedload(PreparacionComponente.articulo),
+        )
+        .filter(Preparacion.id == preparacion_id)
+        .first()
+    )
+    if prep is None:
+        raise HTTPException(status_code=404, detail="Preparación no encontrada.")
+    if prep.anulada:
+        raise HTTPException(status_code=400, detail="Esta preparación ya está anulada.")
+
+    eq = prep.equipo
+    monto = Decimal(prep.pago_tecnico_usd or 0)
+    estaba_aplicada = (
+        prep.tipo != TipoPreparacion.ESPECIAL.value
+        or prep.aprobada_especial is None
+        or prep.aprobada_especial is True
+    )
+    era_especial_aprobada = (
+        prep.tipo == TipoPreparacion.ESPECIAL.value and prep.aprobada_especial is True
+    )
+    hoy = obtener_fecha_hoy()
+
+    prep.anulada = True
+    prep.estado_comision = "ANULADA"
+    prep.motivo_anulacion = datos.motivo.strip()
+
+    if eq is not None and estaba_aplicada and monto > Decimal("0"):
+        primer_base = (
+            eq.primer_costo_usd
+            if (eq.primer_costo_usd and eq.primer_costo_usd > Decimal("0"))
+            else ((eq.costo_compra_usd or Decimal("0.00")) + (eq.costo_flete_usd or Decimal("0.00")))
+        )
+        nueva_com = max(Decimal("0.00"), (eq.comision_preparacion_usd or Decimal("0.00")) - monto)
+        eq.comision_preparacion_usd = nueva_com
+        eq.costo_taller_usd = (eq.costo_componentes_usd or Decimal("0.00")) + nueva_com
+        eq.costo_final_usd = primer_base + (eq.costo_componentes_usd or Decimal("0.00")) + nueva_com
+
+        if era_especial_aprobada:
+            cta_orig = "1.1.03" if eq.estado == EstadoEquipo.LISTO.value else "1.1.04"
+            crear_asiento_contable(
+                bd=bd,
+                usuario=usuario_actual,
+                fecha_op=hoy,
+                descripcion=f"Reverso anulación preparación especial {eq.serial} (#{prep.id})",
+                origen_tipo="PREPARACION_ANULADA",
+                origen_id=prep.id,
+                lineas=[
+                    {"cuenta_codigo": "2.1.02", "debe_usd": monto, "haber_usd": Decimal("0"), "nota": f"Reverso comisión por pagar prep #{prep.id}"},
+                    {"cuenta_codigo": cta_orig, "debe_usd": Decimal("0"), "haber_usd": monto, "nota": f"Reverso mano de obra especial {eq.serial}"},
+                ],
+            )
+
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="TALLER",
+        accion="PREPARACION_ANULADA",
+        entidad_id=prep.id,
+        datos_nuevos={
+            "serial": eq.serial if eq else "",
+            "monto_revertido_usd": redondear_usd(monto) if estaba_aplicada else 0.0,
+            "motivo": prep.motivo_anulacion,
+        },
+    )
+    bd.commit()
+    bd.refresh(prep)
+    return _serializar_preparacion_detalle(prep)

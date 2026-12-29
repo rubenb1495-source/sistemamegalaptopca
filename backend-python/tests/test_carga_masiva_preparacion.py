@@ -385,7 +385,7 @@ def test_carga_masiva_precio_especial_preparacion(entorno):
         [
             {
                 "Fecha": "2026-12-24",
-                "Tecnico": "Técnico Preparación",
+                "Tecnico": "Luis Técnico",
                 "Marca": "Dell",
                 "Modelo": "Latitude 3190",
                 "Serial": "SN-DELL-3190-OK",
@@ -426,12 +426,26 @@ def test_carga_masiva_precio_especial_preparacion(entorno):
 
         eq = bd.query(Equipo).filter(Equipo.serial == "SN-DELL-3190-OK").first()
         assert eq is not None
-        assert Decimal(eq.comision_preparacion_usd) == Decimal("8.50")
+        assert Decimal(eq.comision_preparacion_usd) == Decimal("0.00")
         prep = bd.query(Preparacion).filter(Preparacion.equipo_id == eq.id).order_by(Preparacion.id.desc()).first()
         assert prep is not None
         assert prep.tipo == "ESPECIAL"
+        assert prep.aprobada_especial is False
         assert Decimal(prep.pago_tecnico_usd) == Decimal("8.50")
         assert "Reparación de bisagra" in prep.nota
+        prep_id = prep.id
+
+    hdr_admin = _login(cliente, "admin", "MegaLaptop2026!")
+    r_apr = cliente.patch(
+        f"/api/taller/preparaciones/{prep_id}/aprobar-especial",
+        headers=hdr_admin,
+        json={"aprobada": True},
+    )
+    assert r_apr.status_code == 200, r_apr.text
+    with Sesion() as bd:
+        eq = bd.query(Equipo).filter(Equipo.serial == "SN-DELL-3190-OK").first()
+        assert eq is not None
+        assert Decimal(eq.comision_preparacion_usd) == Decimal("8.50")
 
 
 def test_buscar_pantalla_y_almacen_sin_tildes():
@@ -472,7 +486,7 @@ def test_bloqueo_antiduplicado_correccion_y_desglose(entorno):
         [
             {
                 "Fecha": "2026-12-24",
-                "Tecnico": "Técnico Preparación",
+                "Tecnico": "Luis Técnico",
                 "Marca": "Dell",
                 "Modelo": "Latitude 3190",
                 "Serial": "SN-DELL-3190-OK",

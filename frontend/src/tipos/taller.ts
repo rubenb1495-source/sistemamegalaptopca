@@ -125,6 +125,13 @@ export interface PreparacionRealizadaItem {
   tipo: TipoPreparacion | string;
   resultado: ResultadoPreparacion | string;
   pago_tecnico_usd: number;
+  estado_comision?: string;
+  anulada?: boolean;
+  aprobada_especial?: boolean | null;
+  aprobada_por_id?: number | null;
+  aprobada_por?: string | null;
+  motivo_anulacion?: string;
+  comisionable?: boolean;
   nota: string;
   componentes: ComponentePreparacionItem[];
 }

@@ -74,6 +74,9 @@ interface FilaPreview28 {
   marca_modelo: string;
   fecha: string;
   tecnico: string;
+  tecnico_id?: number | null;
+  tecnico_resuelto?: string | null;
+  tecnico_requiere_mapeo?: boolean;
   windows_os: string;
   licencia_bios: string;
   procesador: string;
@@ -116,6 +119,7 @@ interface RespuestaPreview28 {
   resumen_incidencia: number;
   total_requisiciones_nuevas: number;
   total_pago_tecnico_usd?: number;
+  tecnicos_activos?: { id: number; nombre: string }[];
   filas: FilaPreview28[];
 }
 
@@ -160,6 +164,7 @@ export default function ModalCargaMasivaPreparacion({
   const [archivo, setArchivo] = useState<File | null>(null);
   const [preview, setPreview] = useState<RespuestaPreview28 | null>(null);
   const [correcciones, setCorrecciones] = useState<Record<string, string>>({});
+  const [tecnicosMap, setTecnicosMap] = useState<Record<string, number>>({});
   const [analizando, setAnalizando] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -171,6 +176,7 @@ export default function ModalCargaMasivaPreparacion({
     setArchivo(null);
     setPreview(null);
     setCorrecciones({});
+    setTecnicosMap({});
     setError(null);
     setExito(null);
   };
@@ -182,11 +188,16 @@ export default function ModalCargaMasivaPreparacion({
 
   const analizarArchivo = async (
     file: File,
-    mapaCorrecciones: Record<string, string> = {}
+    mapaCorrecciones: Record<string, string> = {},
+    mapaTecnicos: Record<string, number> = {}
   ) => {
     setArchivo(file);
-    if (Object.keys(mapaCorrecciones).length === 0) {
+    if (
+      Object.keys(mapaCorrecciones).length === 0 &&
+      Object.keys(mapaTecnicos).length === 0
+    ) {
       setCorrecciones({});
+      setTecnicosMap({});
       setPreview(null);
     }
     setError(null);
@@ -197,6 +208,9 @@ export default function ModalCargaMasivaPreparacion({
       formData.append("archivo", file);
       if (Object.keys(mapaCorrecciones).length > 0) {
         formData.append("correcciones_json", JSON.stringify(mapaCorrecciones));
+      }
+      if (Object.keys(mapaTecnicos).length > 0) {
+        formData.append("tecnicos_json", JSON.stringify(mapaTecnicos));
       }
       const token = obtenerToken();
       const resp = await fetch(
@@ -245,6 +259,9 @@ export default function ModalCargaMasivaPreparacion({
       formData.append("archivo", archivo);
       if (Object.keys(correcciones).length > 0) {
         formData.append("correcciones_json", JSON.stringify(correcciones));
+      }
+      if (Object.keys(tecnicosMap).length > 0) {
+        formData.append("tecnicos_json", JSON.stringify(tecnicosMap));
       }
       const token = obtenerToken();
       const resp = await fetch(
@@ -537,7 +554,7 @@ export default function ModalCargaMasivaPreparacion({
                                     if (!activar && archivo) {
                                       const next = { ...correcciones };
                                       delete next[f.serial];
-                                      void analizarArchivo(archivo, next);
+                                      void analizarArchivo(archivo, next, tecnicosMap);
                                     }
                                   }}
                                 />
@@ -560,13 +577,40 @@ export default function ModalCargaMasivaPreparacion({
                                   <button
                                     type="button"
                                     disabled={analizando || !archivo}
-                                    onClick={() => archivo && void analizarArchivo(archivo, correcciones)}
+                                    onClick={() => archivo && void analizarArchivo(archivo, correcciones, tecnicosMap)}
                                     className="rounded-lg bg-amber-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-amber-700 cursor-pointer disabled:opacity-50"
                                   >
                                     Validar corrección
                                   </button>
                                 </div>
                               )}
+                            </div>
+                          )}
+                          {f.tecnico_requiere_mapeo && (preview?.tecnicos_activos?.length ?? 0) > 0 && (
+                            <div className="mt-1.5 space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-1.5">
+                              <p className="text-[10px] font-bold text-amber-900">
+                                Mapear técnico ({f.tecnico || "vacío"}):
+                              </p>
+                              <select
+                                value={tecnicosMap[f.serial] ?? ""}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value);
+                                  if (!val) return;
+                                  const nextMap = { ...tecnicosMap, [f.serial]: val };
+                                  setTecnicosMap(nextMap);
+                                  if (archivo) {
+                                    void analizarArchivo(archivo, correcciones, nextMap);
+                                  }
+                                }}
+                                className="w-full rounded-md border border-amber-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800"
+                              >
+                                <option value="">Seleccionar técnico activo...</option>
+                                {preview?.tecnicos_activos?.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.nombre}
+                                  </option>
+                                ))}
+                              </select>
                             </div>
                           )}
                         </td>

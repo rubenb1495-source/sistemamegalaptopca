@@ -387,7 +387,10 @@ def evaluar_estado_preparacion_previa(bd: Session, equipo: Equipo) -> dict[str, 
     ult_prep = (
         bd.query(Preparacion)
         .options(joinedload(Preparacion.tecnico))
-        .filter(Preparacion.equipo_id == equipo.id)
+        .filter(
+            Preparacion.equipo_id == equipo.id,
+            Preparacion.anulada.is_(False),
+        )
         .order_by(Preparacion.id.desc())
         .first()
     )
@@ -489,11 +492,29 @@ def evaluar_estado_preparacion_previa(bd: Session, equipo: Equipo) -> dict[str, 
     }
 
 
+def _parsear_tecnicos_json(tecnicos_json: str) -> dict[str, int]:
+    if not (tecnicos_json or "").strip():
+        return {}
+    try:
+        raw = json.loads(tecnicos_json)
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, int] = {}
+        for k, v in raw.items():
+            sn = normalizar_serial(str(k))
+            if sn and str(v).strip().isdigit():
+                out[sn] = int(str(v).strip())
+        return out
+    except Exception:
+        return {}
+
+
 def _analizar_lote_preparacion(
     bd: Session,
     filas_crudas: list[tuple[int, dict[str, str]]],
     incluir_costos: bool,
     correcciones_map: dict[str, str] | None = None,
+    tecnicos_map: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     sucursales = (
         bd.query(Sucursal)
@@ -501,6 +522,15 @@ def _analizar_lote_preparacion(
         .order_by(Sucursal.id.asc())
         .all()
     )
+    tecnicos_activos_objs = (
+        bd.query(Usuario)
+        .filter(Usuario.rol == RolUsuario.TECNICO.value, Usuario.activo.is_(True))
+        .order_by(Usuario.nombre.asc())
+        .all()
+    )
+    tecnicos_por_id = {u.id: u for u in tecnicos_activos_objs}
+    tecnicos_activos_lista = [{"id": u.id, "nombre": u.nombre} for u in tecnicos_activos_objs]
+    mapa_tec = tecnicos_map or {}
     articulos = (
         bd.query(CatalogoArticulo)
         .options(joinedload(CatalogoArticulo.precios))
@@ -650,7 +680,28 @@ def _analizar_lote_preparacion(
         marca = raw.get("marca", "")
         modelo = raw.get("modelo", "")
         marca_modelo = f"{marca} {modelo}".strip() or (equipo.modelo if equipo else "")
-        tecnico_nombre = raw.get("tecnico", "")
+        tecnico_nombre = raw.get("tecnico", "").strip()
+
+        # Validación estricta de técnico (SIN fallback silencioso al primer técnico activo)
+        tec_resuelto_obj: Usuario | None = None
+        tec_id_mapeado = mapa_tec.get(serial_norm) or (
+            mapa_tec.get(serial_sistema_norm) if serial_sistema_norm else None
+        )
+        if tec_id_mapeado and tec_id_mapeado in tecnicos_por_id:
+            tec_resuelto_obj = tecnicos_por_id[tec_id_mapeado]
+        elif tecnico_nombre:
+            tn_clean = _quitar_tildes(tecnico_nombre).lower()
+            for u_tec in tecnicos_activos_objs:
+                un_clean = _quitar_tildes(u_tec.nombre or "").lower()
+                if tn_clean == un_clean or tn_clean in un_clean or un_clean in tn_clean:
+                    tec_resuelto_obj = u_tec
+                    break
+        tecnico_requiere_mapeo = tec_resuelto_obj is None
+        if tecnico_requiere_mapeo:
+            errores.append(
+                f"Técnico '{tecnico_nombre or '(vacío)'}' no coincide con ningún técnico activo. "
+                "Selecciona el técnico correcto antes de confirmar."
+            )
         windows_os = raw.get("windows", "")
         licencia_bios = raw.get("licencia_bios", "")
         procesador = raw.get("procesador", "")
@@ -748,6 +799,9 @@ def _analizar_lote_preparacion(
                 "marca_modelo": marca_modelo,
                 "fecha": raw.get("fecha", ""),
                 "tecnico": tecnico_nombre,
+                "tecnico_id": tec_resuelto_obj.id if tec_resuelto_obj else None,
+                "tecnico_resuelto": tec_resuelto_obj.nombre if tec_resuelto_obj else None,
+                "tecnico_requiere_mapeo": tecnico_requiere_mapeo,
                 "windows_os": windows_os,
                 "licencia_bios": licencia_bios,
                 "procesador": procesador,
@@ -799,6 +853,7 @@ def _analizar_lote_preparacion(
         "resumen_incidencia": resumen_incidencia,
         "total_requisiciones_nuevas": total_requisiciones_nuevas,
         "total_pago_tecnico_usd": _r2(total_pago_tecnico),
+        "tecnicos_activos": tecnicos_activos_lista,
         "filas": filas_out,
     }
 
@@ -937,6 +992,7 @@ def descargar_plantilla_preparacion_28(
 async def preview_carga_masiva_preparacion(
     archivo: UploadFile = File(...),
     correcciones_json: str = Form(default=""),
+    tecnicos_json: str = Form(default=""),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PREPARACION_MASIVA)),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
@@ -946,8 +1002,13 @@ async def preview_carga_masiva_preparacion(
     if not filas:
         raise HTTPException(status_code=400, detail="El archivo no contiene filas de datos.")
     corr_map = _parsear_correcciones_json(correcciones_json)
+    tec_map = _parsear_tecnicos_json(tecnicos_json)
     analisis = _analizar_lote_preparacion(
-        bd, filas, puede_ver_costos(usuario_actual.rol), correcciones_map=corr_map
+        bd,
+        filas,
+        puede_ver_costos(usuario_actual.rol),
+        correcciones_map=corr_map,
+        tecnicos_map=tec_map,
     )
     analisis["nombre_archivo"] = archivo.filename or "preparacion.csv"
     return _limpiar_campos_internos(analisis)
@@ -957,6 +1018,7 @@ async def preview_carga_masiva_preparacion(
 async def confirmar_carga_masiva_preparacion(
     archivo: UploadFile = File(...),
     correcciones_json: str = Form(default=""),
+    tecnicos_json: str = Form(default=""),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PREPARACION_MASIVA)),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
@@ -972,7 +1034,14 @@ async def confirmar_carga_masiva_preparacion(
         raise HTTPException(status_code=400, detail="El archivo no contiene filas de datos.")
 
     corr_map = _parsear_correcciones_json(correcciones_json)
-    analisis = _analizar_lote_preparacion(bd, filas, incluir_costos=True, correcciones_map=corr_map)
+    tec_map = _parsear_tecnicos_json(tecnicos_json)
+    analisis = _analizar_lote_preparacion(
+        bd,
+        filas,
+        incluir_costos=True,
+        correcciones_map=corr_map,
+        tecnicos_map=tec_map,
+    )
     if analisis["errores_count"] > 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1057,16 +1126,19 @@ async def confirmar_carga_masiva_preparacion(
                 )
 
             # Sumar comisión de preparación:
+            # - En ESPECIAL: queda pendiente de aprobación de Dirección/Admin (no suma al costo ni a comisiones hasta aprobar)
             # - En CORRECCION sin precio especial: $0.00 (evita doble pago al técnico)
-            # - En REPREP_DEVOLUCION / REPREP_DESGLOSE o ESPECIAL: suma pago_prep_fila
+            # - En REPREP_DEVOLUCION / REPREP_DESGLOSE: suma pago_prep_fila
             # - En NUEVA estándar: $1.00
             raw_pago = f.get("pago_tecnico_usd")
             pago_prep_fila = _q2(Decimal(str(raw_pago if raw_pago is not None else "1.00")))
             es_especial = f.get("tipo_preparacion") == "ESPECIAL"
             tipo_carga_fila = f.get("tipo_carga") or "NUEVA"
-            if tipo_carga_fila == "CORRECCION":
-                comision_nueva = pago_prep_fila if pago_prep_fila > Decimal("0.00") else Decimal("0.00")
-            elif es_especial or tipo_carga_fila in ("REPREP_DEVOLUCION", "REPREP_DESGLOSE"):
+            if es_especial:
+                comision_nueva = Decimal("0.00")
+            elif tipo_carga_fila == "CORRECCION":
+                comision_nueva = Decimal("0.00")
+            elif tipo_carga_fila in ("REPREP_DEVOLUCION", "REPREP_DESGLOSE"):
                 comision_nueva = pago_prep_fila
             else:
                 comision_nueva = (
@@ -1191,20 +1263,8 @@ async def confirmar_carga_masiva_preparacion(
             # Registrar Preparacion y MovimientoInventario del equipo para trazabilidad completa
             from app.modelos_taller import Preparacion, ResultadoPreparacion, TipoPreparacion
 
-            tec_nom = (f.get("tecnico") or "").strip()
-            tec_obj = (
-                bd.query(Usuario).filter(Usuario.nombre.ilike(f"%{tec_nom}%")).first()
-                if tec_nom
-                else None
-            )
-            if tec_obj is None:
-                tec_obj = (
-                    bd.query(Usuario)
-                    .filter(Usuario.rol == RolUsuario.TECNICO.value, Usuario.activo.is_(True))
-                    .order_by(Usuario.id.asc())
-                    .first()
-                )
-            tec_id_final = tec_obj.id if tec_obj else usuario_actual.id
+            tec_nom = (f.get("tecnico_resuelto") or f.get("tecnico") or "").strip()
+            tec_id_final = int(f["tecnico_id"])
             res_prep = (
                 ResultadoPreparacion.HOSPITAL.value
                 if f["estado_destino"] == EstadoEquipo.POR_INCIDENCIA.value
@@ -1223,6 +1283,10 @@ async def confirmar_carga_masiva_preparacion(
                     pago_tecnico_usd=pago_prep_fila,
                     resultado=res_prep,
                     nota=nota_hist[:500],
+                    estado_comision="PENDIENTE",
+                    anulada=False,
+                    aprobada_especial=False if es_especial else None,
+                    aprobada_por_id=None,
                 )
             )
             bd.add(
@@ -1232,7 +1296,7 @@ async def confirmar_carga_masiva_preparacion(
                     equipo_id=eq.id,
                     sucursal_id=eq.ubicacion_id,
                     cantidad=0,
-                    costo_unitario_usd=costo_comps_fila,
+                    costo_unitario_usd=_q2(costo_comps_fila + comision_nueva),
                     documento_ref="CARGA-MASIVA-PREP",
                     motivo=f"Preparación técnica (Carga Masiva) por {tec_nom or usuario_actual.nombre} -> {eq.estado}",
                     usuario_id=tec_id_final,

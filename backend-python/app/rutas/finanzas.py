@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
-from sqlalchemy import extract, func
+from sqlalchemy import extract, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
@@ -902,12 +902,18 @@ def calcular_reporte_comisiones(
                 mapa_dev.get(vta.asesor_id, Decimal("0")) + dif,
             )
 
-    # Preparaciones y servicios técnicos del mes
+    # Preparaciones y servicios técnicos del mes (excluye anuladas y especiales sin aprobar)
     preparaciones = (
         bd.query(Preparacion)
         .filter(
             extract("month", Preparacion.fecha) == mes,
             extract("year", Preparacion.fecha) == anio,
+            Preparacion.anulada.is_(False),
+            or_(
+                Preparacion.tipo != "ESPECIAL",
+                Preparacion.aprobada_especial.is_(None),
+                Preparacion.aprobada_especial.is_(True),
+            ),
         )
         .all()
     )
@@ -1334,6 +1340,12 @@ def obtener_reporte_comisiones_avanzado(
             .filter(
                 Preparacion.fecha >= f_inicio,
                 Preparacion.fecha <= f_fin,
+                Preparacion.anulada.is_(False),
+                or_(
+                    Preparacion.tipo != "ESPECIAL",
+                    Preparacion.aprobada_especial.is_(None),
+                    Preparacion.aprobada_especial.is_(True),
+                ),
             )
         )
         if personal_id is not None:

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  Ban,
   CheckCircle2,
   Cpu,
   DollarSign,
@@ -12,8 +13,10 @@ import {
   Search,
   UserCheck,
   Wrench,
+  XCircle,
 } from "lucide-react";
-import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
+import { usarSesion } from "@/contexto/SesionContexto";
+import { ErrorApi, esRolAdministrativo, formatearUsd, solicitarApi } from "@/servicios/api";
 import type { PreparacionesRealizadasRespuesta } from "@/tipos/taller";
 
 interface Props {
@@ -36,9 +39,13 @@ function hoyIso(): string {
 }
 
 export default function PanelPreparacionesRealizadas({ esTecnico }: Props) {
+  const { usuario } = usarSesion();
+  const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
   const [datos, setDatos] = useState<PreparacionesRealizadasRespuesta | null>(null);
   const [cargando, setCargando] = useState(true);
+  const [procesandoId, setProcesandoId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [exito, setExito] = useState<string | null>(null);
 
   const [tecnicoId, setTecnicoId] = useState<string>("");
   const [desde, setDesde] = useState<string>(primerDiaMesIso());
@@ -72,6 +79,54 @@ export default function PanelPreparacionesRealizadas({ esTecnico }: Props) {
   useEffect(() => {
     void cargar();
   }, [cargar]);
+
+  const aprobarEspecial = async (prepId: number, aprobada: boolean) => {
+    let motivo = "";
+    if (!aprobada) {
+      const respMotivo = window.prompt("Motivo del rechazo de esta preparación especial:", "Monto no autorizado");
+      if (respMotivo === null) return;
+      motivo = respMotivo.trim() || "Rechazada por Dirección/Administración";
+    }
+    setProcesandoId(prepId);
+    setError(null);
+    setExito(null);
+    try {
+      await solicitarApi(`/api/taller/preparaciones/${prepId}/aprobar-especial`, {
+        method: "PATCH",
+        body: JSON.stringify({ aprobada, motivo }),
+      });
+      setExito(
+        aprobada
+          ? `Preparación especial #${prepId} aprobada, sumada al costo y acreditada en comisiones.`
+          : `Preparación especial #${prepId} rechazada y excluida de comisiones.`
+      );
+      await cargar();
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "No se pudo actualizar la aprobación.");
+    } finally {
+      setProcesandoId(null);
+    }
+  };
+
+  const anularPreparacion = async (prepId: number) => {
+    const respMotivo = window.prompt("Indica el motivo para anular esta preparación (mín. 4 caracteres):");
+    if (!respMotivo || respMotivo.trim().length < 4) return;
+    setProcesandoId(prepId);
+    setError(null);
+    setExito(null);
+    try {
+      await solicitarApi(`/api/taller/preparaciones/${prepId}/anular`, {
+        method: "PATCH",
+        body: JSON.stringify({ motivo: respMotivo.trim() }),
+      });
+      setExito(`Preparación #${prepId} anulada y revertida de costo/comisiones.`);
+      await cargar();
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "No se pudo anular la preparación.");
+    } finally {
+      setProcesandoId(null);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -141,6 +196,12 @@ export default function PanelPreparacionesRealizadas({ esTecnico }: Props) {
         <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{error}</span>
+        </div>
+      )}
+      {exito && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 font-semibold">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{exito}</span>
         </div>
       )}
 
@@ -247,11 +308,14 @@ export default function PanelPreparacionesRealizadas({ esTecnico }: Props) {
                   <th className="px-4 py-3">Resultado</th>
                   <th className="px-4 py-3">Nota</th>
                   <th className="px-4 py-3 text-right">Comisión</th>
+                  {esAdmin && <th className="px-4 py-3 text-right">Gestión</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {datos.elementos.map((p) => (
-                  <tr key={p.id} className="hover:bg-slate-50/70">
+                {datos.elementos.map((p) => {
+                  const esPendEsp = p.tipo === "ESPECIAL" && p.aprobada_especial === false && !p.anulada;
+                  return (
+                  <tr key={p.id} className={p.anulada ? "bg-slate-50/70 opacity-65" : "hover:bg-slate-50/70"}>
                     <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-700">
                       {p.fecha}
                     </td>
@@ -319,11 +383,65 @@ export default function PanelPreparacionesRealizadas({ esTecnico }: Props) {
                     <td className="max-w-[200px] truncate px-4 py-3 text-slate-600" title={p.nota}>
                       {p.nota || "—"}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right font-bold text-emerald-700 tabular-nums">
-                      {formatearUsd(p.pago_tecnico_usd)}
+                    <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
+                      <div className={`font-bold ${p.anulada ? "line-through text-slate-400" : esPendEsp ? "text-amber-700" : "text-emerald-700"}`}>
+                        {formatearUsd(p.pago_tecnico_usd)}
+                      </div>
+                      {p.anulada ? (
+                        <span className="inline-block rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                          ANULADA
+                        </span>
+                      ) : esPendEsp ? (
+                        <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          Especial · Pend. Aprob.
+                        </span>
+                      ) : p.tipo === "ESPECIAL" && p.aprobada_especial ? (
+                        <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                          Especial · Aprobada
+                        </span>
+                      ) : null}
                     </td>
+                    {esAdmin && (
+                      <td className="whitespace-nowrap px-4 py-3 text-right space-x-1">
+                        {esPendEsp && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={procesandoId === p.id}
+                              onClick={() => void aprobarEspecial(p.id, true)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2 py-1 text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="h-3 w-3" />
+                              Aprobar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={procesandoId === p.id}
+                              onClick={() => void aprobarEspecial(p.id, false)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-600 hover:text-white px-2 py-1 text-[11px] font-bold text-rose-700 cursor-pointer disabled:opacity-50"
+                            >
+                              <XCircle className="h-3 w-3" />
+                              Rechazar
+                            </button>
+                          </>
+                        )}
+                        {!p.anulada && (
+                          <button
+                            type="button"
+                            disabled={procesandoId === p.id}
+                            onClick={() => void anularPreparacion(p.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-800 hover:text-white px-2 py-1 text-[11px] font-bold text-slate-600 cursor-pointer disabled:opacity-50"
+                            title="Anular preparación y revertir costo/comisión"
+                          >
+                            <Ban className="h-3 w-3" />
+                            Anular
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
