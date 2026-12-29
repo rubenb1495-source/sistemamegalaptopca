@@ -13,7 +13,9 @@ import {
   QrCode,
   RotateCcw,
 } from "lucide-react";
-import { descargarPdfApi, ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
+import { descargarPdfApi, ErrorApi, formatearUsd, solicitarApi, URL_BASE_API } from "@/servicios/api";
+
+const CLAVE_SESION_LOCAL = "MegaLaptop_escaner_sesion_codigo";
 
 interface LookupCompResp {
   tipo: "comp";
@@ -54,6 +56,34 @@ export default function VistaQrComponenteMovil() {
   const [procesando, setProcesando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
+  const [sesionPc, setSesionPc] = useState<string>("");
+  const [enviadoPc, setEnviadoPc] = useState<boolean>(false);
+
+  const enviarAPc = useCallback(async (codigoSes: string, codSku: string) => {
+    if (!codigoSes || !codSku) return;
+    try {
+      const resp = await fetch(
+        `${URL_BASE_API}/api/ventas/escaner-sesion/${encodeURIComponent(codigoSes)}/enviar`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ serial: codSku }),
+        }
+      );
+      if (resp.ok) setEnviadoPc(true);
+    } catch {
+      // Silencioso
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !sku) return;
+    const guardada = (window.localStorage.getItem(CLAVE_SESION_LOCAL) || "").trim().toUpperCase();
+    if (guardada) {
+      setSesionPc(guardada);
+      void enviarAPc(guardada, sku);
+    }
+  }, [sku, enviarAPc]);
 
   // Préstamo rápido
   const [sedeId, setSedeId] = useState<number>(1);
@@ -166,6 +196,23 @@ export default function VistaQrComponenteMovil() {
             MEGALAPTOP QR
           </span>
         </div>
+
+        {sesionPc && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-900 flex items-center justify-between gap-2">
+            <span className="font-bold">
+              {enviadoPc
+                ? `✅ Enviado a tu PC Windows (${sesionPc})`
+                : `Conectado a PC (${sesionPc})...`}
+            </span>
+            <button
+              type="button"
+              onClick={() => void enviarAPc(sesionPc, sku)}
+              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+            >
+              Reenviar
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
