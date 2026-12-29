@@ -346,28 +346,68 @@ if ($AutoTest) {
         $obs = (Read-Host "  Observaciones adicionales (Enter = ninguna)").Trim()
     }
 
-    # 6. Precio Especial de Preparacion / Reparaciones Adicionales
+    # 6. Tipo de Preparacion (Normal vs Especial con Reparacion Adicional)
     Write-Host ""
+    Write-Host "5) TIPO DE PREPARACION:" -ForegroundColor Cyan
+    Write-Host "  [0] Preparacion Normal / Estandar (USD 1.00)"
+    Write-Host "  [1] Preparacion ESPECIAL / Reparacion Adicional (indicar monto USD y detalle)"
     $precioEspecial = ""
     $detalleRepAdic = ""
-    $tieneEsp = (Read-Host "5) Se realizo REPARACION ADICIONAL o tiene PRECIO ESPECIAL de preparacion? (S / Enter=No, estandar USD 1.00)").Trim().ToUpper()
-    if ($tieneEsp -eq "S") {
+    $tieneEsp = (Read-Host "Elige opcion (Enter = 0 / Normal, escribe 1 o S para Especial)").Trim().ToUpper()
+    if ($tieneEsp -in @("1", "S", "SI", "ESPECIAL", "E")) {
         while ($true) {
-            $pRaw = (Read-Host "  Monto especial de preparacion en USD (ej. 5, 8.50, 15; Enter=cancelar)").Trim().Replace("$", "").Replace(",", ".")
-            if (-not $pRaw) { break }
+            $pRaw = (Read-Host "  5A) Monto ESPECIAL de preparacion en USD (ej. 2, 5, 8.50; escribe 0 para volver a Normal)").Trim().Replace("$", "").Replace("USD", "").Replace("usd", "").Replace(",", ".").Trim()
+            if (-not $pRaw -or $pRaw -eq "0") {
+                $precioEspecial = ""
+                $detalleRepAdic = ""
+                Write-Host "  -> Se mantiene como Preparacion Normal (USD 1.00)." -ForegroundColor Gray
+                break
+            }
             $numTest = 0.0
             if ([double]::TryParse($pRaw, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$numTest) -and $numTest -gt 0) {
                 $precioEspecial = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, "{0:0.00}", $numTest)
                 break
             }
-            Write-Host "  [!] Monto invalido. Escribe un numero positivo (ej. 5 o 7.50)." -ForegroundColor Red
+            Write-Host "  [!] Monto invalido. Escribe un numero positivo (ej. 2, 5 o 7.50) o 0 para Normal." -ForegroundColor Red
         }
-        $detalleRepAdic = (Read-Host "  Detalle de la reparacion adicional (ej. Reparacion bisagra, cambio de pin de carga, placa)").Trim()
+        if ($precioEspecial) {
+            while ($true) {
+                $dRaw = (Read-Host "  5B) Descripcion de la reparacion adicional (ej. Cambio de bisagra, pin de carga, placa)").Trim()
+                if (-not $dRaw) {
+                    Write-Host "  [!] Debes escribir que reparacion adicional se realizo." -ForegroundColor Red
+                    continue
+                }
+                if ($dRaw -match '^\d+([.,]\d+)?$') {
+                    Write-Host "  [!] Escribe la descripcion del trabajo realizado (no solo un numero; el monto USD $precioEspecial ya quedo guardado)." -ForegroundColor Yellow
+                    continue
+                }
+                $detalleRepAdic = $dRaw
+                break
+            }
+        }
     }
 
     # 7. Serial_Sistema (solo si en el sistema tenia serial distinto o provisional)
     Write-Host ""
     $serialSist = (Read-Host "6) Serial en el sistema SI ES DISTINTO al de placa (ej. SIN-SERIAL-001; Enter = dejar en blanco)").Trim().ToUpper()
+
+    # 8. Resumen antes de guardar
+    Write-Host ""
+    Write-Host "---------------------- RESUMEN ANTES DE GUARDAR ----------------------" -ForegroundColor DarkCyan
+    Write-Host ("  Tecnico   : {0}" -f $tecnico)
+    Write-Host ("  Serial    : {0} ({1} {2})" -f $hw.Serial, $hw.Marca, $hw.Modelo)
+    if ($precioEspecial) {
+        Write-Host ("  Tipo Prep.: ESPECIAL -> USD {0} | Detalle: {1}" -f $precioEspecial, $detalleRepAdic) -ForegroundColor Yellow
+    } else {
+        Write-Host "  Tipo Prep.: NORMAL / ESTANDAR (USD 1.00)" -ForegroundColor Gray
+    }
+    Write-Host ("  Estado    : {0}" -f $(if ($repFalt) { "POR_INCIDENCIA ($repFalt)" } else { "LISTO" }))
+    Write-Host "----------------------------------------------------------------------" -ForegroundColor DarkCyan
+    $confGuardar = (Read-Host "Confirmar y guardar en el CSV? (Enter = SI / N = Cancelar)").Trim().ToUpper()
+    if ($confGuardar -eq "N") {
+        Write-Host "Cancelado por el usuario. No se guardo la fila." -ForegroundColor Yellow
+        exit 0
+    }
 }
 
 # Construir fila exactamente con las 31 columnas oficiales de MegaLaptop
@@ -383,9 +423,21 @@ $valores = @(
 )
 
 $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+$headerLine = ($Columnas -join ",") + "`r`n"
 if (-not (Test-Path $CsvPath)) {
-    $headerLine = ($Columnas -join ",") + "`r`n"
     [System.IO.File]::WriteAllText($CsvPath, $headerLine, $utf8Bom)
+} else {
+    # Si el CSV del dia existia con un encabezado antiguo (<31 columnas), actualizar cabecera sin perder filas
+    $lineasPrev = Get-Content -Path $CsvPath -Encoding UTF8
+    if ($lineasPrev.Count -gt 0 -and ($lineasPrev[0] -notmatch "Precio_Especial_Preparacion_USD")) {
+        $nuevasLineas = @($Columnas -join ",")
+        for ($i = 1; $i -lt $lineasPrev.Count; $i++) {
+            if ($lineasPrev[$i].Trim()) {
+                $nuevasLineas += ($lineasPrev[$i] + ',"","",""')
+            }
+        }
+        [System.IO.File]::WriteAllText($CsvPath, (($nuevasLineas -join "`r`n") + "`r`n"), $utf8Bom)
+    }
 }
 
 $dataLine = (($valores | ForEach-Object { Clean-CsvField $_ }) -join ",") + "`r`n"

@@ -626,6 +626,11 @@ def _analizar_lote_preparacion(
 
         pago_tecnico_dec = precio_especial_dec if precio_especial_dec is not None else Decimal("1.00")
         tipo_preparacion = "ESPECIAL" if (precio_especial_dec is not None or bool(detalle_rep_adic)) else "ESTANDAR"
+        if bool(detalle_rep_adic) and precio_especial_dec is None:
+            errores.append(
+                f"Fila tiene Detalle_Reparacion_Adicional ('{detalle_rep_adic}') pero Precio_Especial_Preparacion_USD está vacío. "
+                "Indica el monto especial en USD para evitar guardarla con $1.00."
+            )
 
         # Control anti-duplicado de preparaciones (NUEVA / REPREP_DEVOLUCION / REPREP_DESGLOSE / CORRECCION / BLOQUEADO_DUPLICADO)
         mapa_corr = correcciones_map or {}

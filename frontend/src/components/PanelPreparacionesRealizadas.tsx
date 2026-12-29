@@ -395,9 +395,9 @@ export default function PanelPreparacionesRealizadas({ esTecnico }: Props) {
                         <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                           Especial · Pend. Aprob.
                         </span>
-                      ) : p.tipo === "ESPECIAL" && p.aprobada_especial ? (
+                      ) : p.tipo === "ESPECIAL" ? (
                         <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                          Especial · Aprobada
+                          Especial{p.aprobada_especial ? " · Aprobada" : ""}
                         </span>
                       ) : null}
                     </td>
