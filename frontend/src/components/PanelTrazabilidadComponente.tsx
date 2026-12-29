@@ -154,6 +154,43 @@ export default function PanelTrazabilidadComponente({
       .slice(0, 8);
   }, [catalogo, busqueda, datos]);
 
+  const sucursalActiva = useMemo(() => {
+    if (!datos || !filtroSucursal) return null;
+    return (
+      datos.stock_por_sucursal.find(
+        (s) => String(s.sucursal_id) === filtroSucursal
+      ) || null
+    );
+  }, [datos, filtroSucursal]);
+
+  const { saldoSedePorId, entradasVista, salidasVista } = useMemo(() => {
+    const mapa = new Map<number, number>();
+    if (!datos) {
+      return { saldoSedePorId: mapa, entradasVista: 0, salidasVista: 0 };
+    }
+    if (!filtroSucursal) {
+      return {
+        saldoSedePorId: mapa,
+        entradasVista: datos.resumen.total_entradas,
+        salidasVista: datos.resumen.total_salidas,
+      };
+    }
+    // Movimientos vienen ordenados DESC desde el backend; recorremos cronológicamente (ASC) para el saldo acumulado real de la sede
+    const movsSedeAsc = [...datos.movimientos]
+      .filter((m) => String(m.sucursal_id || "") === filtroSucursal)
+      .reverse();
+    let saldo = 0;
+    let ent = 0;
+    let sal = 0;
+    for (const m of movsSedeAsc) {
+      saldo += m.cantidad;
+      if (m.cantidad > 0) ent += m.cantidad;
+      else if (m.cantidad < 0) sal += Math.abs(m.cantidad);
+      mapa.set(m.id, saldo);
+    }
+    return { saldoSedePorId: mapa, entradasVista: ent, salidasVista: sal };
+  }, [datos, filtroSucursal]);
+
   const movimientosFiltrados = useMemo(() => {
     if (!datos) return [];
     return datos.movimientos.filter((m) => {
@@ -280,39 +317,58 @@ export default function PanelTrazabilidadComponente({
               </div>
             </div>
 
-            {/* Stock por sede */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-slate-100">
-              {datos.stock_por_sucursal.map((s) => (
-                <div
-                  key={s.sucursal_id}
-                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 flex items-center justify-between"
-                >
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1">
-                      <Building2 className="w-3 h-3 text-[#1F3673]" />
-                      <span className="truncate">{s.sucursal}</span>
-                    </p>
-                  </div>
-                  <span
-                    className={`text-base font-black tabular-nums ${
-                      s.stock > 0 ? "text-[#1F3673]" : "text-slate-400"
+            {/* Stock por sede (clickeables para filtrar Kardex y saldo por tienda) */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-3 border-t border-slate-100">
+              {datos.stock_por_sucursal.map((s) => {
+                const activa = filtroSucursal === String(s.sucursal_id);
+                return (
+                  <button
+                    key={s.sucursal_id}
+                    type="button"
+                    onClick={() =>
+                      setFiltroSucursal((prev) =>
+                        prev === String(s.sucursal_id) ? "" : String(s.sucursal_id)
+                      )
+                    }
+                    title={`Click para ${activa ? "ver todas las sedes" : `filtrar Kardex de ${s.sucursal}`}`}
+                    className={`rounded-xl border p-3 flex items-center justify-between text-left transition-all cursor-pointer ${
+                      activa
+                        ? "border-[#0FA8E0] bg-sky-50 ring-2 ring-[#0FA8E0]/30"
+                        : "border-slate-200 bg-slate-50/70 hover:border-[#0FA8E0]/60 hover:bg-sky-50/40"
                     }`}
                   >
-                    {s.stock}
-                  </span>
-                </div>
-              ))}
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1">
+                        <Building2 className={`w-3 h-3 shrink-0 ${activa ? "text-[#0FA8E0]" : "text-[#1F3673]"}`} />
+                        <span className="truncate">{s.sucursal}</span>
+                      </p>
+                      <p className="text-[10px] font-semibold text-[#0FA8E0] mt-0.5">
+                        {activa ? "Filtrando esta sede" : "Click para filtrar"}
+                      </p>
+                    </div>
+                    <span
+                      className={`text-base font-black tabular-nums ml-2 ${
+                        s.stock > 0 ? "text-[#1F3673]" : "text-slate-400"
+                      }`}
+                    >
+                      {s.stock}
+                    </span>
+                  </button>
+                );
+              })}
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs flex items-center justify-between">
                 <span className="font-bold text-emerald-800 flex items-center gap-1">
-                  <ArrowUpCircle className="w-3.5 h-3.5" /> Entradas
+                  <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{sucursalActiva ? "Entradas sede" : "Entradas"}</span>
                 </span>
-                <span className="font-black text-emerald-800">+{datos.resumen.total_entradas}</span>
+                <span className="font-black text-emerald-800 tabular-nums">+{entradasVista}</span>
               </div>
               <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3 text-xs flex items-center justify-between">
                 <span className="font-bold text-rose-800 flex items-center gap-1">
-                  <ArrowDownCircle className="w-3.5 h-3.5" /> Salidas
+                  <ArrowDownCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{sucursalActiva ? "Salidas sede" : "Salidas"}</span>
                 </span>
-                <span className="font-black text-rose-800">-{datos.resumen.total_salidas}</span>
+                <span className="font-black text-rose-800 tabular-nums">-{salidasVista}</span>
               </div>
             </div>
           </div>
@@ -323,6 +379,11 @@ export default function PanelTrazabilidadComponente({
               <h3 className="text-sm font-bold text-[#152652] flex items-center gap-1.5">
                 <History className="w-4 h-4 text-[#0FA8E0]" />
                 Kardex de Movimientos ({movimientosFiltrados.length})
+                {sucursalActiva && (
+                  <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-[#1F3673]">
+                    {sucursalActiva.sucursal} · Stock: {sucursalActiva.stock}
+                  </span>
+                )}
               </h3>
               <div className="flex flex-wrap gap-2">
                 <select
@@ -367,7 +428,9 @@ export default function PanelTrazabilidadComponente({
                       <th className="px-4 py-2.5">Sede / Almacén</th>
                       <th className="px-4 py-2.5">Documento / Motivo</th>
                       <th className="px-4 py-2.5 text-right">Cant.</th>
-                      <th className="px-4 py-2.5 text-right">Saldo</th>
+                      <th className="px-4 py-2.5 text-right">
+                        {sucursalActiva ? "Saldo Sede" : "Saldo Global"}
+                      </th>
                       <th className="px-4 py-2.5">Responsable</th>
                     </tr>
                   </thead>
@@ -407,7 +470,9 @@ export default function PanelTrazabilidadComponente({
                           {m.cantidad > 0 ? `+${m.cantidad}` : m.cantidad}
                         </td>
                         <td className="px-4 py-2.5 text-right font-bold text-slate-900 tabular-nums">
-                          {m.saldo_despues}
+                          {sucursalActiva
+                            ? saldoSedePorId.get(m.id) ?? m.saldo_despues
+                            : m.saldo_despues}
                         </td>
                         <td className="px-4 py-2.5 text-slate-600">{m.usuario}</td>
                       </tr>
