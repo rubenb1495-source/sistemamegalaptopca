@@ -48,6 +48,7 @@ import LogoMarca from "@/components/LogoMarca";
 import { MARCA_MEGALAPTOP } from "@/config/brand";
 import ModalAperturaDiaria from "@/components/ModalAperturaDiaria";
 import EscanerGlobalTopbar from "@/components/EscanerGlobalTopbar";
+import CampanaAlertasOperativas from "@/components/CampanaAlertasOperativas";
 import ModalCambiarClave from "@/components/ModalCambiarClave";
 import PantallaCambioClaveObligatorio from "@/components/PantallaCambioClaveObligatorio";
 import { usarSesion } from "@/contexto/SesionContexto";
@@ -370,6 +371,12 @@ export default function DisenoDashboard({
               usuario.rol === "LIDER" ||
               usuario.rol === "LIDER_VENTAS"
           ),
+        },
+        {
+          href: "/dashboard/alertas",
+          etiqueta: "Centro de Alarmas",
+          icono: <AlertTriangle className="w-4 h-4 shrink-0 text-rose-500" />,
+          visible: true,
         },
         {
           href: "/dashboard/logistica/trazabilidad",
@@ -816,8 +823,9 @@ export default function DisenoDashboard({
               </button>
             </div>
 
-            {/* Derecha: Escáner QR + Acción Rápida + En vivo + Instalar PWA + Sucursal + Perfil + Campanita de Alertas */}
+            {/* Derecha: Escáner QR + Campana Alarmas + Acción Rápida + En vivo + Instalar PWA + Sucursal + Perfil */}
             <div className="flex items-center gap-2 text-xs ml-auto">
+              <CampanaAlertasOperativas />
               <EscanerGlobalTopbar />
               <div className="relative">
                 <button

@@ -1262,9 +1262,26 @@ export default function PaginaPrestamosInventario() {
                         <strong>Pendiente: {it.cantidad_pendiente}</strong>
                       </p>
                     </div>
-                    <span className="text-[11px] font-semibold text-slate-600">
-                      {it.estado_devolucion || it.estado_entrega}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        {it.estado_devolucion || it.estado_entrega}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void descargarPdfApi(
+                            it.tipo_item === "EQUIPO"
+                              ? `/api/qr/equipo/${encodeURIComponent(it.serial)}/etiqueta-pdf`
+                              : `/api/qr/componente/${encodeURIComponent(it.sku)}/etiqueta-pdf?copias=${it.cantidad_prestada}`,
+                            `QR_${it.serial || it.sku}.pdf`
+                          )
+                        }
+                        title="Imprimir Etiqueta QR"
+                        className="px-2 py-1 rounded-lg bg-[#1F3673] hover:bg-[#152652] text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        Imprimir QR
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

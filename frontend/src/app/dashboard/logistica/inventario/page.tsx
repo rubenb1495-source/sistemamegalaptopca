@@ -262,8 +262,9 @@ export default function PaginaInventario() {
     const copias = Math.min(100, Math.max(1, parseInt(respCopias, 10) || 1));
     setError(null);
     try {
+      const fmtQr = formato === "carta" ? "CARTA_GRID" : "TERMICA_50X25";
       await abrirPdfEnPestanaApi(
-        `/api/inventario/articulos/${articuloId}/etiqueta-pdf?formato=${formato}&copias=${copias}`
+        `/api/qr/componente/${encodeURIComponent(sku)}/etiqueta-pdf?formato=${fmtQr}&copias=${copias}`
       );
     } catch (err) {
       setError(
@@ -307,8 +308,9 @@ export default function PaginaInventario() {
   ) => {
     setError(null);
     try {
+      const fmtQr = formato === "carta" ? "CARTA_GRID" : "TERMICA_50X25";
       await abrirPdfEnPestanaApi(
-        `/api/inventario/equipos/${encodeURIComponent(serial)}/etiqueta-pdf?formato=${formato}&tipo=${tipo}`
+        `/api/qr/equipo/${encodeURIComponent(serial)}/etiqueta-pdf?formato=${fmtQr}`
       );
     } catch (err) {
       setError(
@@ -325,18 +327,33 @@ export default function PaginaInventario() {
   ) => {
     setError(null);
     try {
-      const params = new URLSearchParams();
-      params.set("formato", formato);
-      if (idsEspecificos && idsEspecificos.length > 0) {
-        params.set("ids", idsEspecificos.join(","));
-      } else {
-        if (filtroSucursal) params.set("sucursal_id", filtroSucursal);
-        if (filtroEstado) params.set("estado", filtroEstado);
-        if (busqueda.trim()) params.set("modelo", busqueda.trim());
+      const serialesLote =
+        idsEspecificos && idsEspecificos.length > 0
+          ? equiposVisibles
+              .filter((e) => idsEspecificos.includes(e.id))
+              .map((e) => e.serial)
+          : equiposVisibles.map((e) => e.serial);
+      if (serialesLote.length === 0) {
+        setError("No hay equipos visibles para imprimir etiquetas QR.");
+        return;
       }
-      await abrirPdfEnPestanaApi(
-        `/api/inventario/equipos/etiquetas-lote-pdf?${params.toString()}`
-      );
+      const fmtQr = formato === "carta" ? "CARTA_GRID" : "TERMICA_50X25";
+      const token =
+        typeof window !== "undefined" ? localStorage.getItem("megalaptop_token") : null;
+      const base =
+        process.env.NEXT_PUBLIC_API_URL || "https://megalaptop-api.vercel.app";
+      const resp = await fetch(`${base}/api/qr/etiquetas-masivas-pdf`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ seriales: serialesLote, formato: fmtQr }),
+      });
+      if (!resp.ok) throw new Error("No se pudieron generar las etiquetas QR masivas.");
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener,noreferrer");
     } catch (err) {
       setError(
         err instanceof ErrorApi

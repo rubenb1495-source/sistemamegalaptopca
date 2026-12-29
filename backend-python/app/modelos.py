@@ -187,6 +187,7 @@ class CatalogoArticulo(Base):
     tipo: Mapped[str] = mapped_column(String(20), nullable=False)
     categoria: Mapped[str] = mapped_column(String(100), default="General", nullable=False)
     stock_minimo: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+    codigo_qr: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
     activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 

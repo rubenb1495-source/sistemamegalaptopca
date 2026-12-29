@@ -12,6 +12,7 @@ from sqlalchemy import inspect, text
 from app.base_datos import Base, SesionLocal, motor
 from app.configuracion import configuracion
 from app import modelos_admin as _modelos_admin  # noqa: F401
+from app import modelos_alertas_operativas as _modelos_alertas_operativas  # noqa: F401
 from app import modelos_contabilidad as _modelos_contabilidad  # noqa: F401
 from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
@@ -19,7 +20,7 @@ from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_prestamos_inventario as _modelos_prestamos_inventario  # noqa: F401
 from app import modelos_tabulador as _modelos_tabulador  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, compensaciones_finanzas, componentes_danados, contabilidad, direccion, escaner_etiquetas, estantes_cristal, finanzas, flujo_importacion, garantias_historicas, inventario_exportar, inventario_matriz, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, prestamos_inventario, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, alertas_operativas, apertura, auditoria_inventario, autenticacion, auth_creator, cashea_finanzas, catalogo, cierre_diario, compensaciones_finanzas, componentes_danados, contabilidad, direccion, escaner_etiquetas, estantes_cristal, finanzas, flujo_importacion, garantias_historicas, inventario_exportar, inventario_matriz, lider_comercial, logistica, logistica_avanzada, operaciones, operaciones_rapidas, preparacion_masiva, prestamos_inventario, qr_etiquetas, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, vueltos_y_metas
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -28,6 +29,20 @@ from app.semilla_finanzas import ejecutar_semilla_finanzas
 def asegurar_columnas_compatibles() -> None:
     """Agrega columnas nuevas de forma idempotente en PostgreSQL y SQLite sin perder datos."""
     inspector = inspect(motor)
+    if inspector.has_table("equipos"):
+        cols_eq_qr = {col["name"] for col in inspector.get_columns("equipos")}
+        if "qr_impreso_en" not in cols_eq_qr:
+            with motor.begin() as conexion:
+                conexion.execute(
+                    text("ALTER TABLE equipos ADD COLUMN qr_impreso_en TIMESTAMP WITH TIME ZONE NULL")
+                )
+    if inspector.has_table("catalogo_articulos"):
+        cols_art_qr = {col["name"] for col in inspector.get_columns("catalogo_articulos")}
+        if "codigo_qr" not in cols_art_qr:
+            with motor.begin() as conexion:
+                conexion.execute(
+                    text("ALTER TABLE catalogo_articulos ADD COLUMN codigo_qr VARCHAR(100) NULL")
+                )
     if inspector.has_table("instrumentos_financieros"):
         cols_inst = {col["name"] for col in inspector.get_columns("instrumentos_financieros")}
         for col_n, ddl_n in [
@@ -327,6 +342,20 @@ def asegurar_columnas_compatibles() -> None:
                     conexion.execute(
                         text(f"ALTER TABLE traslados_detalle ADD COLUMN {nombre_col} {ddl_col}")
                     )
+    if inspector.has_table("equipos"):
+        cols_eq_qr = {col["name"] for col in inspector.get_columns("equipos")}
+        if "qr_impreso_en" not in cols_eq_qr:
+            with motor.begin() as conexion:
+                conexion.execute(
+                    text("ALTER TABLE equipos ADD COLUMN qr_impreso_en TIMESTAMP WITH TIME ZONE NULL")
+                )
+    if inspector.has_table("catalogo_articulos"):
+        cols_art_qr = {col["name"] for col in inspector.get_columns("catalogo_articulos")}
+        if "codigo_qr" not in cols_art_qr:
+            with motor.begin() as conexion:
+                conexion.execute(
+                    text("ALTER TABLE catalogo_articulos ADD COLUMN codigo_qr VARCHAR(100) NULL")
+                )
     if inspector.has_table("instrumentos_financieros"):
         columnas_inst = {col["name"] for col in inspector.get_columns("instrumentos_financieros")}
         nuevas_inst = [
@@ -2078,6 +2107,8 @@ app.include_router(finanzas.enrutador_comisiones)
 app.include_router(tesoreria.enrutador)
 app.include_router(direccion.enrutador)
 app.include_router(alertas.enrutador)
+app.include_router(alertas_operativas.enrutador)
+app.include_router(qr_etiquetas.enrutador)
 app.include_router(administracion.enrutador)
 app.include_router(administracion.enrutador_nomina_alias)
 app.include_router(admin_importacion.enrutador)
