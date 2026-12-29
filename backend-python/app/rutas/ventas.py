@@ -765,11 +765,13 @@ def listar_ventas(
     return [serializar_venta(v, incluir_costos) for v in ventas]
 
 
-@enrutador.post("/ventas", status_code=status.HTTP_201_CREATED)
-def crear_venta(
+def _ejecutar_creacion_venta(
     datos: VentaCrearEntrada,
-    usuario_actual: Usuario = Depends(requerir_escritura_operativa),
-    bd: Session = Depends(obtener_bd),
+    usuario_actual: Usuario,
+    bd: Session,
+    *,
+    origen_prestamo_codigo: str | None = None,
+    hacer_commit: bool = True,
 ) -> dict[str, Any]:
     fecha_op = datos.fecha or obtener_fecha_hoy()
     verificar_mes_abierto(bd, fecha_op)
@@ -782,7 +784,7 @@ def crear_venta(
         pagos=datos.pagos,
         recargo_especial=datos.recargo_especial,
         vuelto_usd=datos.vuelto_usd,
-        validar_disponibilidad=True,
+        validar_disponibilidad=(origen_prestamo_codigo is None),
     )
 
     tiene_equipo = any(_es_item_equipo(d) for d in calc["detalles"])
@@ -955,7 +957,20 @@ def crear_venta(
         )
         if det["equipo"] is not None:
             eq = det["equipo"]
+            estado_prev_eq = eq.estado
             eq.estado = EstadoEquipo.VENDIDO.value
+            if origen_prestamo_codigo:
+                from app.modelos_logistica import HistorialProcesoEquipo
+
+                bd.add(
+                    HistorialProcesoEquipo(
+                        equipo_id=eq.id,
+                        estado_anterior=estado_prev_eq,
+                        estado_nuevo=EstadoEquipo.VENDIDO.value,
+                        usuario_id=usuario_actual.id,
+                        nota=f"Conversión de préstamo {origen_prestamo_codigo} a Nota de Venta {numero_venta}",
+                    )
+                )
             bd.add(
                 MovimientoInventario(
                     tipo=TipoMovimientoInventario.VENTA.value,
@@ -965,21 +980,37 @@ def crear_venta(
                     cantidad=-1,
                     costo_unitario_usd=det["costo_total_snapshot_usd"],
                     documento_ref=numero_venta,
-                    motivo=f"Venta {numero_venta}",
+                    motivo=(
+                        f"Venta {numero_venta} (conversión desde préstamo {origen_prestamo_codigo})"
+                        if origen_prestamo_codigo
+                        else f"Venta {numero_venta}"
+                    ),
                     usuario_id=usuario_actual.id,
                 )
             )
         elif det["articulo"] is not None and det["articulo"].tipo != TipoArticulo.SERVICIO.value:
+            # Si proviene de un préstamo activo, el stock físico ya fue descontado al crear el préstamo:
+            # registramos reclasificación con cantidad=0 para trazabilidad sin doble descuento.
+            cant_mov_comp = 0 if origen_prestamo_codigo else -det["cantidad"]
+            motivo_mov_comp = (
+                f"Reclasificación venta {numero_venta} desde préstamo {origen_prestamo_codigo} "
+                f"({det['cantidad']} ud(s) ya descontadas en préstamo)"
+                if origen_prestamo_codigo
+                else (
+                    f"Venta {numero_venta}"
+                    + (" (Obsequio)" if det["precio_promo_usd"] == Decimal("0") else "")
+                )
+            )
             bd.add(
                 MovimientoInventario(
                     tipo=TipoMovimientoInventario.VENTA.value,
                     articulo_id=det["articulo"].id,
                     equipo_id=None,
                     sucursal_id=datos.sucursal_id,
-                    cantidad=-det["cantidad"],
+                    cantidad=cant_mov_comp,
                     costo_unitario_usd=det.get("costo_unitario_kardex_usd", det["costo_total_snapshot_usd"]),
                     documento_ref=numero_venta,
-                    motivo=f"Venta {numero_venta}" + (" (Obsequio)" if det["precio_promo_usd"] == Decimal("0") else ""),
+                    motivo=motivo_mov_comp,
                     usuario_id=usuario_actual.id,
                 )
             )
@@ -1343,7 +1374,10 @@ def crear_venta(
             lineas=lineas_vta,
         )
 
-    bd.commit()
+    if hacer_commit:
+        bd.commit()
+    else:
+        bd.flush()
 
     venta_completa = (
         bd.query(Venta)
@@ -1360,6 +1394,15 @@ def crear_venta(
         .first()
     )
     return serializar_venta(venta_completa, puede_ver_costos(usuario_actual.rol))
+
+
+@enrutador.post("/ventas", status_code=status.HTTP_201_CREATED)
+def crear_venta(
+    datos: VentaCrearEntrada,
+    usuario_actual: Usuario = Depends(requerir_escritura_operativa),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    return _ejecutar_creacion_venta(datos, usuario_actual, bd)
 
 
 @enrutador.get("/ventas/{venta_id}/nota-pdf")

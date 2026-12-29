@@ -60,6 +60,7 @@ class EstadoEquipo(str, Enum):
     LISTO = "LISTO"
     DEFECTUOSO = "DEFECTUOSO"
     RESERVADO = "RESERVADO"
+    EN_PRESTAMO = "EN_PRESTAMO"
     EN_GARANTIA = "EN_GARANTIA"
     POR_INCIDENCIA = "POR_INCIDENCIA"
     HOSPITAL = "HOSPITAL"
@@ -78,6 +79,8 @@ class TipoMovimientoInventario(str, Enum):
     BAJA = "BAJA"
     TALLER = "TALLER"
     VENTA = "VENTA"
+    PRESTAMO_SALIDA = "PRESTAMO_SALIDA"
+    PRESTAMO_DEVOLUCION = "PRESTAMO_DEVOLUCION"
 
 
 class EstadoTraslado(str, Enum):

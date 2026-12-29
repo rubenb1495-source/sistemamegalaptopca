@@ -359,6 +359,19 @@ export default function DisenoDashboard({
           visible: tieneMod("inventario_equipos", true),
         },
         {
+          href: "/dashboard/prestamos",
+          etiqueta: "Préstamos de Equipos",
+          icono: <ClipboardList className="w-4 h-4 shrink-0 text-[#0FA8E0]" />,
+          visible: tieneMod(
+            "prestamos_inventario",
+            esLogistica ||
+              esDirector ||
+              usuario.rol === "ENCARGADO_TIENDA" ||
+              usuario.rol === "LIDER" ||
+              usuario.rol === "LIDER_VENTAS"
+          ),
+        },
+        {
           href: "/dashboard/logistica/trazabilidad",
           etiqueta: "Trazabilidad Serial",
           icono: <ClipboardList className="w-4 h-4 shrink-0" />,
