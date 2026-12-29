@@ -1037,6 +1037,23 @@ def _ejecutar_creacion_venta(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"El serial de parte de pago '{serial_pp}' ya existe en el inventario.",
                 )
+            if len(serial_pp) >= 8:
+                eq_prefijo = (
+                    bd.query(Equipo)
+                    .filter(
+                        Equipo.serial.like(f"{serial_pp}%")
+                        | (Equipo.serial == serial_pp[:11])
+                    )
+                    .first()
+                )
+                if eq_prefijo is not None:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Posible serial duplicado/truncado: '{serial_pp}' coincide con el serial "
+                            f"existente '{eq_prefijo.serial}' ({eq_prefijo.estado}). Verifica el serial completo."
+                        ),
+                    )
             valor_pp_usd = Decimal(p_calc["usd_nominal"] or 0).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             marca_pp = (ent.parte_pago_marca or "").strip()
             modelo_pp = (ent.parte_pago_modelo or "").strip()
@@ -1684,6 +1701,37 @@ def anular_venta(
 
     for p in venta.pagos:
         p.anulado = True
+
+    # Revertir equipos recibidos como 'Equipo como parte de pago' en esta venta para evitar duplicados fantasma
+    compras_pp = (
+        bd.query(Compra)
+        .filter(
+            Compra.origen == OrigenCompra.PARTE_DE_PAGO.value,
+            Compra.factura_orden == venta.numero_venta,
+        )
+        .all()
+    )
+    for cmp_pp in compras_pp:
+        eqs_pp = bd.query(Equipo).filter(Equipo.compra_id == cmp_pp.id).all()
+        for eq_pp in eqs_pp:
+            if eq_pp.estado in (EstadoEquipo.VENDIDO.value, EstadoEquipo.EN_PRESTAMO.value):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"No se puede anular {venta.numero_venta} porque el equipo recibido como parte de pago "
+                        f"'{eq_pp.serial}' ya se encuentra en estado {eq_pp.estado}."
+                    ),
+                )
+            bd.query(MovimientoInventario).filter(MovimientoInventario.equipo_id == eq_pp.id).delete(
+                synchronize_session=False
+            )
+            from app.modelos_logistica import HistorialProcesoEquipo
+
+            bd.query(HistorialProcesoEquipo).filter(HistorialProcesoEquipo.equipo_id == eq_pp.id).delete(
+                synchronize_session=False
+            )
+            bd.delete(eq_pp)
+        bd.delete(cmp_pp)
     for cxc in venta.cuentas_por_cobrar:
         cxc.estado = EstadoCuentaPorCobrar.ANULADA.value
         cxc.saldo_pendiente_usd = Decimal("0")

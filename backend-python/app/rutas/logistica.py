@@ -1384,6 +1384,71 @@ def listar_inventario_equipos(
     return [serializar_equipo(e, incluir_costos) for e in equipos]
 
 
+@enrutador.delete("/inventario/equipos/{equipo_id}")
+def eliminar_equipo_duplicado(
+    equipo_id: int,
+    motivo: str = Query(default="Eliminación de equipo duplicado/fantasma"),
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    from app.modelos_finanzas import VentaDetalle
+    from app.modelos_logistica import HistorialProcesoEquipo
+    from app.modelos_taller import Preparacion
+    from app.rutas.administracion import registrar_auditoria
+
+    eq = bd.query(Equipo).filter(Equipo.id == equipo_id).first()
+    if eq is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Equipo no encontrado.")
+    if eq.estado in (EstadoEquipo.VENDIDO.value, EstadoEquipo.EN_PRESTAMO.value):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se puede eliminar '{eq.serial}' porque está en estado {eq.estado}.",
+        )
+    if bd.query(VentaDetalle.id).filter(VentaDetalle.equipo_id == eq.id).first() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se puede eliminar '{eq.serial}' porque tiene ventas asociadas.",
+        )
+
+    serial_elim = eq.serial
+    modelo_elim = eq.modelo or ""
+    compra_id_eq = eq.compra_id
+
+    bd.query(MovimientoInventario).filter(MovimientoInventario.equipo_id == eq.id).delete(
+        synchronize_session=False
+    )
+    bd.query(HistorialProcesoEquipo).filter(HistorialProcesoEquipo.equipo_id == eq.id).delete(
+        synchronize_session=False
+    )
+    bd.query(Preparacion).filter(Preparacion.equipo_id == eq.id).delete(synchronize_session=False)
+    bd.delete(eq)
+    bd.flush()
+
+    if compra_id_eq is not None:
+        cmp_obj = bd.query(Compra).filter(Compra.id == compra_id_eq).first()
+        if (
+            cmp_obj is not None
+            and cmp_obj.origen == OrigenCompra.PARTE_DE_PAGO.value
+            and bd.query(Equipo.id).filter(Equipo.compra_id == cmp_obj.id).first() is None
+        ):
+            bd.delete(cmp_obj)
+
+    registrar_auditoria(
+        bd,
+        usuario_actual,
+        "ELIMINAR_EQUIPO",
+        "equipos",
+        f"Eliminado equipo #{equipo_id} ({serial_elim} · {modelo_elim}). Motivo: {motivo}",
+    )
+    bd.commit()
+    return {
+        "ok": True,
+        "equipo_id": equipo_id,
+        "serial": serial_elim,
+        "mensaje": f"Equipo duplicado '{serial_elim}' eliminado correctamente del inventario.",
+    }
+
+
 @enrutador.get("/inventario/kardex")
 def consultar_kardex_componentes(
     sucursal_id: int | None = Query(default=None),
