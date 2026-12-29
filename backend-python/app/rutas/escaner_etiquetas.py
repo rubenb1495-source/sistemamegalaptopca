@@ -5,7 +5,7 @@ import secrets
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Literal
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -62,6 +62,9 @@ def _extraer_serial_de_entrada(entrada: str) -> str:
     texto = (entrada or "").strip()
     if not texto:
         return ""
+    m_qr = re.search(r"/q/(?:eq|comp)/([^/?#\s]+)", texto, flags=re.IGNORECASE)
+    if m_qr:
+        return _normalizar_serial(unquote(m_qr.group(1)))
     if "serial=" in texto.lower() or "sku=" in texto.lower():
         try:
             parsed = urlparse(texto)
