@@ -1123,8 +1123,7 @@ def obtener_trazabilidad_componente(
         bd.query(ComponenteDanado)
         .options(
             joinedload(ComponenteDanado.equipo),
-            joinedload(ComponenteDanado.sucursal_origen),
-            joinedload(ComponenteDanado.sucursal_actual),
+            joinedload(ComponenteDanado.sucursal),
         )
         .filter(ComponenteDanado.articulo_id == art.id)
         .order_by(ComponenteDanado.id.desc())
@@ -1136,12 +1135,12 @@ def obtener_trazabilidad_componente(
             "id": d.id,
             "codigo": d.codigo,
             "fecha": d.creado_en.isoformat() if d.creado_en else None,
-            "serial_equipo": d.equipo.serial if d.equipo else None,
+            "serial_equipo": (d.equipo.serial if d.equipo else (d.serial_equipo or None)),
             "cantidad": int(d.cantidad or 1),
-            "origen": d.sucursal_origen.nombre if d.sucursal_origen else "",
-            "ubicacion_actual": d.sucursal_actual.nombre if d.sucursal_actual else "",
+            "origen": d.origen or "",
+            "ubicacion_actual": d.sucursal.nombre if d.sucursal else "",
             "estado": d.estado,
-            "motivo": d.motivo or "",
+            "motivo": d.motivo_falla or "",
         }
         for d in danados
     ]
