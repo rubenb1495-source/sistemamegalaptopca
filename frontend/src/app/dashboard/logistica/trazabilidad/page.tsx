@@ -6,9 +6,11 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Cpu,
   DollarSign,
   Globe2,
   History,
+  Laptop,
   Loader2,
   Package,
   Search,
@@ -17,6 +19,7 @@ import {
   Truck,
   Wrench,
 } from "lucide-react";
+import PanelTrazabilidadComponente from "@/components/PanelTrazabilidadComponente";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
 import { suscribirEscaneoMovil } from "@/lib/escanerBus";
 
@@ -151,6 +154,8 @@ interface TrazabilidadRespuesta {
 }
 
 export default function PaginaTrazabilidadSerial() {
+  const [modoTab, setModoTab] = useState<"EQUIPOS" | "COMPONENTES">("EQUIPOS");
+  const [skuInicial, setSkuInicial] = useState("");
   const [serialInput, setSerialInput] = useState("");
   const [datos, setDatos] = useState<TrazabilidadRespuesta | null>(null);
   const [cargando, setCargando] = useState(false);
@@ -182,7 +187,13 @@ export default function PaginaTrazabilidadSerial() {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const s = params.get("serial");
-    if (s) {
+    const sku = params.get("sku") || params.get("articulo_id");
+    const tabParam = params.get("tab");
+    if (sku || tabParam === "componentes") {
+      setModoTab("COMPONENTES");
+      if (sku) setSkuInicial(sku);
+    } else if (s) {
+      setModoTab("EQUIPOS");
       setSerialInput(s);
       void consultarSerial(s);
     }
@@ -204,17 +215,55 @@ export default function PaginaTrazabilidadSerial() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-black text-[#152652] flex items-center gap-2">
-          <History className="w-6 h-6 text-[#1F3673]" />
-          Trazabilidad Total por Serial (Hoja de Vida del Equipo)
-        </h1>
-        <p className="text-sm text-slate-500">
-          Consulta el historial cronológico completo y el desglose financiero desde la compra
-          internacional hasta venta y post-venta.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-black text-[#152652] flex items-center gap-2">
+            <History className="w-6 h-6 text-[#1F3673]" />
+            Trazabilidad Total (Equipos y Componentes)
+          </h1>
+          <p className="text-sm text-slate-500">
+            Consulta la hoja de vida completa de cualquier equipo por serial o el Kardex y movimientos de cualquier componente/accesorio.
+          </p>
+        </div>
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setModoTab("EQUIPOS")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+              modoTab === "EQUIPOS"
+                ? "bg-[#1F3673] text-white"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <Laptop className="w-3.5 h-3.5" />
+            Equipos (por Serial)
+          </button>
+          <button
+            type="button"
+            onClick={() => setModoTab("COMPONENTES")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+              modoTab === "COMPONENTES"
+                ? "bg-[#0FA8E0] text-white"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5" />
+            Componentes / Accesorios
+          </button>
+        </div>
       </div>
 
+      {modoTab === "COMPONENTES" ? (
+        <PanelTrazabilidadComponente
+          skuInicial={skuInicial}
+          onAbrirSerial={(sn) => {
+            setModoTab("EQUIPOS");
+            setSerialInput(sn);
+            void consultarSerial(sn);
+          }}
+        />
+      ) : (
+        <>
       {/* Buscador por Serial */}
       <form
         onSubmit={manejarSubmit}
@@ -607,6 +656,8 @@ export default function PaginaTrazabilidadSerial() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

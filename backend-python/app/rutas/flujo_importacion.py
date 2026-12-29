@@ -949,3 +949,228 @@ def trazabilidad_total_serial(
         "incidentes_postventa": incidentes,
         "linea_tiempo": linea_tiempo,
     }
+
+
+@enrutador.get("/api/inventario/trazabilidad-componente/{identificador}")
+def obtener_trazabilidad_componente(
+    identificador: str,
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Kardex y trazabilidad total de un componente o accesorio (por ID o SKU):
+    - Stock actual por sede/almacén y saldo global
+    - Compras registradas
+    - Instalaciones en equipos (con serial y modelo)
+    - Componentes dañados / cambios por garantía
+    - Movimientos cronológicos completos con saldo acumulado
+    """
+    from app.modelos import CatalogoPrecio, EstadoSucursal
+    from app.modelos_contabilidad import EquipoComponenteInstalado
+    from app.modelos_logistica import ComponenteDanado, CompraComponente
+
+    raw = (identificador or "").strip()
+    art: CatalogoArticulo | None = None
+    if raw.isdigit():
+        art = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == int(raw)).first()
+    if art is None:
+        art = (
+            bd.query(CatalogoArticulo)
+            .filter(CatalogoArticulo.sku == raw.upper())
+            .first()
+        )
+    if art is None:
+        art = (
+            bd.query(CatalogoArticulo)
+            .filter(CatalogoArticulo.sku.ilike(f"%{raw}%"))
+            .first()
+        )
+    if art is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No existe ningún componente/accesorio con SKU o ID '{raw}'.",
+        )
+
+    incluir_costos = puede_ver_costos(usuario_actual.rol)
+
+    ult_precio = (
+        bd.query(CatalogoPrecio)
+        .filter(CatalogoPrecio.articulo_id == art.id)
+        .order_by(CatalogoPrecio.fecha_vigencia.desc(), CatalogoPrecio.id.desc())
+        .first()
+    )
+
+    sucursales = (
+        bd.query(Sucursal)
+        .filter(Sucursal.estado == EstadoSucursal.ACTIVA.value)
+        .order_by(Sucursal.id.asc())
+        .all()
+    )
+    mapa_suc = {s.id: s.nombre for s in sucursales}
+
+    movs = (
+        bd.query(MovimientoInventario)
+        .options(
+            joinedload(MovimientoInventario.sucursal),
+            joinedload(MovimientoInventario.usuario),
+            joinedload(MovimientoInventario.equipo),
+        )
+        .filter(MovimientoInventario.articulo_id == art.id)
+        .order_by(MovimientoInventario.fecha.asc(), MovimientoInventario.id.asc())
+        .all()
+    )
+
+    stock_por_suc_map: dict[int, int] = {s.id: 0 for s in sucursales}
+    saldo_acum = 0
+    total_entradas = 0
+    total_salidas = 0
+    movimientos_out: list[dict[str, Any]] = []
+    for m in movs:
+        cant = int(m.cantidad or 0)
+        saldo_acum += cant
+        if cant > 0:
+            total_entradas += cant
+        elif cant < 0:
+            total_salidas += abs(cant)
+        if m.sucursal_id is not None:
+            stock_por_suc_map[m.sucursal_id] = stock_por_suc_map.get(m.sucursal_id, 0) + cant
+        item_m: dict[str, Any] = {
+            "id": m.id,
+            "fecha": m.fecha.isoformat() if m.fecha else None,
+            "tipo": m.tipo,
+            "sucursal_id": m.sucursal_id,
+            "sucursal": m.sucursal.nombre if m.sucursal else (mapa_suc.get(m.sucursal_id or 0, "—")),
+            "cantidad": cant,
+            "saldo_despues": saldo_acum,
+            "documento_ref": m.documento_ref or "",
+            "motivo": m.motivo or "",
+            "serial_equipo": m.equipo.serial if m.equipo else None,
+            "usuario": m.usuario.nombre if m.usuario else "Sistema",
+        }
+        if incluir_costos:
+            item_m["costo_unitario_usd"] = _r2(m.costo_unitario_usd or Decimal("0"))
+        movimientos_out.append(item_m)
+
+    movimientos_out.reverse()
+
+    stock_por_sucursal = [
+        {
+            "sucursal_id": s.id,
+            "sucursal": s.nombre,
+            "stock": stock_por_suc_map.get(s.id, 0),
+        }
+        for s in sucursales
+    ]
+
+    # Compras registradas de este componente
+    compras_comp = (
+        bd.query(CompraComponente)
+        .options(joinedload(CompraComponente.compra).joinedload(Compra.proveedor))
+        .filter(CompraComponente.articulo_id == art.id)
+        .order_by(CompraComponente.id.desc())
+        .all()
+    )
+    compras_out: list[dict[str, Any]] = []
+    for cc in compras_comp:
+        cmp = cc.compra
+        prov = ""
+        if cmp:
+            prov = (cmp.proveedor_nombre or "").strip() or (cmp.proveedor.nombre if cmp.proveedor else "")
+        item_c: dict[str, Any] = {
+            "compra_id": cc.compra_id,
+            "numero_compra": cmp.numero_compra if cmp else f"Compra #{cc.compra_id}",
+            "fecha": cmp.fecha.isoformat() if (cmp and cmp.fecha) else None,
+            "proveedor": prov,
+            "estado": cmp.estado if cmp else "",
+            "cantidad": int(cc.cantidad or 0),
+            "cantidad_recibida": int(cc.cantidad_recibida or 0),
+        }
+        if incluir_costos:
+            cu = (cc.costo_unitario_usd or Decimal("0")) + (cc.costo_flete_unitario_usd or Decimal("0"))
+            item_c["costo_unitario_usd"] = _r2(cu)
+            item_c["subtotal_usd"] = _r2(cu * Decimal(cc.cantidad or 0))
+        compras_out.append(item_c)
+
+    # Instalaciones en equipos (EquipoComponenteInstalado)
+    insts = (
+        bd.query(EquipoComponenteInstalado)
+        .options(
+            joinedload(EquipoComponenteInstalado.equipo),
+            joinedload(EquipoComponenteInstalado.instalado_por),
+        )
+        .filter(EquipoComponenteInstalado.articulo_id == art.id)
+        .order_by(EquipoComponenteInstalado.id.desc())
+        .limit(100)
+        .all()
+    )
+    instalaciones_out: list[dict[str, Any]] = []
+    for ins in insts:
+        item_i: dict[str, Any] = {
+            "id": ins.id,
+            "fecha": ins.fecha.isoformat() if ins.fecha else None,
+            "equipo_id": ins.equipo_id,
+            "serial": ins.equipo.serial if ins.equipo else None,
+            "modelo": ins.equipo.modelo if ins.equipo else "",
+            "cantidad": int(ins.cantidad or 1),
+            "instalado_por": ins.instalado_por.nombre if ins.instalado_por else "Taller",
+        }
+        if incluir_costos:
+            item_i["costo_total_usd"] = _r2(ins.costo_total_usd or Decimal("0"))
+        instalaciones_out.append(item_i)
+
+    # Componentes dañados / cambios por garantía
+    danados = (
+        bd.query(ComponenteDanado)
+        .options(
+            joinedload(ComponenteDanado.equipo),
+            joinedload(ComponenteDanado.sucursal_origen),
+            joinedload(ComponenteDanado.sucursal_actual),
+        )
+        .filter(ComponenteDanado.articulo_id == art.id)
+        .order_by(ComponenteDanado.id.desc())
+        .limit(50)
+        .all()
+    )
+    danados_out = [
+        {
+            "id": d.id,
+            "codigo": d.codigo,
+            "fecha": d.creado_en.isoformat() if d.creado_en else None,
+            "serial_equipo": d.equipo.serial if d.equipo else None,
+            "cantidad": int(d.cantidad or 1),
+            "origen": d.sucursal_origen.nombre if d.sucursal_origen else "",
+            "ubicacion_actual": d.sucursal_actual.nombre if d.sucursal_actual else "",
+            "estado": d.estado,
+            "motivo": d.motivo or "",
+        }
+        for d in danados
+    ]
+
+    art_info: dict[str, Any] = {
+        "id": art.id,
+        "sku": art.sku,
+        "descripcion": art.descripcion,
+        "tipo": art.tipo,
+        "categoria": art.categoria or "General",
+        "precio_promo_usd": _r2(ult_precio.precio_promo_usd) if ult_precio else 0.0,
+    }
+    if incluir_costos:
+        art_info["costo_referencia_usd"] = (
+            _r2(ult_precio.costo_referencia_usd) if (ult_precio and ult_precio.costo_referencia_usd) else 0.0
+        )
+
+    return {
+        "articulo": art_info,
+        "resumen": {
+            "stock_total": saldo_acum,
+            "total_entradas": total_entradas,
+            "total_salidas": total_salidas,
+            "total_movimientos": len(movimientos_out),
+            "total_danados": sum(int(d["cantidad"]) for d in danados_out),
+        },
+        "stock_por_sucursal": stock_por_sucursal,
+        "compras": compras_out,
+        "instalaciones": instalaciones_out,
+        "danados": danados_out,
+        "movimientos": movimientos_out,
+    }
