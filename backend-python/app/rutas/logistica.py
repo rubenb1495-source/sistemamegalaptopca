@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
@@ -1392,6 +1392,9 @@ def consultar_kardex_componentes(
     busqueda: str | None = Query(default=None),
     q: str | None = Query(default=None),
     solo_con_stock: bool = Query(default=False),
+    fecha_desde: date | None = Query(default=None),
+    fecha_hasta: date | None = Query(default=None),
+    limite: int = Query(default=2000, ge=1, le=10000),
     usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
@@ -1477,15 +1480,25 @@ def consultar_kardex_componentes(
         consulta_movs = consulta_movs.filter(MovimientoInventario.sucursal_id == sucursal_id)
     if articulo_id is not None:
         consulta_movs = consulta_movs.filter(MovimientoInventario.articulo_id == articulo_id)
+    if fecha_desde is not None:
+        consulta_movs = consulta_movs.filter(
+            MovimientoInventario.fecha >= datetime.combine(fecha_desde, time.min, tzinfo=timezone.utc)
+        )
+    if fecha_hasta is not None:
+        consulta_movs = consulta_movs.filter(
+            MovimientoInventario.fecha <= datetime.combine(fecha_hasta, time.max, tzinfo=timezone.utc)
+        )
 
     movimientos = []
-    for m in consulta_movs.order_by(MovimientoInventario.fecha.desc(), MovimientoInventario.id.desc()).limit(100).all():
+    for m in consulta_movs.order_by(MovimientoInventario.fecha.desc(), MovimientoInventario.id.desc()).limit(limite).all():
         item: dict[str, Any] = {
             "id": m.id,
             "fecha": m.fecha.isoformat(),
             "tipo": m.tipo,
+            "articulo_id": m.articulo_id,
             "sku": m.articulo.sku if m.articulo else None,
             "descripcion": m.articulo.descripcion if m.articulo else None,
+            "sucursal_id": m.sucursal_id,
             "sucursal": m.sucursal.nombre if m.sucursal else None,
             "cantidad": m.cantidad,
             "documento_ref": m.documento_ref,

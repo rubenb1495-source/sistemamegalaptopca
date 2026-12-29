@@ -4,8 +4,10 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   ArrowDownCircle,
+  ArrowLeft,
   ArrowUpCircle,
   Building2,
+  Calendar,
   Cpu,
   History,
   Loader2,
@@ -87,6 +89,38 @@ interface TrazabilidadComponenteResp {
   }[];
 }
 
+interface MovimientoMesGlobal {
+  id: number;
+  fecha: string | null;
+  tipo: string;
+  articulo_id: number | null;
+  sku: string | null;
+  descripcion: string | null;
+  sucursal_id: number | null;
+  sucursal: string | null;
+  cantidad: number;
+  documento_ref: string | null;
+  motivo: string | null;
+  usuario: string | null;
+  costo_unitario_usd?: number;
+}
+
+interface KardexGlobalResp {
+  saldos: {
+    sucursal_id: number;
+    sucursal: string;
+  }[];
+  movimientos: MovimientoMesGlobal[];
+}
+
+function obtenerRangoMesActual(): { desde: string; hasta: string } {
+  const hoy = new Date();
+  const y = hoy.getFullYear();
+  const m = String(hoy.getMonth() + 1).padStart(2, "0");
+  const d = String(hoy.getDate()).padStart(2, "0");
+  return { desde: `${y}-${m}-01`, hasta: `${y}-${m}-${d}` };
+}
+
 export default function PanelTrazabilidadComponente({
   skuInicial = "",
   onAbrirSerial,
@@ -94,6 +128,7 @@ export default function PanelTrazabilidadComponente({
   skuInicial?: string;
   onAbrirSerial?: (serial: string) => void;
 }) {
+  const rangoInicial = useMemo(() => obtenerRangoMesActual(), []);
   const [catalogo, setCatalogo] = useState<ArticuloCatalogo[]>([]);
   const [busqueda, setBusqueda] = useState(skuInicial);
   const [filtroSucursal, setFiltroSucursal] = useState("");
@@ -102,6 +137,16 @@ export default function PanelTrazabilidadComponente({
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Vista global de movimientos del mes (todos los componentes)
+  const [fechaDesde, setFechaDesde] = useState(rangoInicial.desde);
+  const [fechaHasta, setFechaHasta] = useState(rangoInicial.hasta);
+  const [movsMes, setMovsMes] = useState<MovimientoMesGlobal[]>([]);
+  const [sedesMes, setSedesMes] = useState<{ id: number; nombre: string }[]>([]);
+  const [cargandoMes, setCargandoMes] = useState(false);
+  const [filtroMesSede, setFiltroMesSede] = useState("");
+  const [filtroMesTipo, setFiltroMesTipo] = useState("");
+  const [filtroMesTexto, setFiltroMesTexto] = useState("");
+
   useEffect(() => {
     void solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=1000")
       .then((res) =>
@@ -109,6 +154,62 @@ export default function PanelTrazabilidadComponente({
       )
       .catch(() => setCatalogo([]));
   }, []);
+
+  const cargarMovimientosMes = useCallback(async (desde: string, hasta: string) => {
+    setCargandoMes(true);
+    try {
+      const qs = new URLSearchParams({ limite: "5000" });
+      if (desde) qs.set("fecha_desde", desde);
+      if (hasta) qs.set("fecha_hasta", hasta);
+      const resp = await solicitarApi<KardexGlobalResp>(
+        `/api/logistica/inventario/kardex?${qs.toString()}`
+      );
+      setMovsMes(resp.movimientos || []);
+      const mapaSedes = new Map<number, string>();
+      for (const s of resp.saldos || []) {
+        if (s.sucursal_id && s.sucursal) mapaSedes.set(s.sucursal_id, s.sucursal);
+      }
+      for (const m of resp.movimientos || []) {
+        if (m.sucursal_id && m.sucursal) mapaSedes.set(m.sucursal_id, m.sucursal);
+      }
+      setSedesMes(
+        Array.from(mapaSedes.entries())
+          .map(([id, nombre]) => ({ id, nombre }))
+          .sort((a, b) => a.id - b.id)
+      );
+    } catch {
+      setMovsMes([]);
+    } finally {
+      setCargandoMes(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargarMovimientosMes(fechaDesde, fechaHasta);
+  }, [fechaDesde, fechaHasta, cargarMovimientosMes]);
+
+  const movsMesFiltrados = useMemo(() => {
+    const q = filtroMesTexto.trim().toLowerCase();
+    return movsMes.filter((m) => {
+      if (filtroMesSede && String(m.sucursal_id || "") !== filtroMesSede) return false;
+      if (filtroMesTipo && m.tipo !== filtroMesTipo) return false;
+      if (q) {
+        const blob = `${m.sku || ""} ${m.descripcion || ""} ${m.documento_ref || ""} ${m.motivo || ""} ${m.usuario || ""} ${m.sucursal || ""}`.toLowerCase();
+        if (!blob.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [movsMes, filtroMesSede, filtroMesTipo, filtroMesTexto]);
+
+  const resumenMes = useMemo(() => {
+    let entradas = 0;
+    let salidas = 0;
+    for (const m of movsMesFiltrados) {
+      if (m.cantidad > 0) entradas += m.cantidad;
+      else if (m.cantidad < 0) salidas += Math.abs(m.cantidad);
+    }
+    return { total: movsMesFiltrados.length, entradas, salidas };
+  }, [movsMesFiltrados]);
 
   const consultarComponente = useCallback(async (identificador: string) => {
     const limpio = identificador.trim();
@@ -274,6 +375,201 @@ export default function PanelTrazabilidadComponente({
         <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
+        </div>
+      )}
+
+      {datos && (
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => {
+              setDatos(null);
+              setBusqueda("");
+              setError(null);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-[#1F3673] cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Volver a todos los movimientos del mes ({movsMes.length})
+          </button>
+        </div>
+      )}
+
+      {!datos && (
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-black text-[#152652] flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4 text-[#0FA8E0]" />
+                  Todos los Movimientos de Componentes ({resumenMes.total})
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Desde el principio del mes hasta hoy · Haz clic en cualquier SKU para abrir su Kardex individual.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 font-bold text-emerald-800 tabular-nums">
+                  Entradas: +{resumenMes.entradas}
+                </span>
+                <span className="rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-1 font-bold text-rose-800 tabular-nums">
+                  Salidas: -{resumenMes.salidas}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <label className="text-[11px] font-bold text-slate-500">Desde:</label>
+                <input
+                  type="date"
+                  value={fechaDesde}
+                  onChange={(e) => setFechaDesde(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <label className="text-[11px] font-bold text-slate-500">Hasta:</label>
+                <input
+                  type="date"
+                  value={fechaHasta}
+                  onChange={(e) => setFechaHasta(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const r = obtenerRangoMesActual();
+                  setFechaDesde(r.desde);
+                  setFechaHasta(r.hasta);
+                }}
+                className="rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 px-2.5 py-1 text-xs font-bold text-[#1F3673] cursor-pointer"
+              >
+                Todo el mes
+              </button>
+              <select
+                value={filtroMesSede}
+                onChange={(e) => setFiltroMesSede(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold"
+              >
+                <option value="">Todas las tiendas / sedes</option>
+                {sedesMes.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.nombre}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={filtroMesTipo}
+                onChange={(e) => setFiltroMesTipo(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold"
+              >
+                <option value="">Todos los tipos</option>
+                <option value="COMPRA">COMPRA</option>
+                <option value="VENTA">VENTA</option>
+                <option value="TALLER">TALLER / PREP</option>
+                <option value="TRASLADO_SALIDA">TRASLADO_SALIDA</option>
+                <option value="TRASLADO_ENTRADA">TRASLADO_ENTRADA</option>
+                <option value="AJUSTE_POSITIVO">AJUSTE_POSITIVO</option>
+                <option value="AJUSTE_NEGATIVO">AJUSTE_NEGATIVO</option>
+              </select>
+              <input
+                type="text"
+                value={filtroMesTexto}
+                onChange={(e) => setFiltroMesTexto(e.target.value)}
+                placeholder="Filtrar SKU, nota (N-, CN-, TRS-), usuario..."
+                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium"
+              />
+            </div>
+          </div>
+
+          {cargandoMes ? (
+            <div className="p-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-[#0FA8E0]" />
+              Cargando todos los movimientos del mes...
+            </div>
+          ) : movsMesFiltrados.length === 0 ? (
+            <p className="p-8 text-center text-xs text-slate-500">
+              No hay movimientos de componentes en este rango con los filtros seleccionados.
+            </p>
+          ) : (
+            <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase text-slate-500 sticky top-0 z-10">
+                  <tr>
+                    <th className="px-4 py-2.5">Fecha</th>
+                    <th className="px-4 py-2.5">Componente / SKU</th>
+                    <th className="px-4 py-2.5">Tipo</th>
+                    <th className="px-4 py-2.5">Tienda / Sede</th>
+                    <th className="px-4 py-2.5">Documento / Motivo</th>
+                    <th className="px-4 py-2.5 text-right">Cant.</th>
+                    <th className="px-4 py-2.5">Responsable</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {movsMesFiltrados.map((m) => (
+                    <tr key={m.id} className="hover:bg-sky-50/40">
+                      <td className="px-4 py-2 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                        {m.fecha ? m.fecha.slice(0, 16).replace("T", " ") : "—"}
+                      </td>
+                      <td className="px-4 py-2">
+                        {m.articulo_id ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBusqueda(m.sku || String(m.articulo_id));
+                              void consultarComponente(String(m.articulo_id));
+                            }}
+                            className="text-left group cursor-pointer"
+                          >
+                            <div className="font-mono text-[11px] font-bold text-[#1F3673] group-hover:underline">
+                              {m.sku || `#${m.articulo_id}`}
+                            </div>
+                            <div className="text-[11px] text-slate-700">
+                              {m.descripcion || "—"}
+                            </div>
+                          </button>
+                        ) : (
+                          <span className="text-slate-500">{m.descripcion || "—"}</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2 whitespace-nowrap">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            m.cantidad > 0
+                              ? "bg-emerald-100 text-emerald-800"
+                              : m.cantidad < 0
+                              ? "bg-rose-100 text-rose-800"
+                              : "bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {m.tipo}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2 font-semibold text-slate-700 whitespace-nowrap">
+                        {m.sucursal || "—"}
+                      </td>
+                      <td className="px-4 py-2">
+                        <div className="font-mono text-[11px] font-bold text-[#1F3673]">
+                          {m.documento_ref || "—"}
+                        </div>
+                        <div className="text-[11px] text-slate-600">{m.motivo || ""}</div>
+                      </td>
+                      <td
+                        className={`px-4 py-2 text-right font-black tabular-nums whitespace-nowrap ${
+                          m.cantidad > 0 ? "text-emerald-700" : "text-rose-700"
+                        }`}
+                      >
+                        {m.cantidad > 0 ? `+${m.cantidad}` : m.cantidad}
+                      </td>
+                      <td className="px-4 py-2 text-slate-600">{m.usuario || "Sistema"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
