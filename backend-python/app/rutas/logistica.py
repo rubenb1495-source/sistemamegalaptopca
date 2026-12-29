@@ -1392,7 +1392,7 @@ def eliminar_equipo_duplicado(
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     from app.modelos_finanzas import VentaDetalle
-    from app.modelos_logistica import HistorialProcesoEquipo
+    from app.modelos_logistica import AuditoriaInventarioDetalle, HistorialProcesoEquipo
     from app.modelos_taller import Preparacion
     from app.rutas.administracion import registrar_auditoria
 
@@ -1420,6 +1420,9 @@ def eliminar_equipo_duplicado(
     bd.query(HistorialProcesoEquipo).filter(HistorialProcesoEquipo.equipo_id == eq.id).delete(
         synchronize_session=False
     )
+    bd.query(AuditoriaInventarioDetalle).filter(AuditoriaInventarioDetalle.equipo_id == eq.id).update(
+        {"equipo_id": None}, synchronize_session=False
+    )
     bd.query(Preparacion).filter(Preparacion.equipo_id == eq.id).delete(synchronize_session=False)
     bd.delete(eq)
     bd.flush()
@@ -1436,9 +1439,11 @@ def eliminar_equipo_duplicado(
     registrar_auditoria(
         bd,
         usuario_actual,
+        "inventario",
         "ELIMINAR_EQUIPO",
-        "equipos",
-        f"Eliminado equipo #{equipo_id} ({serial_elim} · {modelo_elim}). Motivo: {motivo}",
+        equipo_id,
+        datos_anteriores={"serial": serial_elim, "modelo": modelo_elim},
+        datos_nuevos={"motivo": motivo},
     )
     bd.commit()
     return {
