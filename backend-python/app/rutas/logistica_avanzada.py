@@ -584,6 +584,8 @@ def _ejecutar_ingreso_inventario(
                             fecha=compra.fecha,
                             tipo_movimiento=TipoMovimientoPago.EGRESO.value,
                             tipo_documento="COMPRA",
+                            origen_tipo="COMPRA",
+                            origen_id=compra.id,
                             monto_moneda_origen=monto_p,
                             moneda=inst.moneda,
                             usd_nominal=monto_p,
@@ -879,11 +881,27 @@ def confirmar_recepcion_ingreso(
             )
             recibidos_eq += 1
 
+    from app.rutas.logistica import obtener_bodega
+
     recibidos_comp = 0
+    bodega_rec = obtener_bodega(bd)
     for cc in compra.componentes:
         falt = max(0, int(cc.cantidad) - int(cc.cantidad_recibida or 0))
         if falt > 0:
             cc.cantidad_recibida = cc.cantidad
+            bd.add(
+                MovimientoInventario(
+                    tipo=TipoMovimientoInventario.COMPRA.value,
+                    articulo_id=cc.articulo_id,
+                    equipo_id=None,
+                    sucursal_id=bodega_rec.id,
+                    cantidad=falt,
+                    costo_unitario_usd=(cc.costo_unitario_usd or Decimal("0")) + (cc.costo_flete_unitario_usd or Decimal("0")),
+                    documento_ref=compra.numero_compra,
+                    motivo=f"Recepción física componentes {compra.numero_compra}",
+                    usuario_id=usuario_actual.id,
+                )
+            )
             recibidos_comp += falt
 
     compra.estado = EstadoCompra.RECIBIDA.value
@@ -929,6 +947,33 @@ def listar_ingresos_inventario(
         else:
             consulta = consulta.filter(Compra.origen == t_up)
     compras = consulta.limit(100).all()
+
+    from app.modelos_finanzas import CuentaPorPagar as _CxPList, Pago as _PagoList
+
+    compra_ids = [c.id for c in compras]
+    cxps_todas = (
+        bd.query(_CxPList)
+        .filter(_CxPList.origen_tipo == "COMPRA", _CxPList.origen_id.in_(compra_ids))
+        .all()
+        if compra_ids
+        else []
+    )
+    cxps_por_compra: dict[int, list[_CxPList]] = {}
+    for cxp in cxps_todas:
+        if cxp.origen_id is not None:
+            cxps_por_compra.setdefault(int(cxp.origen_id), []).append(cxp)
+
+    pagos_compras = (
+        bd.query(_PagoList)
+        .options(joinedload(_PagoList.instrumento))
+        .filter(_PagoList.anulado.is_(False), _PagoList.tipo_documento == "COMPRA")
+        .order_by(_PagoList.id.desc())
+        .limit(400)
+        .all()
+        if compra_ids
+        else []
+    )
+
     resultado: list[dict[str, Any]] = []
     for c in compras:
         unidades_comp = sum(comp.cantidad for comp in c.componentes)
@@ -947,6 +992,43 @@ def listar_ingresos_inventario(
             if c.recibido_por
             else (reg_por if es_recibida else "")
         )
+
+        cxps_c = cxps_por_compra.get(c.id, [])
+        pagos_c = [
+            p
+            for p in pagos_compras
+            if (p.origen_tipo == "COMPRA" and p.origen_id == c.id)
+            or (c.numero_compra and (c.numero_compra in (p.referencia or "") or c.numero_compra in (p.nota or "")))
+        ]
+        pagado_contado = sum((Decimal(p.usd_nominal or 0) for p in pagos_c), Decimal("0.00"))
+        cxp_original = sum((Decimal(x.monto_original_usd or 0) for x in cxps_c), Decimal("0.00"))
+        cxp_pendiente = sum((Decimal(x.monto_pendiente_usd or 0) for x in cxps_c), Decimal("0.00"))
+        acreedor_cxp = (
+            ", ".join(sorted({x.proveedor_nombre for x in cxps_c if x.proveedor_nombre}))
+            if cxps_c
+            else ""
+        )
+
+        if c.origen == "CONSIGNACION":
+            forma_pago = "CONSIGNACION"
+            metodo_resumen = f"Consignación ({prov_nom})" if prov_nom else "Consignación"
+        elif pagado_contado > Decimal("0") and cxp_original > Decimal("0"):
+            forma_pago = "MIXTO"
+            insts = ", ".join(sorted({(p.instrumento.nombre if p.instrumento else "Caja/Banco") for p in pagos_c}))
+            metodo_resumen = f"Contado: {insts} (${float(pagado_contado):,.2f}) + Por pagar a {acreedor_cxp or prov_nom} (${float(cxp_pendiente):,.2f})"
+        elif cxp_original > Decimal("0"):
+            forma_pago = "POR_PAGAR"
+            est_cxp = "PAGADA" if cxp_pendiente <= Decimal("0.009") else f"Pendiente ${float(cxp_pendiente):,.2f}"
+            metodo_resumen = f"Por pagar a {acreedor_cxp or prov_nom} ({est_cxp})"
+        elif pagado_contado > Decimal("0"):
+            forma_pago = "CONTADO"
+            insts = ", ".join(sorted({(p.instrumento.nombre if p.instrumento else "Caja/Banco") for p in pagos_c}))
+            refs = ", ".join(sorted({p.referencia for p in pagos_c if p.referencia}))
+            metodo_resumen = f"{insts}" + (f" · Ref: {refs}" if refs else "")
+        else:
+            forma_pago = "SIN_DEFINIR"
+            metodo_resumen = "Sin pago/CxP registrado"
+
         resultado.append(
             {
                 "id": c.id,
@@ -961,6 +1043,11 @@ def listar_ingresos_inventario(
                 "total_compra_usd": redondear_usd(total_cmp),
                 "equipos_cantidad": len(c.equipos),
                 "productos_cantidad": unidades_comp,
+                "forma_pago": forma_pago,
+                "pagado_contado_usd": redondear_usd(pagado_contado),
+                "saldo_por_pagar_usd": redondear_usd(cxp_pendiente),
+                "acreedor_cxp": acreedor_cxp or prov_nom,
+                "metodo_pago_resumen": metodo_resumen,
                 "registrado_por": reg_por,
                 "fecha_recepcion": fecha_rec,
                 "recibido_por": recibido_por_nom,
@@ -969,6 +1056,163 @@ def listar_ingresos_inventario(
             }
         )
     return resultado
+
+
+@enrutador.get("/api/logistica/ingresos/{compra_id}/detalle")
+def obtener_detalle_ingreso_inventario(
+    compra_id: int,
+    _usuario: Usuario = Depends(requerir_admin),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve el detalle completo de una compra (equipos, componentes, método de pago y/o CxP)."""
+    from app.modelos_finanzas import CuentaPorPagar as _CxPDet, Pago as _PagoDet
+
+    c = (
+        bd.query(Compra)
+        .options(
+            joinedload(Compra.creado_por),
+            joinedload(Compra.recibido_por),
+            joinedload(Compra.proveedor),
+            joinedload(Compra.equipos).joinedload(Equipo.articulo),
+            joinedload(Compra.equipos).joinedload(Equipo.ubicacion),
+            joinedload(Compra.componentes).joinedload(CompraComponente.articulo),
+        )
+        .filter(Compra.id == compra_id)
+        .first()
+    )
+    if c is None:
+        raise HTTPException(status_code=404, detail="Compra no encontrada.")
+
+    gastos_imp = (c.envio_usd or Decimal("0")) + (c.otros_gastos_usd or Decimal("0"))
+    total_cmp = (c.monto_mercancia_usd or Decimal("0")) + gastos_imp
+    prov_nom = (c.proveedor_nombre or "").strip() or (c.proveedor.nombre if c.proveedor else "")
+    reg_por = c.creado_por.nombre if c.creado_por else ""
+    es_recibida = c.estado == EstadoCompra.RECIBIDA.value
+    fecha_rec = (
+        c.fecha_recepcion.isoformat()
+        if c.fecha_recepcion
+        else (c.creado_en.isoformat() if (es_recibida and c.creado_en) else None)
+    )
+    recibido_por_nom = (
+        c.recibido_por.nombre
+        if c.recibido_por
+        else (reg_por if es_recibida else "")
+    )
+
+    cxps = (
+        bd.query(_CxPDet)
+        .filter(_CxPDet.origen_tipo == "COMPRA", _CxPDet.origen_id == c.id)
+        .order_by(_CxPDet.id.asc())
+        .all()
+    )
+    pagos = (
+        bd.query(_PagoDet)
+        .options(joinedload(_PagoDet.instrumento))
+        .filter(
+            _PagoDet.anulado.is_(False),
+            (
+                ((_PagoDet.origen_tipo == "COMPRA") & (_PagoDet.origen_id == c.id))
+                | (
+                    (_PagoDet.tipo_documento == "COMPRA")
+                    & (
+                        (_PagoDet.referencia.ilike(f"%{c.numero_compra}%"))
+                        | (_PagoDet.nota.ilike(f"%{c.numero_compra}%"))
+                    )
+                )
+            ),
+        )
+        .order_by(_PagoDet.id.asc())
+        .all()
+    )
+
+    equipos_out = [
+        {
+            "id": eq.id,
+            "serial": eq.serial,
+            "sku": eq.articulo.sku if eq.articulo else "",
+            "modelo": eq.modelo or (eq.articulo.descripcion if eq.articulo else ""),
+            "ubicacion": eq.ubicacion.nombre if eq.ubicacion else "",
+            "estado": eq.estado,
+            "costo_compra_usd": redondear_usd(eq.costo_compra_usd or Decimal("0")),
+            "costo_flete_usd": redondear_usd(eq.costo_flete_usd or Decimal("0")),
+            "costo_final_usd": redondear_usd(eq.costo_final_usd or Decimal("0")),
+            "precio_promo_usd": redondear_usd(eq.precio_promo_usd or Decimal("0")),
+        }
+        for eq in c.equipos
+    ]
+    componentes_out = [
+        {
+            "id": cc.id,
+            "articulo_id": cc.articulo_id,
+            "sku": cc.articulo.sku if cc.articulo else "",
+            "descripcion": cc.articulo.descripcion if cc.articulo else f"Artículo #{cc.articulo_id}",
+            "categoria": cc.articulo.categoria if cc.articulo else "",
+            "cantidad": int(cc.cantidad or 0),
+            "cantidad_recibida": int(cc.cantidad_recibida or 0),
+            "costo_unitario_usd": redondear_usd(cc.costo_unitario_usd or Decimal("0")),
+            "costo_flete_unitario_usd": redondear_usd(cc.costo_flete_unitario_usd or Decimal("0")),
+            "subtotal_usd": redondear_usd(
+                ((cc.costo_unitario_usd or Decimal("0")) + (cc.costo_flete_unitario_usd or Decimal("0")))
+                * Decimal(cc.cantidad or 0)
+            ),
+        }
+        for cc in c.componentes
+    ]
+    pagos_out = [
+        {
+            "id": p.id,
+            "fecha": p.fecha.isoformat() if p.fecha else None,
+            "instrumento": p.instrumento.nombre if p.instrumento else "Caja/Banco",
+            "moneda": p.moneda,
+            "monto_moneda_origen": redondear_usd(p.monto_moneda_origen or Decimal("0")),
+            "usd_nominal": redondear_usd(p.usd_nominal or Decimal("0")),
+            "referencia": p.referencia or "",
+            "nota": p.nota or "",
+        }
+        for p in pagos
+    ]
+    cxp_out = [
+        {
+            "id": x.id,
+            "proveedor_nombre": x.proveedor_nombre,
+            "concepto": x.concepto,
+            "referencia": x.referencia or "",
+            "fecha_vencimiento": x.fecha_vencimiento.isoformat() if x.fecha_vencimiento else None,
+            "monto_original_usd": redondear_usd(x.monto_original_usd or Decimal("0")),
+            "monto_pendiente_usd": redondear_usd(x.monto_pendiente_usd or Decimal("0")),
+            "estado": x.estado,
+        }
+        for x in cxps
+    ]
+
+    pagado_contado = sum((Decimal(p.usd_nominal or 0) for p in pagos), Decimal("0.00"))
+    saldo_cxp = sum((Decimal(x.monto_pendiente_usd or 0) for x in cxps), Decimal("0.00"))
+
+    return {
+        "compra": {
+            "id": c.id,
+            "codigo": c.numero_compra,
+            "tipo_ingreso": c.origen,
+            "estado": c.estado,
+            "fecha_compra": c.fecha.isoformat() if c.fecha else None,
+            "factura_orden": c.factura_orden or "",
+            "proveedor_nombre": prov_nom,
+            "tracking_guia": c.tracking_guia or "",
+            "costo_flete_usd": redondear_usd(gastos_imp),
+            "total_compra_usd": redondear_usd(total_cmp),
+            "pagado_contado_usd": redondear_usd(pagado_contado),
+            "saldo_por_pagar_usd": redondear_usd(saldo_cxp),
+            "registrado_por": reg_por,
+            "fecha_recepcion": fecha_rec,
+            "recibido_por": recibido_por_nom,
+            "nota": c.nota or "",
+            "creado_en": c.creado_en.isoformat() if c.creado_en else None,
+        },
+        "equipos": equipos_out,
+        "componentes": componentes_out,
+        "pagos": pagos_out,
+        "cuentas_por_pagar": cxp_out,
+    }
 
 
 # ---------------- Preparaciones: Cambio de Estado Masivo + Historial ----------------

@@ -4,7 +4,9 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  Cpu,
   Download,
+  Eye,
   FileSpreadsheet,
   Globe2,
   Handshake,
@@ -18,6 +20,7 @@ import ModalCargaMasiva, {
   descargarPlantillaLogistica,
   type TipoCargaMasiva,
 } from "@/components/ModalCargaMasiva";
+import ModalDetalleCompra from "@/components/ModalDetalleCompra";
 import PanelImportacionInternacional from "@/components/PanelImportacionInternacional";
 import PanelRequisicionesRepuestos from "@/components/PanelRequisicionesRepuestos";
 import { usarSesion } from "@/contexto/SesionContexto";
@@ -45,6 +48,11 @@ interface IngresoResumen {
   total_compra_usd: number;
   equipos_cantidad: number;
   productos_cantidad: number;
+  forma_pago?: "CONTADO" | "POR_PAGAR" | "MIXTO" | "CONSIGNACION" | "SIN_DEFINIR" | string;
+  pagado_contado_usd?: number;
+  saldo_por_pagar_usd?: number;
+  acreedor_cxp?: string;
+  metodo_pago_resumen?: string;
   registrado_por: string;
   fecha_recepcion?: string | null;
   recibido_por?: string;
@@ -129,6 +137,8 @@ export default function PaginaComprasIngresos() {
 
   // Formulario nuevo ingreso manual
   const [mostrarForm, setMostrarForm] = useState(false);
+  const [modoSoloComponentes, setModoSoloComponentes] = useState(false);
+  const [compraDetalleId, setCompraDetalleId] = useState<number | null>(null);
   const [proveedorNombre, setProveedorNombre] = useState("");
   const [almacenDestinoId, setAlmacenDestinoId] = useState("");
   const [referenciaFactura, setReferenciaFactura] = useState("");
@@ -290,12 +300,14 @@ export default function PaginaComprasIngresos() {
       .map((it) => {
         const precioRaw = (it.precio_venta_usd || "").trim().replace(",", ".");
         const precioNum = precioRaw ? parseFloat(precioRaw) : null;
+        const serialFinal = modoSoloComponentes ? null : it.serial.trim() || null;
         return {
           sku: it.sku.trim() ? it.sku.trim().toUpperCase() : null,
           descripcion: it.descripcion.trim(),
           categoria: it.categoria.trim() || "General",
-          serial: it.serial.trim() || null,
-          cantidad: it.serial.trim()
+          tipo: modoSoloComponentes ? "COMPONENTE" : undefined,
+          serial: serialFinal,
+          cantidad: serialFinal
             ? 1
             : Math.max(1, parseInt(it.cantidad || "1", 10) || 1),
           costo_unitario_usd: parseNumero(it.costo_unitario_usd),
@@ -303,19 +315,19 @@ export default function PaginaComprasIngresos() {
             precioNum !== null && Number.isFinite(precioNum) && precioNum >= 0
               ? precioNum
               : null,
-          estado_inicial: it.estado_inicial || "PENDIENTE_REVISION",
+          estado_inicial: modoSoloComponentes ? "DISPONIBLE" : it.estado_inicial || "PENDIENTE_REVISION",
           nota: it.nota.trim(),
         };
       });
 
     if (itemsLimpios.length === 0) {
-      setError("Agrega al menos un artículo con SKU.");
+      setError("Agrega al menos un artículo con SKU o descripción.");
       return;
     }
 
     setGuardando(true);
     try {
-      const resp = await solicitarApi<{ codigo: string; total_unidades: number }>(
+      const resp = await solicitarApi<{ id: number; codigo: string; total_unidades: number }>(
         "/api/logistica/ingresos",
         {
           method: "POST",
@@ -350,6 +362,9 @@ export default function PaginaComprasIngresos() {
           ? `Ingreso ${resp.codigo} registrado correctamente (${resp.total_unidades} unidades).`
           : `Compra ${resp.codigo} registrada en Inventario en Tránsito (${resp.total_unidades} unidades).`
       );
+      if (resp.id) {
+        setCompraDetalleId(resp.id);
+      }
       setProveedorNombre("");
       setReferenciaFactura("");
       setObservaciones("");
@@ -414,11 +429,26 @@ export default function PaginaComprasIngresos() {
             </button>
             <button
               type="button"
-              onClick={() => setMostrarForm((v) => !v)}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#003566] px-4 py-2 text-xs font-semibold text-white hover:bg-[#001D3D]"
+              onClick={() => {
+                setModoSoloComponentes(true);
+                setMostrarForm(true);
+                setItems((prev) => prev.map((it) => ({ ...it, serial: "", estado_inicial: "DISPONIBLE" })));
+              }}
+              className="inline-flex items-center gap-2 rounded-xl border border-[#0FA8E0] bg-sky-50 px-3.5 py-2 text-xs font-bold text-[#1F3673] hover:bg-[#0FA8E0] hover:text-white transition-colors cursor-pointer"
+            >
+              <Cpu className="h-4 w-4" />
+              + Compra Solo Componentes
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setModoSoloComponentes(false);
+                setMostrarForm((v) => !v);
+              }}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#003566] px-4 py-2 text-xs font-semibold text-white hover:bg-[#001D3D] cursor-pointer"
             >
               <Plus className="h-4 w-4" />
-              {mostrarForm ? "Ocultar Formulario" : `Nuevo ${infoTab.badge}`}
+              {mostrarForm && !modoSoloComponentes ? "Ocultar Formulario" : `Nuevo ${infoTab.badge}`}
             </button>
           </div>
         )}
@@ -604,10 +634,35 @@ export default function PaginaComprasIngresos() {
 
           {/* Líneas de ítems */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Equipos y Productos a Ingresar
-              </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  {modoSoloComponentes ? "Componentes / Accesorios a Comprar" : "Equipos y Productos a Ingresar"}
+                </h3>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setModoSoloComponentes(false)}
+                    className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
+                      !modoSoloComponentes ? "bg-white text-[#1F3673] shadow-xs" : "text-slate-600"
+                    }`}
+                  >
+                    Equipos / Mixto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModoSoloComponentes(true);
+                      setItems((prev) => prev.map((it) => ({ ...it, serial: "", estado_inicial: "DISPONIBLE" })));
+                    }}
+                    className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
+                      modoSoloComponentes ? "bg-[#0FA8E0] text-white shadow-xs" : "text-slate-600"
+                    }`}
+                  >
+                    Solo Componentes
+                  </button>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={agregarFila}
@@ -619,7 +674,7 @@ export default function PaginaComprasIngresos() {
             </div>
 
             <datalist id="catalogo-skus-ingreso">
-              {catalogo.map((a) => (
+              {(modoSoloComponentes ? catalogo.filter((a) => a.tipo !== "EQUIPO") : catalogo).map((a) => (
                 <option key={a.id} value={a.sku}>
                   {a.descripcion} ({a.tipo})
                 </option>
@@ -632,7 +687,7 @@ export default function PaginaComprasIngresos() {
                   <tr>
                     <th className="px-3 py-2">SKU (Opcional)</th>
                     <th className="px-3 py-2">Descripción (si SKU vacío)</th>
-                    <th className="px-3 py-2">Serial (equipos)</th>
+                    {!modoSoloComponentes && <th className="px-3 py-2">Serial (equipos)</th>}
                     <th className="px-3 py-2 w-20">Cant.</th>
                     <th className="px-3 py-2 w-28">
                       {tab === "CONSIGNACION" ? "Costo Acordado $" : "Costo Unit. $"}
@@ -641,7 +696,7 @@ export default function PaginaComprasIngresos() {
                       <th className="px-3 py-2 w-28">Costo Final $</th>
                     )}
                     <th className="px-3 py-2 w-28">Precio Promo $</th>
-                    <th className="px-3 py-2 w-40">Estado Inicial</th>
+                    {!modoSoloComponentes && <th className="px-3 py-2 w-40">Estado Inicial</th>}
                     <th className="px-2 py-2"></th>
                   </tr>
                 </thead>
@@ -674,20 +729,22 @@ export default function PaginaComprasIngresos() {
                             className="w-full min-w-[150px] rounded-md border border-slate-300 px-2 py-1.5 text-xs"
                           />
                         </td>
-                        <td className="p-2">
-                          <input
-                            value={it.serial}
-                            onChange={(e) => actualizarFila(idx, "serial", e.target.value)}
-                            placeholder="Vacío si es por cantidad"
-                            className="w-full min-w-[140px] rounded-md border border-slate-300 px-2 py-1.5 font-mono text-xs"
-                          />
-                        </td>
+                        {!modoSoloComponentes && (
+                          <td className="p-2">
+                            <input
+                              value={it.serial}
+                              onChange={(e) => actualizarFila(idx, "serial", e.target.value)}
+                              placeholder="Vacío si es por cantidad"
+                              className="w-full min-w-[140px] rounded-md border border-slate-300 px-2 py-1.5 font-mono text-xs"
+                            />
+                          </td>
+                        )}
                         <td className="p-2">
                           <input
                             type="number"
                             min="1"
-                            disabled={Boolean(it.serial.trim())}
-                            value={it.serial.trim() ? "1" : it.cantidad}
+                            disabled={!modoSoloComponentes && Boolean(it.serial.trim())}
+                            value={!modoSoloComponentes && it.serial.trim() ? "1" : it.cantidad}
                             onChange={(e) => actualizarFila(idx, "cantidad", e.target.value)}
                             className="w-16 rounded-md border border-slate-300 px-2 py-1.5 text-xs disabled:bg-slate-100"
                           />
@@ -723,19 +780,21 @@ export default function PaginaComprasIngresos() {
                             className="w-24 rounded-md border border-slate-300 px-2 py-1.5 text-xs"
                           />
                         </td>
-                        <td className="p-2">
-                          <select
-                            value={it.estado_inicial}
-                            onChange={(e) =>
-                              actualizarFila(idx, "estado_inicial", e.target.value)
-                            }
-                            className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
-                          >
-                            <option value="PENDIENTE_REVISION">Pendiente Revisión</option>
-                            <option value="EN_PREPARACION">En Preparación</option>
-                            <option value="DISPONIBLE">Disponible (POS)</option>
-                          </select>
-                        </td>
+                        {!modoSoloComponentes && (
+                          <td className="p-2">
+                            <select
+                              value={it.estado_inicial}
+                              onChange={(e) =>
+                                actualizarFila(idx, "estado_inicial", e.target.value)
+                              }
+                              className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                            >
+                              <option value="PENDIENTE_REVISION">Pendiente Revisión</option>
+                              <option value="EN_PREPARACION">En Preparación</option>
+                              <option value="DISPONIBLE">Disponible (POS)</option>
+                            </select>
+                          </td>
+                        )}
                         <td className="p-2 text-center">
                           <button
                             type="button"
@@ -946,9 +1005,10 @@ export default function PaginaComprasIngresos() {
                     <th className="px-4 py-3">Tracking / Flete</th>
                   )}
                   <th className="px-4 py-3 text-center">Equipos / Prod.</th>
+                  <th className="px-4 py-3">Pago / Por Pagar</th>
                   <th className="px-4 py-3 text-right">Total USD</th>
-                  <th className="px-4 py-3">Registrado por</th>
                   <th className="px-4 py-3">Recepción y Responsable</th>
+                  <th className="px-4 py-3 text-right">Detalle</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -992,7 +1052,9 @@ export default function PaginaComprasIngresos() {
                         </div>
                       )}
                       {ing.nota && (
-                        <div className="text-xs text-slate-500">{ing.nota}</div>
+                        <div className="max-w-xs truncate text-xs text-slate-500" title={ing.nota}>
+                          {ing.nota}
+                        </div>
                       )}
                     </td>
                     {tab === "COMPRA_INTERNACIONAL" && (
@@ -1003,17 +1065,32 @@ export default function PaginaComprasIngresos() {
                         </div>
                       </td>
                     )}
-                    <td className="px-4 py-3 text-center text-xs text-slate-700">
+                    <td className="px-4 py-3 text-center text-xs text-slate-700 whitespace-nowrap">
                       <span className="font-semibold">{ing.equipos_cantidad}</span> eq ·{" "}
-                      <span className="font-semibold">{ing.productos_cantidad}</span> prod
+                      <span className="font-semibold">{ing.productos_cantidad}</span> comp
                     </td>
-                    <td className="px-4 py-3 text-right font-bold text-[#001D3D]">
-                      {formatearUsd(ing.total_compra_usd)}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
-                      <div className="font-medium text-slate-700">
-                        {ing.registrado_por || "—"}
+                    <td className="px-4 py-3 text-xs">
+                      <span
+                        className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          ing.forma_pago === "CONTADO"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : ing.forma_pago === "POR_PAGAR"
+                            ? "bg-amber-100 text-amber-900"
+                            : ing.forma_pago === "MIXTO"
+                            ? "bg-sky-100 text-sky-800"
+                            : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        {ing.forma_pago === "POR_PAGAR"
+                          ? "POR PAGAR (CxP)"
+                          : ing.forma_pago || "SIN DEFINIR"}
+                      </span>
+                      <div className="mt-0.5 max-w-[210px] text-[11px] text-slate-600 leading-snug">
+                        {ing.metodo_pago_resumen || "—"}
                       </div>
+                    </td>
+                    <td className="px-4 py-3 text-right font-bold text-[#001D3D] whitespace-nowrap">
+                      {formatearUsd(ing.total_compra_usd)}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">
                       {ing.estado === "RECIBIDA" ? (
@@ -1057,6 +1134,16 @@ export default function PaginaComprasIngresos() {
                         <span className="text-slate-400">Pendiente</span>
                       )}
                     </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setCompraDetalleId(ing.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-[#1F3673] hover:text-white transition cursor-pointer"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Ver detalle
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1067,6 +1154,14 @@ export default function PaginaComprasIngresos() {
 
       {tab === "COMPRA_INTERNACIONAL" && (
         <PanelImportacionInternacional sucursales={sucursales} />
+      )}
+
+      {/* Modal de Detalle de Compra (componentes, equipos, método de pago y CxP) */}
+      {compraDetalleId !== null && (
+        <ModalDetalleCompra
+          compraId={compraDetalleId}
+          alCerrar={() => setCompraDetalleId(null)}
+        />
       )}
 
       {/* Modal de Carga Masiva */}
