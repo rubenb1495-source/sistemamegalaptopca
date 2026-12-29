@@ -134,15 +134,29 @@ export default function CampanaAlertasOperativas() {
             if (!abierto) void cargar(false);
           }}
           title="Centro de Alarmas Operativas"
-          className={`relative inline-flex items-center justify-center p-1.5 rounded-lg border transition cursor-pointer ${
+          className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-black transition cursor-pointer ${
             criticas > 0
-              ? "bg-rose-50 border-rose-300 text-rose-700 hover:bg-rose-100"
-              : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+              ? "bg-rose-600 hover:bg-rose-700 border-rose-400 text-white shadow-md shadow-rose-500/30 ring-2 ring-rose-300/80"
+              : total > 0
+              ? "bg-amber-500 hover:bg-amber-600 border-amber-400 text-white shadow-sm"
+              : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
           }`}
         >
-          <Bell className="w-4 h-4" />
+          <span className="relative flex items-center">
+            <Bell className={`w-4 h-4 ${criticas > 0 ? "animate-bounce" : ""}`} />
+            {criticas > 0 && (
+              <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-yellow-300 animate-ping" />
+            )}
+          </span>
+          <span>Alarmas</span>
           {total > 0 && (
-            <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-black flex items-center justify-center tabular-nums shadow">
+            <span
+              className={`min-w-[20px] h-[20px] px-1.5 rounded-full text-[11px] font-black flex items-center justify-center tabular-nums ${
+                criticas > 0
+                  ? "bg-white text-rose-700 shadow-xs"
+                  : "bg-white text-amber-800"
+              }`}
+            >
               {total > 99 ? "99+" : total}
             </span>
           )}
@@ -281,30 +295,42 @@ export default function CampanaAlertasOperativas() {
         )}
       </div>
 
-      {/* Toast discreto al iniciar sesión si hay alertas ROJO */}
+      {/* Recuadro destacado de alerta crítica (ROJO) */}
       {toastCriticas > 0 && (
-        <div className="fixed bottom-4 right-4 z-50 max-w-sm rounded-2xl bg-[#152652] text-white border border-rose-400/50 shadow-2xl p-3.5 flex items-start gap-3">
-          <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+        <div className="fixed top-16 right-4 z-50 max-w-md rounded-2xl bg-rose-600 text-white border-2 border-rose-200 shadow-2xl shadow-rose-900/40 p-4 flex items-start gap-3">
+          <div className="p-2 rounded-xl bg-white/20 shrink-0">
+            <AlertTriangle className="w-6 h-6 text-yellow-200 animate-pulse" />
+          </div>
           <div className="text-xs flex-1">
-            <p className="font-black">
-              Tienes {toastCriticas} alarma{toastCriticas > 1 ? "s" : ""} crítica
-              {toastCriticas > 1 ? "s" : ""} (ROJO)
+            <p className="text-sm font-black tracking-tight">
+              ¡ATENCIÓN! {toastCriticas} alarma{toastCriticas > 1 ? "s" : ""} crítica
+              {toastCriticas > 1 ? "s" : ""} activa{toastCriticas > 1 ? "s" : ""}
             </p>
-            <p className="text-[11px] text-sky-200 mt-0.5">
-              Revisa préstamos vencidos, garantías, taller o traslados pendientes.
+            <p className="text-xs text-rose-100 mt-1 leading-snug">
+              Hay préstamos vencidos, garantías, órdenes de taller o traslados que requieren atención inmediata.
             </p>
-            <div className="flex gap-2 mt-2">
+            <div className="flex flex-wrap gap-2 mt-3">
               <Link
                 href="/dashboard/alertas"
                 onClick={() => setToastCriticas(0)}
-                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-[11px] font-bold"
+                className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 text-xs font-black shadow-sm"
               >
-                Ver alarmas
+                Ver Alarmas Ahora →
               </Link>
               <button
                 type="button"
+                onClick={() => {
+                  setToastCriticas(0);
+                  setAbierto(true);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-rose-800/70 hover:bg-rose-800 text-white text-xs font-bold cursor-pointer"
+              >
+                Abrir panel rápido
+              </button>
+              <button
+                type="button"
                 onClick={() => setToastCriticas(0)}
-                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-semibold cursor-pointer"
+                className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
               >
                 Cerrar
               </button>
@@ -313,7 +339,7 @@ export default function CampanaAlertasOperativas() {
           <button
             type="button"
             onClick={() => setToastCriticas(0)}
-            className="text-slate-300 hover:text-white cursor-pointer"
+            className="text-rose-100 hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
