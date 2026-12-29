@@ -1662,3 +1662,121 @@ def anular_preparacion(
     bd.commit()
     bd.refresh(prep)
     return _serializar_preparacion_detalle(prep)
+
+
+class AjustarEspecialEntrada(BaseModel):
+    pago_tecnico_usd: Decimal = Field(..., gt=Decimal("0"))
+    nota: str | None = Field(default=None, max_length=500)
+
+
+@enrutador.patch("/preparaciones/{preparacion_id}/ajustar-especial")
+def ajustar_preparacion_especial(
+    preparacion_id: int,
+    datos: AjustarEspecialEntrada,
+    usuario_actual: Usuario = Depends(
+        requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION)
+    ),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Permite a Dirección/Admin corregir/convertir una preparación a ESPECIAL con su monto real, ajustando equipo y contabilidad."""
+    from app.rutas.administracion import registrar_auditoria
+    from app.servicios.contabilidad import crear_asiento_contable
+
+    prep = (
+        bd.query(Preparacion)
+        .options(
+            joinedload(Preparacion.equipo),
+            joinedload(Preparacion.tecnico),
+            joinedload(Preparacion.aprobada_por),
+            joinedload(Preparacion.componentes).joinedload(PreparacionComponente.articulo),
+        )
+        .filter(Preparacion.id == preparacion_id)
+        .first()
+    )
+    if prep is None:
+        raise HTTPException(status_code=404, detail="Preparación no encontrada.")
+    if prep.anulada:
+        raise HTTPException(status_code=400, detail="No se puede ajustar una preparación anulada.")
+
+    monto_nuevo = Decimal(str(datos.pago_tecnico_usd)).quantize(Decimal("0.01"))
+    ya_aplicado = (
+        Decimal(prep.pago_tecnico_usd or 0)
+        if (
+            prep.tipo != TipoPreparacion.ESPECIAL.value
+            or prep.aprobada_especial is None
+            or prep.aprobada_especial is True
+        )
+        else Decimal("0.00")
+    )
+    delta = (monto_nuevo - ya_aplicado).quantize(Decimal("0.01"))
+
+    eq = prep.equipo
+    hoy = obtener_fecha_hoy()
+    prep_anterior = {
+        "tipo": prep.tipo,
+        "pago_tecnico_usd": redondear_usd(Decimal(prep.pago_tecnico_usd or 0)),
+        "aprobada_especial": prep.aprobada_especial,
+    }
+
+    prep.tipo = TipoPreparacion.ESPECIAL.value
+    prep.pago_tecnico_usd = monto_nuevo
+    prep.aprobada_especial = True
+    prep.aprobada_por_id = usuario_actual.id
+    if datos.nota is not None and datos.nota.strip():
+        prep.nota = datos.nota.strip()[:500]
+
+    if eq is not None and delta != Decimal("0.00"):
+        primer_base = (
+            eq.primer_costo_usd
+            if (eq.primer_costo_usd and eq.primer_costo_usd > Decimal("0"))
+            else ((eq.costo_compra_usd or Decimal("0.00")) + (eq.costo_flete_usd or Decimal("0.00")))
+        )
+        eq.primer_costo_usd = primer_base
+        nueva_com = max(Decimal("0.00"), (eq.comision_preparacion_usd or Decimal("0.00")) + delta)
+        eq.comision_preparacion_usd = nueva_com
+        eq.costo_taller_usd = (eq.costo_componentes_usd or Decimal("0.00")) + nueva_com
+        eq.costo_final_usd = primer_base + (eq.costo_componentes_usd or Decimal("0.00")) + nueva_com
+
+        cta_costo = (
+            "5.1.01"
+            if eq.estado == EstadoEquipo.VENDIDO.value
+            else ("1.1.03" if eq.estado == EstadoEquipo.LISTO.value else "1.1.04")
+        )
+        if delta > Decimal("0"):
+            lineas = [
+                {"cuenta_codigo": cta_costo, "debe_usd": delta, "haber_usd": Decimal("0"), "nota": f"Ajuste prep. especial {eq.serial} (#{prep.id})"},
+                {"cuenta_codigo": "2.1.02", "debe_usd": Decimal("0"), "haber_usd": delta, "nota": f"Comisión por pagar ajuste prep #{prep.id}"},
+            ]
+        else:
+            abs_d = abs(delta)
+            lineas = [
+                {"cuenta_codigo": "2.1.02", "debe_usd": abs_d, "haber_usd": Decimal("0"), "nota": f"Reverso ajuste prep #{prep.id}"},
+                {"cuenta_codigo": cta_costo, "debe_usd": Decimal("0"), "haber_usd": abs_d, "nota": f"Reverso costo prep. especial {eq.serial}"},
+            ]
+        crear_asiento_contable(
+            bd=bd,
+            usuario=usuario_actual,
+            fecha_op=hoy,
+            descripcion=f"Ajuste preparación especial {eq.serial} (#{prep.id}) -> ${float(monto_nuevo):.2f}",
+            origen_tipo="PREPARACION_ESPECIAL",
+            origen_id=prep.id,
+            lineas=lineas,
+        )
+
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="TALLER",
+        accion="PREPARACION_ESPECIAL_AJUSTADA",
+        entidad_id=prep.id,
+        datos_anteriores=prep_anterior,
+        datos_nuevos={
+            "serial": eq.serial if eq else "",
+            "tipo": prep.tipo,
+            "pago_tecnico_usd": redondear_usd(monto_nuevo),
+            "delta_usd": redondear_usd(delta),
+        },
+    )
+    bd.commit()
+    bd.refresh(prep)
+    return _serializar_preparacion_detalle(prep)
