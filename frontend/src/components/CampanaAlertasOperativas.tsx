@@ -164,8 +164,11 @@ export default function CampanaAlertasOperativas() {
 
         {abierto && (
           <>
-            <div className="fixed inset-0 z-40" onClick={() => setAbierto(false)} />
-            <div className="absolute right-0 mt-2 w-[370px] sm:w-[420px] max-w-[94vw] z-50 bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
+            <div
+              className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[1px]"
+              onClick={() => setAbierto(false)}
+            />
+            <div className="fixed inset-x-3 top-16 max-h-[82vh] sm:inset-x-auto sm:right-4 sm:top-16 sm:w-[440px] z-50 bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col">
               <div className="px-4 py-3 bg-[#152652] text-white flex items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-black flex items-center gap-1.5">
@@ -218,7 +221,7 @@ export default function CampanaAlertasOperativas() {
               </div>
 
               {/* Listado */}
-              <div className="max-h-[360px] overflow-y-auto divide-y divide-slate-100">
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
                 {lista.length === 0 ? (
                   <p className="p-6 text-center text-xs text-slate-400">
                     Sin alertas activas en esta categoría.
