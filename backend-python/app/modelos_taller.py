@@ -135,7 +135,12 @@ class RequisicionRepuesto(Base):
     observaciones_tecnico: Mapped[str] = mapped_column(Text, default="", nullable=False)
     tecnico_nombre: Mapped[str] = mapped_column(String(150), default="", nullable=False)
     sucursal_id: Mapped[int | None] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=True)
-    estado: Mapped[str] = mapped_column(String(20), default="PENDIENTE", nullable=False, index=True)  # PENDIENTE | EN_COMPRA | RECIBIDO | INSTALADO | CANCELADO
+    estado: Mapped[str] = mapped_column(String(20), default="PENDIENTE", nullable=False, index=True)  # PENDIENTE | APROBADO | EN_COMPRA | RECIBIDO | INSTALADO | DEVUELTO | CANCELADO
+    articulo_id: Mapped[int | None] = mapped_column(ForeignKey("catalogo_articulos.id"), nullable=True)
+    cantidad: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    aprobado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    costo_unitario_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    stock_descontado: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     fecha_solicitud: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     fecha_actualizacion: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
@@ -145,6 +150,8 @@ class RequisicionRepuesto(Base):
     equipo = relationship("Equipo")
     sucursal = relationship("Sucursal")
     compra = relationship("Compra")
+    articulo = relationship("CatalogoArticulo")
+    aprobado_por = relationship("Usuario")
 
 
 class CasoPostventa(Base):

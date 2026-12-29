@@ -1019,7 +1019,7 @@ async def confirmar_carga_masiva_preparacion(
                 procesador=f["procesador"],
                 ram_texto=f["ram_detectada"],
                 disco_texto=f["disco_detectado"],
-                sobrescribir=True,
+                sobrescribir=False,
             )
             aplicar_tabulador_a_equipo(bd, eq)
 
@@ -1280,6 +1280,12 @@ def _serializar_requisicion(r: RequisicionRepuesto) -> dict[str, Any]:
         "equipo_id": r.equipo_id,
         "serial_equipo": r.serial_equipo,
         "marca_modelo": r.marca_modelo,
+        "articulo_id": r.articulo_id,
+        "cantidad": int(r.cantidad or 1),
+        "costo_unitario_usd": _r2(r.costo_unitario_usd or 0),
+        "stock_descontado": bool(r.stock_descontado),
+        "aprobado_por_id": r.aprobado_por_id,
+        "aprobado_por": r.aprobado_por.nombre if getattr(r, "aprobado_por", None) else None,
         "repuesto_solicitado": r.repuesto_solicitado,
         "prioridad": r.prioridad,
         "observaciones_tecnico": r.observaciones_tecnico or "",
@@ -1291,6 +1297,242 @@ def _serializar_requisicion(r: RequisicionRepuesto) -> dict[str, Any]:
         "fecha_solicitud": r.fecha_solicitud.isoformat() if r.fecha_solicitud else None,
         "fecha_actualizacion": r.fecha_actualizacion.isoformat() if r.fecha_actualizacion else None,
     }
+
+
+class CrearRequisicionInternaEntrada(BaseModel):
+    serial_equipo: str = Field(..., min_length=2, max_length=100)
+    articulo_id: int | None = None
+    repuesto_solicitado: str = Field(default="", max_length=255)
+    cantidad: int = Field(default=1, ge=1, le=50)
+    prioridad: Literal["ALTA", "MEDIA", "BAJA"] = "MEDIA"
+    observaciones_tecnico: str = Field(default="", max_length=1000)
+
+
+@enrutador.post("/api/compras/requisiciones-repuestos", status_code=status.HTTP_201_CREATED)
+def crear_requisicion_repuesto(
+    datos: CrearRequisicionInternaEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_PREPARACION_MASIVA)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Crea una requisición ligada al serial del equipo en estado PENDIENTE (sin descontar stock hasta aprobación)."""
+    serial_norm = normalizar_serial(datos.serial_equipo)
+    eq = bd.query(Equipo).filter(Equipo.serial == serial_norm).first()
+    if eq is None:
+        raise HTTPException(status_code=404, detail=f"El serial '{serial_norm}' no existe en el inventario.")
+
+    art = None
+    rep_desc = datos.repuesto_solicitado.strip()
+    if datos.articulo_id is not None:
+        art = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == datos.articulo_id).first()
+        if art is None:
+            raise HTTPException(status_code=404, detail="El componente indicado no existe en el catálogo.")
+        if not rep_desc:
+            rep_desc = f"{art.sku} · {art.descripcion}"
+    if not rep_desc:
+        raise HTTPException(status_code=400, detail="Debes indicar articulo_id o repuesto_solicitado.")
+
+    codigo_req = generar_correlativo(bd, RequisicionRepuesto, RequisicionRepuesto.codigo, "REQ")
+    req_obj = RequisicionRepuesto(
+        codigo=codigo_req,
+        equipo_id=eq.id,
+        serial_equipo=eq.serial,
+        marca_modelo=eq.modelo or "",
+        articulo_id=art.id if art else None,
+        cantidad=datos.cantidad,
+        costo_unitario_usd=Decimal("0.00"),
+        stock_descontado=False,
+        repuesto_solicitado=rep_desc,
+        prioridad=datos.prioridad,
+        observaciones_tecnico=datos.observaciones_tecnico.strip(),
+        tecnico_nombre=usuario_actual.nombre,
+        sucursal_id=eq.ubicacion_id,
+        estado="PENDIENTE",
+    )
+    bd.add(req_obj)
+    bd.commit()
+    bd.refresh(req_obj)
+    return _serializar_requisicion(req_obj)
+
+
+@enrutador.post("/api/compras/requisiciones-repuestos/{requisicion_id}/aprobar")
+def aprobar_requisicion_repuesto(
+    requisicion_id: int,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_GESTION_REQUISICIONES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Aprobación obligatoria (Dirección/Administración/Logística): descuenta stock de componentes y suma costo al equipo."""
+    from app.rutas.logistica import obtener_bodega
+
+    req = (
+        bd.query(RequisicionRepuesto)
+        .options(joinedload(RequisicionRepuesto.sucursal), joinedload(RequisicionRepuesto.aprobado_por))
+        .filter(RequisicionRepuesto.id == requisicion_id)
+        .first()
+    )
+    if req is None:
+        raise HTTPException(status_code=404, detail="Requisición de repuesto no encontrada.")
+    if req.stock_descontado or req.estado == "APROBADO":
+        raise HTTPException(status_code=400, detail="Esta requisición ya fue aprobada y descontada de inventario.")
+    if req.estado in ("CANCELADO", "DEVUELTO"):
+        raise HTTPException(status_code=400, detail=f"No se puede aprobar una requisición en estado {req.estado}.")
+
+    cant = int(req.cantidad or 1)
+    hoy = obtener_fecha_hoy()
+    if req.articulo_id is not None:
+        art = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == req.articulo_id).first()
+        if art is None:
+            raise HTTPException(status_code=404, detail="El componente vinculado no existe en el catálogo.")
+        bodega = obtener_bodega(bd)
+        disponible = calcular_stock_componente(bd, art.id, bodega.id)
+        if disponible < cant:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Stock insuficiente en almacén de componentes para '{art.sku}' (disponible: {disponible}, solicitado: {cant}).",
+            )
+        costo_u = _q2(_costo_unitario_articulo(bd, art))
+        costo_total = _q2(costo_u * Decimal(cant))
+
+        bd.add(
+            MovimientoInventario(
+                tipo=TipoMovimientoInventario.TALLER.value,
+                articulo_id=art.id,
+                equipo_id=None,
+                sucursal_id=bodega.id,
+                cantidad=-cant,
+                costo_unitario_usd=costo_u,
+                documento_ref=req.codigo,
+                motivo=f"Requisición aprobada {req.codigo} para {req.serial_equipo}",
+                usuario_id=usuario_actual.id,
+            )
+        )
+        req.costo_unitario_usd = costo_u
+        req.stock_descontado = True
+
+        if req.equipo_id is not None:
+            eq = bd.query(Equipo).filter(Equipo.id == req.equipo_id).first()
+            if eq is not None:
+                bd.add(
+                    EquipoComponenteInstalado(
+                        equipo_id=eq.id,
+                        articulo_id=art.id,
+                        sku=art.sku,
+                        descripcion=art.descripcion,
+                        cantidad=cant,
+                        costo_unitario_usd=costo_u,
+                        costo_total_usd=costo_total,
+                        instalado_por_id=usuario_actual.id,
+                    )
+                )
+                base_primer = Decimal(eq.primer_costo_usd or 0) or (
+                    Decimal(eq.costo_compra_usd or 0) + Decimal(eq.costo_flete_usd or 0)
+                )
+                eq.primer_costo_usd = _q2(base_primer)
+                eq.costo_componentes_usd = _q2(Decimal(eq.costo_componentes_usd or 0) + costo_total)
+                eq.costo_taller_usd = _q2(
+                    Decimal(eq.costo_componentes_usd or 0) + Decimal(eq.comision_preparacion_usd or 0)
+                )
+                eq.costo_final_usd = _q2(
+                    base_primer + Decimal(eq.costo_componentes_usd or 0) + Decimal(eq.comision_preparacion_usd or 0)
+                )
+                if costo_total > Decimal("0"):
+                    cta_dest = "1.1.03" if eq.estado == EstadoEquipo.LISTO.value else "1.1.04"
+                    crear_asiento_contable(
+                        bd=bd,
+                        usuario=usuario_actual,
+                        fecha_op=hoy,
+                        descripcion=f"Requisición aprobada {req.codigo} ({eq.serial})",
+                        origen_tipo="REQUISICION_APROBADA",
+                        origen_id=req.id,
+                        lineas=[
+                            {"cuenta_codigo": cta_dest, "debe_usd": costo_total, "haber_usd": Decimal("0"), "nota": f"Componente {art.sku} para {eq.serial}"},
+                            {"cuenta_codigo": "1.1.05", "debe_usd": Decimal("0"), "haber_usd": costo_total, "nota": f"Salida almacén componentes {req.codigo}"},
+                        ],
+                    )
+
+    req.estado = "APROBADO"
+    req.aprobado_por_id = usuario_actual.id
+    req.fecha_actualizacion = datetime.now(timezone.utc)
+    bd.commit()
+    bd.refresh(req)
+    return _serializar_requisicion(req)
+
+
+@enrutador.post("/api/compras/requisiciones-repuestos/{requisicion_id}/devolver")
+def devolver_requisicion_repuesto(
+    requisicion_id: int,
+    motivo: str = Query(default="Componente no utilizado en preparación", max_length=300),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_GESTION_REQUISICIONES)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve al stock de componentes una requisición aprobada no utilizada y revierte su costo al equipo."""
+    from app.rutas.logistica import obtener_bodega
+
+    req = (
+        bd.query(RequisicionRepuesto)
+        .options(joinedload(RequisicionRepuesto.sucursal), joinedload(RequisicionRepuesto.aprobado_por))
+        .filter(RequisicionRepuesto.id == requisicion_id)
+        .first()
+    )
+    if req is None:
+        raise HTTPException(status_code=404, detail="Requisición de repuesto no encontrada.")
+    if not req.stock_descontado:
+        raise HTTPException(
+            status_code=400,
+            detail="Esta requisición no tiene stock descontado que devolver.",
+        )
+
+    cant = int(req.cantidad or 1)
+    costo_u = _q2(req.costo_unitario_usd or 0)
+    costo_total = _q2(costo_u * Decimal(cant))
+    hoy = obtener_fecha_hoy()
+    bodega = obtener_bodega(bd)
+
+    if req.articulo_id is not None:
+        bd.add(
+            MovimientoInventario(
+                tipo=TipoMovimientoInventario.TALLER.value,
+                articulo_id=req.articulo_id,
+                equipo_id=None,
+                sucursal_id=bodega.id,
+                cantidad=cant,
+                costo_unitario_usd=costo_u,
+                documento_ref=f"DEV-{req.codigo}",
+                motivo=f"Devolución requisición {req.codigo} ({req.serial_equipo}): {motivo}",
+                usuario_id=usuario_actual.id,
+            )
+        )
+
+    if req.equipo_id is not None and costo_total > Decimal("0"):
+        eq = bd.query(Equipo).filter(Equipo.id == req.equipo_id).first()
+        if eq is not None:
+            base_primer = Decimal(eq.primer_costo_usd or 0) or (
+                Decimal(eq.costo_compra_usd or 0) + Decimal(eq.costo_flete_usd or 0)
+            )
+            nuevo_comp = max(Decimal("0.00"), _q2(Decimal(eq.costo_componentes_usd or 0) - costo_total))
+            eq.costo_componentes_usd = nuevo_comp
+            eq.costo_taller_usd = _q2(nuevo_comp + Decimal(eq.comision_preparacion_usd or 0))
+            eq.costo_final_usd = _q2(base_primer + nuevo_comp + Decimal(eq.comision_preparacion_usd or 0))
+            cta_orig = "1.1.03" if eq.estado == EstadoEquipo.LISTO.value else "1.1.04"
+            crear_asiento_contable(
+                bd=bd,
+                usuario=usuario_actual,
+                fecha_op=hoy,
+                descripcion=f"Devolución requisición {req.codigo} ({eq.serial})",
+                origen_tipo="REQUISICION_DEVUELTA",
+                origen_id=req.id,
+                lineas=[
+                    {"cuenta_codigo": "1.1.05", "debe_usd": costo_total, "haber_usd": Decimal("0"), "nota": f"Reingreso componentes {req.codigo}"},
+                    {"cuenta_codigo": cta_orig, "debe_usd": Decimal("0"), "haber_usd": costo_total, "nota": f"Reverso costo preparación {eq.serial}"},
+                ],
+            )
+
+    req.stock_descontado = False
+    req.estado = "DEVUELTO"
+    req.observaciones_tecnico = f"{req.observaciones_tecnico} | [DEVUELTO: {motivo}]".strip(" |")
+    req.fecha_actualizacion = datetime.now(timezone.utc)
+    bd.commit()
+    bd.refresh(req)
+    return _serializar_requisicion(req)
 
 
 @enrutador.get("/api/compras/requisiciones-repuestos")
@@ -1368,7 +1610,7 @@ def listar_requisiciones_repuestos(
 
 
 class ActualizarEstadoRequisicionEntrada(BaseModel):
-    estado: Literal["PENDIENTE", "EN_COMPRA", "RECIBIDO", "INSTALADO", "CANCELADO"]
+    estado: Literal["PENDIENTE", "APROBADO", "EN_COMPRA", "RECIBIDO", "INSTALADO", "DEVUELTO", "CANCELADO"]
     compra_id: int | None = None
     observaciones_tecnico: str | None = Field(default=None, max_length=1000)
 

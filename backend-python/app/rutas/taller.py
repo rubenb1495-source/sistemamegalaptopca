@@ -81,8 +81,20 @@ def obtener_costo_referencia_articulo(bd: Session, articulo_id: int) -> Decimal:
         .order_by(CatalogoPrecio.fecha_vigencia.desc(), CatalogoPrecio.id.desc())
         .first()
     )
-    if precio and precio.costo_referencia_usd is not None:
+    if precio and precio.costo_referencia_usd is not None and precio.costo_referencia_usd > Decimal("0"):
         return precio.costo_referencia_usd
+    ult_mov = (
+        bd.query(MovimientoInventario)
+        .filter(
+            MovimientoInventario.articulo_id == articulo_id,
+            MovimientoInventario.cantidad > 0,
+            MovimientoInventario.costo_unitario_usd > Decimal("0"),
+        )
+        .order_by(MovimientoInventario.id.desc())
+        .first()
+    )
+    if ult_mov and ult_mov.costo_unitario_usd is not None:
+        return Decimal(ult_mov.costo_unitario_usd)
     return Decimal("0.00")
 
 
@@ -298,6 +310,10 @@ def registrar_preparacion(
     bd.add(prep)
     bd.flush()
 
+    from app.modelos_contabilidad import EquipoComponenteInstalado
+    from app.servicios.contabilidad import crear_asiento_contable
+    from app.servicios.tabulador_precios import aplicar_tabulador_a_equipo
+
     costo_componentes_total = Decimal("0.00")
     for art, cant, costo_ref in articulos_info:
         bd.add(
@@ -306,6 +322,18 @@ def registrar_preparacion(
                 articulo_id=art.id,
                 cantidad=cant,
                 costo_unitario_snapshot_usd=costo_ref,
+            )
+        )
+        bd.add(
+            EquipoComponenteInstalado(
+                equipo_id=equipo.id,
+                articulo_id=art.id,
+                sku=art.sku,
+                descripcion=art.descripcion,
+                cantidad=cant,
+                costo_unitario_usd=costo_ref,
+                costo_total_usd=costo_ref * Decimal(cant),
+                instalado_por_id=usuario_actual.id,
             )
         )
         bd.add(
@@ -323,7 +351,7 @@ def registrar_preparacion(
         )
         costo_componentes_total += costo_ref * Decimal(cant)
 
-    # Actualizar estado y desglose completo de costos del equipo
+    # Actualizar estado y desglose completo de costos del equipo (sin alterar modelo, SKU ni costo_compra_usd)
     estado_anterior = equipo.estado
     primer_base = (
         equipo.primer_costo_usd
@@ -338,6 +366,34 @@ def registrar_preparacion(
     equipo.estado = datos.resultado.value
     if datos.nota.strip():
         equipo.nota = datos.nota.strip()
+
+    if datos.resultado == ResultadoPreparacion.LISTO:
+        aplicar_tabulador_a_equipo(bd, equipo)
+
+    if costo_componentes_total > Decimal("0"):
+        cuenta_destino = "1.1.03" if datos.resultado == ResultadoPreparacion.LISTO else "1.1.04"
+        crear_asiento_contable(
+            bd=bd,
+            usuario=usuario_actual,
+            fecha_op=hoy,
+            descripcion=f"Costeo preparación {datos.tipo.value} {equipo.serial}",
+            origen_tipo="PREPARACION",
+            origen_id=prep.id,
+            lineas=[
+                {
+                    "cuenta_codigo": cuenta_destino,
+                    "debe_usd": costo_componentes_total,
+                    "haber_usd": Decimal("0"),
+                    "nota": f"Componentes instalados en {equipo.serial}",
+                },
+                {
+                    "cuenta_codigo": "1.1.05",
+                    "debe_usd": Decimal("0"),
+                    "haber_usd": costo_componentes_total,
+                    "nota": f"Salida almacén componentes para {equipo.serial}",
+                },
+            ],
+        )
 
     bd.add(
         HistorialProcesoEquipo(

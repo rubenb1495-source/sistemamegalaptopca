@@ -64,6 +64,18 @@ def asegurar_columnas_compatibles() -> None:
             if col_n not in cols_af:
                 with motor.begin() as conexion:
                     conexion.execute(text(f"ALTER TABLE activos_fijos ADD COLUMN {col_n} {ddl_n}"))
+    if inspector.has_table("requisiciones_repuestos"):
+        cols_req = {col["name"] for col in inspector.get_columns("requisiciones_repuestos")}
+        for col_n, ddl_n in [
+            ("articulo_id", "INTEGER NULL"),
+            ("cantidad", "INTEGER NOT NULL DEFAULT 1"),
+            ("aprobado_por_id", "INTEGER NULL"),
+            ("costo_unitario_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
+            ("stock_descontado", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ]:
+            if col_n not in cols_req:
+                with motor.begin() as conexion:
+                    conexion.execute(text(f"ALTER TABLE requisiciones_repuestos ADD COLUMN {col_n} {ddl_n}"))
     if inspector.has_table("ventas_detalle"):
         columnas = {col["name"] for col in inspector.get_columns("ventas_detalle")}
         if "descripcion_servicio" not in columnas:
