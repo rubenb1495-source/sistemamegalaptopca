@@ -256,6 +256,22 @@ def crear_usuario(
                 )
         clave_hash = generar_hash_clave(datos.clave)
 
+    cedula_limpia = datos.cedula.strip()
+    if cedula_limpia:
+        ced_norm = "".join(ch for ch in cedula_limpia.upper() if ch.isalnum())
+        if len(ced_norm) >= 5:
+            todos_con_ced = bd.query(Usuario).filter(Usuario.cedula != "").all()
+            for u_ex in todos_con_ced:
+                ex_norm = "".join(ch for ch in (u_ex.cedula or "").upper() if ch.isalnum())
+                if ex_norm == ced_norm:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Ya existe un empleado registrado con la cédula '{u_ex.cedula}' "
+                            f"({u_ex.nombre}, ID #{u_ex.id})."
+                        ),
+                    )
+
     if datos.sucursal_id is not None:
         sucursal = bd.query(Sucursal).filter(Sucursal.id == datos.sucursal_id).first()
         if sucursal is None:
@@ -329,6 +345,22 @@ def actualizar_usuario(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No puedes quitar el acceso al sistema a tu propia cuenta activa.",
         )
+
+    cedula_limpia = datos.cedula.strip()
+    if cedula_limpia:
+        ced_norm = "".join(ch for ch in cedula_limpia.upper() if ch.isalnum())
+        if len(ced_norm) >= 5:
+            todos_con_ced = bd.query(Usuario).filter(Usuario.cedula != "", Usuario.id != usuario.id).all()
+            for u_ex in todos_con_ced:
+                ex_norm = "".join(ch for ch in (u_ex.cedula or "").upper() if ch.isalnum())
+                if ex_norm == ced_norm:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Ya existe un empleado registrado con la cédula '{u_ex.cedula}' "
+                            f"({u_ex.nombre}, ID #{u_ex.id})."
+                        ),
+                    )
 
     if datos.sucursal_id is not None:
         sucursal = bd.query(Sucursal).filter(Sucursal.id == datos.sucursal_id).first()
@@ -566,4 +598,72 @@ def desbloquear_acceso_usuario(
         "debe_cambiar_clave": bool(usuario.debe_cambiar_clave),
         "clave_temporal": clave_asignada,
         "mensaje": f"Acceso desbloqueado correctamente para {usuario.nombre}.",
+    }
+
+
+@enrutador.post("/usuarios/{origen_id}/fusionar/{destino_id}")
+def fusionar_usuarios_duplicados(
+    origen_id: int,
+    destino_id: int,
+    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION, RolUsuario.ADMINISTRACION)),
+    bd: Session = Depends(obtener_bd),
+) -> dict:
+    """Reasigna todas las referencias FK de origen_id -> destino_id y elimina el usuario duplicado origen_id."""
+    import json
+    from sqlalchemy import text
+    from app.base_datos import Base
+    from app.modelos_admin import AuditLog
+
+    if origen_id == destino_id:
+        raise HTTPException(status_code=400, detail="El usuario origen y destino no pueden ser el mismo.")
+    origen = bd.query(Usuario).filter(Usuario.id == origen_id).first()
+    destino = bd.query(Usuario).filter(Usuario.id == destino_id).first()
+    if origen is None or destino is None:
+        raise HTTPException(status_code=404, detail="Usuario origen o destino no encontrado.")
+
+    reasignaciones: dict[str, int] = {}
+    for tabla_nombre, tabla in Base.metadata.tables.items():
+        if tabla_nombre == "usuarios":
+            continue
+        for col in tabla.columns:
+            apunta_usuarios = any(
+                fk.column.table.name == "usuarios" and fk.column.name == "id"
+                for fk in col.foreign_keys
+            )
+            if not apunta_usuarios:
+                continue
+            res = bd.execute(
+                text(f'UPDATE "{tabla_nombre}" SET "{col.name}" = :dest WHERE "{col.name}" = :orig'),
+                {"dest": destino_id, "orig": origen_id},
+            )
+            if res.rowcount and res.rowcount > 0:
+                reasignaciones[f"{tabla_nombre}.{col.name}"] = int(res.rowcount)
+
+    nombre_orig = origen.nombre
+    cedula_orig = origen.cedula
+    bd.delete(origen)
+    bd.add(
+        AuditLog(
+            usuario_id=usuario_actual.id,
+            usuario_nombre=usuario_actual.nombre,
+            modulo="USUARIOS",
+            accion="FUSIONAR_DUPLICADO",
+            entidad_id=str(destino_id),
+            datos_anteriores_json=json.dumps(
+                {"origen_id": origen_id, "nombre": nombre_orig, "cedula": cedula_orig},
+                ensure_ascii=False,
+            ),
+            datos_nuevos_json=json.dumps(
+                {"destino_id": destino_id, "nombre": destino.nombre, "reasignaciones": reasignaciones},
+                ensure_ascii=False,
+            ),
+        )
+    )
+    bd.commit()
+    return {
+        "ok": True,
+        "origen_eliminado_id": origen_id,
+        "destino_id": destino_id,
+        "destino_nombre": destino.nombre,
+        "reasignaciones": reasignaciones,
     }
